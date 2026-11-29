@@ -41,6 +41,7 @@ public class ProductAdvisor {
     private record CountryMatch(int start, int end, String code) { }
     private static final Pattern SKU = Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|(?:BLU-ESIM|ESIM|SIM|TOPUP)-[a-z0-9-]+|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159})");
     private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日)(?![a-z])");
+    private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
     private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|1)\\s+(?:calendar\\s+)?month\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月)");
     private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定");
     private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品");
@@ -94,17 +95,19 @@ public class ProductAdvisor {
         String current = ProductCatalogService.normalize(question);
         String prior = history.stream().filter(item -> "user".equals(item.role())).map(LlmChatMessage::content).reduce((a,b)->b).orElse("");
         String normalizedPrior = ProductCatalogService.normalize(prior);
+        List<Integer> currentDurations = durationValues(current);
+        List<Integer> priorDurations = durationValues(normalizedPrior);
         var skuMatch = SKU.matcher(question);
         String sku = skuMatch.find() ? skuMatch.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*", "") : null;
         boolean priorProduct = PRODUCT.matcher(normalizedPrior).find()
-                && (SALES.matcher(normalizedPrior).find() || DAYS.matcher(normalizedPrior).find() || MONTH.matcher(normalizedPrior).find())
+                && (SALES.matcher(normalizedPrior).find() || !priorDurations.isEmpty() || MONTH.matcher(normalizedPrior).find())
                 && !SUPPORT.matcher(normalizedPrior).find();
-        boolean followup = priorProduct && (DAYS.matcher(current).find() || MONTH.matcher(current).find()
+        boolean followup = priorProduct && (!currentDurations.isEmpty() || MONTH.matcher(current).find()
                 || BUDGET_MARKER.matcher(current).find() || SALES.matcher(current).find() || !countryCodes(question).isEmpty());
         boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
                 && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些").matcher(current).find();
         boolean intent = (!SUPPORT.matcher(current).find() || mixed) && (sku != null
-                || (PRODUCT.matcher(current).find() && (SALES.matcher(current).find() || DAYS.matcher(current).find() || MONTH.matcher(current).find()))
+                || (PRODUCT.matcher(current).find() && (SALES.matcher(current).find() || !currentDurations.isEmpty() || MONTH.matcher(current).find()))
                 || followup);
         if (!intent) return new Query(false, Set.of(), null, null, null, Set.of());
         Set<Detail> details = EnumSet.noneOf(Detail.class);
@@ -114,8 +117,8 @@ public class ProductAdvisor {
         Set<String> countries = countryCodes(destinationText);
         if (countries.isEmpty() && priorProduct && sku == null) countries = countryCodes(prior);
         if (countries.isEmpty() && sku == null) details.add(Detail.COUNTRY);
-        List<Integer> durations = durationValues(current);
-        if (durations.isEmpty() && priorProduct && sku == null && !MONTH.matcher(current).find()) durations = durationValues(normalizedPrior);
+        List<Integer> durations = currentDurations;
+        if (durations.isEmpty() && priorProduct && sku == null && !MONTH.matcher(current).find()) durations = priorDurations;
         Integer days = durations.size() == 1 ? durations.getFirst() : null;
         if (durations.size() > 1) details.add(Detail.MULTIPLE_DURATIONS);
         boolean month = MONTH.matcher(current).find() || (priorProduct && sku == null && durations.isEmpty() && MONTH.matcher(normalizedPrior).find());
@@ -151,6 +154,8 @@ public class ProductAdvisor {
         List<Integer> result = new ArrayList<>();
         var matcher = DAYS.matcher(text);
         while (matcher.find()) { int days = Integer.parseInt(matcher.group(1)); if (!result.contains(days)) result.add(days); }
+        var weeks = WEEKS.matcher(text);
+        while (weeks.find()) result.add((weeks.group(1) == null ? 1 : Integer.parseInt(weeks.group(1))) * 7);
         if (text.contains("三十一天")) result.add(31);
         else if (text.contains("三十天")) result.add(30);
         return List.copyOf(new LinkedHashSet<>(result));

@@ -9,12 +9,14 @@ Supplier SKU and original name remain unchanged in the catalogue. Customer answe
 - Advice scans beyond excluded cheapest records, with a maximum of 16 pages of 64 candidates and six returned plans. A bounded scan finding no verified match does not assert that the supplier has no products.
 - Set `BLUECOM_PRODUCTS_REQUIRE_VERIFIED_CATALOG=true` for business use. Missing/unapproved catalogue configuration returns a localized unavailable answer for sales questions instead of quoting demo or stale knowledge-base plans. Legacy installations can explicitly retain the old optional-catalogue route with `false`; production Compose defaults to `true`.
 - Installation-only requests retain scoped RAG. Mixed recommendation/installation requests use verified catalogue facts and request phone details for the installation follow-up.
-- A calendar month is clarified as travel dates or exact day count. Exact SKU lookup does not inherit unrelated destination/duration constraints from earlier questions.
+- A calendar month is clarified as travel dates or exact day count. Exact week expressions such as `一周`, `one week` and `một tuần` resolve to seven days, including a duration-only follow-up; conflicting week/day values are clarified. Exact SKU lookup does not inherit unrelated destination/duration constraints from earlier questions.
 - Answers, copy and export keep source markers and document names hidden. Recoverable errors retain the draft and focus instead of being labeled as missing knowledge.
 
 ## Production configuration
 
-The release operator must validate the company-approved production endpoint and key before activation. Never substitute a sandbox key or relabel sandbox records as production.
+The release operator must validate the company-approved endpoint and key before activation. Never relabel sandbox records as production.
+
+On 2026-11-29 the project owner explicitly approved using the existing 2,913-record sandbox catalogue for the current limited rollout, after confirming with company management that its products represent the intended offering. This supersedes the earlier requirement to wait for a separate production endpoint for this rollout. Keep `BLUECOM_PRODUCTS_SOURCE_ENVIRONMENT=SANDBOX`, retain sandbox provenance in answers, and load credentials only from `/opt/blueai/secrets/products.approved-sandbox.env` on the server. Public advice, confirmed retail currency, verified-catalogue mode and the 15-minute scheduled sync are enabled after acceptance. `BLUECOM_PRODUCTS_PRODUCTION_APPROVED` remains false because the source is still sandbox. A later move to a production API requires separate source validation.
 
 Private server file: `/opt/blueai/secrets/products.production.env`, permissions `0600`, outside the Git checkout. Never put credentials in `VITE_*`, chat messages or reports.
 
@@ -37,10 +39,10 @@ The operator supplies the approved endpoint/key privately, checks the server's o
 
 1. Backend verify, separate MySQL 8.4/Redis gates, frontend tests/build, Python RAG tests/audit and production configuration checks pass on the exact candidate commit.
 2. A fresh isolated production database copy upgrades from V17 to V18 and the prior production image can still read it and newly written history.
-3. Actual sandbox catalogue sync verifies integration without treating its prices as production quotes. Production-source sync must be accepted separately with approved credentials before deployment.
+3. Actual sandbox catalogue sync verifies integration and provenance. For the explicitly approved limited rollout above, accept that source without waiting for a separate production URL. Any later production-source sync must be accepted separately with its approved credentials.
 4. VI/EN/zh-CN questions, explicit language switches, ambiguous month, daily/total/unlimited/unknown data, unknown SKU, mixed installation, multi-destination and safe failure paths are checked. Supplier name never appears as the foreign-language display label; SKU/price/validity/coverage remain equivalent.
 5. Published widget output and exact request replay are checked independently of authenticated chat. Telegram gateway code is owned by the integration team and remains outside this change; final text is produced by the shared backend.
 6. Chrome rendering at desktop/tablet/mobile sizes, long SKU wrapping, light/dark, draft retention, keyboard and source hiding are checked. Report unverified native IME/zoom/provider cases explicitly.
-7. Fresh encrypted backup, original images and scoped rollback commands are retained. Production deployment waits for the above gates and production credentials; no real customer accounts or documents are used as disposable test fixtures.
+7. Fresh encrypted backup, original images and scoped rollback commands are retained. Deployment waits for the above gates and the approved source credentials; no real customer accounts or documents are used as disposable test fixtures.
 
 CI crash-recovery harness keeps a referenced timer until bounded probes finish, preventing an unresolved startup await from silently terminating Node with exit code 13. A failing fixture now emits its own container diagnostics before cleanup. This does not change the backend's recovery implementation.

@@ -53,6 +53,30 @@ class ProductAdvisorTest {
         verify(catalog).adviceSnapshot(Set.of("JP"),31,null,null);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings={"Recommend an eSIM for Japan for one week", "Recommend Japan eSIM a week",
+            "Tư vấn eSIM Nhật Bản một tuần", "Tư vấn eSIM Nhật Bản 1 tuần", "推荐日本eSIM一周",
+            "推荐日本eSIM一週", "推荐日本eSIM一个星期", "推荐日本eSIM1周"})
+    void weekExpressionsUseSevenDaysAcrossLanguages(String question) {
+        assertThat(advisor.grounding(question,List.of()).status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        verify(catalog).adviceSnapshot(Set.of("JP"),7,null,null);
+    }
+
+    @Test void exactReportedThaiQuestionAndWeekOnlyFollowupUseSevenDays() {
+        advisor.grounding("您好，我将因公事前往泰国一周，想购买一张eSIM卡。请问您能推荐一款合适的吗?",List.of());
+        verify(catalog).adviceSnapshot(Set.of("TH"),7,null,null);
+        clearInvocations(catalog);
+        advisor.grounding("一周",List.of(new LlmChatMessage("user","请推荐泰国eSIM套餐")));
+        verify(catalog).adviceSnapshot(Set.of("TH"),7,null,null);
+    }
+
+    @Test void differingWeekAndDayConstraintsRequireClarification() {
+        var result = advisor.grounding("Recommend Japan eSIM 2 weeks or 7 days",List.of());
+        assertThat(result.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(result.details()).contains(ProductAdvisor.Detail.MULTIPLE_DURATIONS);
+        verify(catalog).adviceSnapshot(Set.of("JP"),null,null,null);
+    }
+
     @Test void allDestinationsAreRequiredAndPreviousUserDestinationCanCarryARealProductFollowup() {
         advisor.grounding("Recommend eSIM Japan and Singapore 31 days",List.of());
         verify(catalog).adviceSnapshot(Set.of("JP","SG"),31,null,null);
