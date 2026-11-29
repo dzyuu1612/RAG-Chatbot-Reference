@@ -6,7 +6,6 @@ import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
-import java.math.BigDecimal;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -14,7 +13,7 @@ import java.util.regex.Pattern;
 @Service
 public class ProductAdvisor {
     public enum Status { NONE, NEEDS_DETAILS, MATCHES, NO_MATCHES, UNAVAILABLE, STALE }
-    public enum Detail { COUNTRY, DAYS, CALENDAR_MONTH, BUDGET_CURRENCY, MULTIPLE_DURATIONS, SUPPORT_FOLLOWUP, DATE_RANGE, INVALID_DATES, SHORTER_VALIDITY }
+    public enum Detail { COUNTRY, DAYS, CALENDAR_MONTH, BUDGET_CURRENCY, MULTIPLE_DURATIONS, SUPPORT_FOLLOWUP, DATE_RANGE, INVALID_DATES, SHORTER_VALIDITY, DEPARTURE_DATE, RETURN_DATE, SELECTION, DATA_REQUIREMENT }
     public record RequestInfo(Set<String> countries, Integer days, ProductTravelDates.Range dates) {
         public RequestInfo { countries=Set.copyOf(countries); }
         static RequestInfo empty() { return new RequestInfo(Set.of(),null,null); }
@@ -44,7 +43,7 @@ public class ProductAdvisor {
         }
     }
     private record Query(boolean intent, Set<String> countries, Integer days, ProductCatalogService.Budget budget,
-                         String sku, Set<Detail> details, ProductTravelDates.Range dates) {
+                         String sku, Set<Detail> details, ProductTravelDates.Range dates, ProductDataRequirement data) {
         RequestInfo info() { return new RequestInfo(countries,days,dates); }
     }
     private record CountryMatch(int start, int end, String code) { }
@@ -56,8 +55,6 @@ public class ProductAdvisor {
     private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品");
     private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊");
     private static final Pattern RECOMMEND = Pattern.compile("\\b(?:recommend|travel|suitable|cheaper|cheapest)\\b|tu van|phu hop|du lich|推荐|推薦|适合|適合|旅行|旅游|旅遊");
-    private static final Pattern BUDGET_MARKER = Pattern.compile("\\b(?:under|budget|maximum|max)\\b|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過");
-    private static final Pattern BUDGET = Pattern.compile("(?:under|budget|maximum|max|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過)\\s*(?:(?:la|is)\\s*|[:：]\\s*)?(vnd|usd|eur|gbp|cny|jpy|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million))?\\s*(vnd|usd|eur|gbp|cny|jpy|dong|đ|dollars?)?");
     private static final Map<String,String> COUNTRIES = countries();
     private final ProductCatalogService catalog;
     private final ObjectMapper mapper;
@@ -74,7 +71,9 @@ public class ProductAdvisor {
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled()))
             return result(catalog.requiresVerifiedCatalog() ? Status.UNAVAILABLE : Status.NONE, List.of(), Set.of());
         ProductCatalogService.AdviceSnapshot snapshot;
-        try { snapshot = catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku()); }
+        try { snapshot = query.data()==null
+                ? catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku())
+                : catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku(),query.data()); }
         catch (DataAccessException | com.blueai.auth.exception.ApiException unavailable) {
             return result(Status.UNAVAILABLE, List.of(), Set.of());
         }
@@ -84,10 +83,13 @@ public class ProductAdvisor {
             return result(Status.STALE, List.of(), Set.of());
         if (query.details().stream().anyMatch(detail -> detail != Detail.SUPPORT_FOLLOWUP && detail != Detail.DATE_RANGE))
             return result(Status.NEEDS_DETAILS, List.of(), query.details(),query.info());
-        List<ProductFacts> verified = snapshot.facts().stream().filter(ProductQuality::eligible).toList();
-        if(verified.isEmpty() && !snapshot.shorterPlans().isEmpty()) {
+        List<ProductFacts> verified = snapshot.facts().stream().filter(ProductQuality::eligible)
+                .filter(fact->query.data()==null||query.data().matches(fact)).toList();
+        List<ProductFacts> shorter=snapshot.shorterPlans().stream().filter(ProductQuality::eligible)
+                .filter(fact->query.data()==null||query.data().matches(fact)).toList();
+        if(verified.isEmpty() && !shorter.isEmpty()) {
             Set<Detail> details=new HashSet<>(query.details());details.add(Detail.SHORTER_VALIDITY);
-            return result(Status.NEEDS_DETAILS,snapshot.shorterPlans(),details,query.info());
+            return result(Status.NEEDS_DETAILS,shorter,details,query.info());
         }
         return result(query.details().contains(Detail.DATE_RANGE) ? Status.NEEDS_DETAILS : verified.isEmpty() ? Status.NO_MATCHES : Status.MATCHES, verified, query.details(),query.info());
     }
@@ -109,96 +111,125 @@ public class ProductAdvisor {
     }
 
     private static final class TripContext {
-        boolean active,month,invalidDates,requiresDuration;
+        boolean active,month,invalidDates,requiresDuration,selectionInvalid,dataPending,durationAmbiguous;
         Set<String> countries=Set.of();
         List<Integer> durations=List.of();
         ProductTravelDates.Range dates;
-        String budgetText="";
+        java.time.LocalDate departure,returnDate;
+        ProductBudgetInput.State budget=new ProductBudgetInput.State();
+        ProductDataRequirement data;
+        String sku;
     }
     private Query query(String question, List<LlmChatMessage> history) {
         String current = ProductCatalogService.normalize(question);
-        var skuMatch = SKU.matcher(question);
-        String sku = skuMatch.find() ? skuMatch.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*", "") : null;
         boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
                 && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些").matcher(current).find();
         TripContext trip=new TripContext();boolean intent=false;
-        List<String> turns=new ArrayList<>(history.stream().filter(item->"user".equals(item.role())).map(LlmChatMessage::content).toList());
-        turns.add(question);
-        // Replay only customer facts, never old assistant refusals or other conversations' summaries.
-        for(String turn:turns) {
-            String text=ProductCatalogService.normalize(turn);
-            var dateInput=ProductTravelDates.parse(turn);
-            String durationText=ProductCatalogService.normalize(dateInput.durationText());
-            List<Integer> durations=durationValues(durationText);
-            boolean month=MONTH.matcher(durationText).find();
-            Set<String> destinations=countryCodes(turn);
-            boolean support=SUPPORT.matcher(text).find();
-            boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||!durations.isEmpty()||month);
-            boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些").matcher(text).find();
-            boolean followup=trip.active && (dateInput.mentioned()||!durations.isEmpty()||month||!destinations.isEmpty()
-                    || BUDGET_MARKER.matcher(text).find()||SALES.matcher(text).find()
-                    || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang").matcher(text).find());
-            intent=(!support||purchaseWithSupport) && (sales||followup);
-            if(!intent) {
-                if(!text.matches("(?:ok|okay|好的|谢谢|cam on|duoc roi)[.!。 ]*"))trip=new TripContext();
+        List<String> displayedSkus=List.of();
+        List<LlmChatMessage> turns=new ArrayList<>(history);
+        turns.add(new LlmChatMessage("user",question));
+        // Only customer turns update travel facts. Assistant rows provide SKU choice identity, never authoritative prices.
+        for(LlmChatMessage message:turns) {
+            if("assistant".equals(message.role())) {
+                if(trip.active) {
+                    List<String> offered=ProductSelection.displayedSkus(message.content());
+                    if(!offered.isEmpty())displayedSkus=offered;
+                }
                 continue;
             }
-            if(sales && !destinations.isEmpty() && !trip.countries.isEmpty() && !trip.countries.equals(destinations))trip=new TripContext();
-            trip.active=true;
-            trip.requiresDuration|=RECOMMEND.matcher(text).find()||month||dateInput.mentioned()||!durations.isEmpty();
-            if(!destinations.isEmpty())trip.countries=destinations;
-            if(!durations.isEmpty()) {
-                trip.durations=durations;trip.dates=null;trip.month=false;trip.invalidDates=false;
-            } else if(dateInput.mentioned()) {
-                trip.durations=List.of();trip.dates=dateInput.range();trip.month=false;trip.invalidDates=dateInput.invalid();
-            } else if(month) {
-                trip.durations=List.of();trip.dates=null;trip.month=true;trip.invalidDates=false;
+            if(!"user".equals(message.role()))continue;
+            String turn=message.content();
+            String text=ProductCatalogService.normalize(turn);
+            var dateInput=ProductTravelDates.parse(turn);
+            String durationText=ProductQuantities.normalize(dateInput.durationText());
+            List<Integer> durations=durationValues(durationText);
+            boolean durationAmbiguous=ProductQuantities.ambiguousDuration(durationText);
+            boolean month=MONTH.matcher(durationText).find();
+            var countries=countryInput(turn);
+            Set<String> destinations=countries.included();
+            var dataInput=ProductDataRequirement.parse(turn);
+            Integer ordinal=ProductSelection.ordinal(turn);
+            var skuMatch=SKU.matcher(turn);
+            String exactSku=skuMatch.find()?skuMatch.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*",""):null;
+            boolean budgetInput=trip.budget.accepts(text);
+            boolean support=SUPPORT.matcher(text).find();
+            boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||!durations.isEmpty()||month||dataInput.mentioned());
+            boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些").matcher(text).find();
+            boolean followup=trip.active && (dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
+                    || budgetInput||dataInput.mentioned()||SALES.matcher(text).find()
+                    || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang").matcher(text).find());
+            intent=(!support||purchaseWithSupport) && (sales||followup||ordinal!=null||exactSku!=null);
+            if(!intent) {
+                if(!text.matches("(?:ok|okay|好的|谢谢|cam on|duoc roi)[.!。 ]*")){trip=new TripContext();displayedSkus=List.of();}
+                continue;
             }
-            if(BUDGET_MARKER.matcher(text).find())trip.budgetText=text;
+            if(exactSku!=null) {
+                trip=new TripContext();displayedSkus=List.of();trip.sku=exactSku;
+                destinations=countryCodes(turn.substring(0,skuMatch.start())+" "+turn.substring(skuMatch.end()));
+            } else if(sales && ordinal==null && !destinations.isEmpty() && !trip.countries.isEmpty() && !trip.countries.equals(destinations)) {
+                trip=new TripContext();displayedSkus=List.of();
+            }
+            trip.active=true;
+            if(exactSku==null)trip.requiresDuration|=RECOMMEND.matcher(text).find()||month||dateInput.mentioned()||!durations.isEmpty();
+            if(!destinations.isEmpty())trip.countries=destinations;
+            else if(!countries.excluded().isEmpty()) {
+                Set<String> remaining=new TreeSet<>(trip.countries);remaining.removeAll(countries.excluded());trip.countries=Set.copyOf(remaining);
+            }
+            if(exactSku==null) {
+                if(durationAmbiguous){trip.durations=List.of();trip.durationAmbiguous=true;trip.dates=null;trip.departure=null;trip.returnDate=null;trip.month=false;trip.invalidDates=false;}
+                else if(!durations.isEmpty()) {
+                    trip.durations=durations;trip.dates=null;trip.departure=null;trip.returnDate=null;trip.month=false;trip.invalidDates=false;
+                    trip.durationAmbiguous=false;
+                } else if(dateInput.mentioned()) {
+                    trip.durations=List.of();trip.month=false;trip.invalidDates=dateInput.invalid();
+                    trip.durationAmbiguous=false;
+                    if(dateInput.range()!=null){trip.departure=dateInput.range().start();trip.returnDate=dateInput.range().end();}
+                    else if(dateInput.single()!=null&&dateInput.endpoint()==ProductTravelDates.Endpoint.DEPARTURE)trip.departure=dateInput.single();
+                    else if(dateInput.single()!=null&&dateInput.endpoint()==ProductTravelDates.Endpoint.RETURN)trip.returnDate=dateInput.single();
+                    else if(dateInput.single()!=null&&trip.departure!=null&&trip.returnDate==null){trip.returnDate=dateInput.single();trip.invalidDates=false;}
+                    else if(dateInput.single()!=null&&trip.returnDate!=null&&trip.departure==null){trip.departure=dateInput.single();trip.invalidDates=false;}
+                    else {trip.departure=null;trip.returnDate=null;}
+                    trip.dates=null;
+                    if(!trip.invalidDates&&trip.departure!=null&&trip.returnDate!=null) {
+                        var range=new ProductTravelDates.Range(trip.departure,trip.returnDate);
+                        if(range.elapsedDays()<0||range.elapsedDays()>3650)trip.invalidDates=true;
+                        else trip.dates=range;
+                    }
+                } else if(month) {
+                    trip.durations=List.of();trip.dates=null;trip.departure=null;trip.returnDate=null;trip.month=true;trip.invalidDates=false;
+                    trip.durationAmbiguous=false;
+                }
+                if(!durations.isEmpty()||dateInput.mentioned()||month||budgetInput||dataInput.mentioned()||!destinations.isEmpty()) {
+                    trip.sku=null;trip.selectionInvalid=false;
+                    if(ordinal==null)displayedSkus=List.of();
+                }
+            }
+            if(trip.budget.accepts(text))trip.budget.apply(text);
+            if(dataInput.mentioned()){trip.data=dataInput.remove()?null:dataInput.requirement();trip.dataPending=dataInput.ambiguous();}
+            if(ordinal!=null&&exactSku==null) {
+                trip.selectionInvalid=ordinal<1||ordinal>displayedSkus.size();
+                trip.sku=trip.selectionInvalid?null:displayedSkus.get(ordinal-1);
+            }
         }
-        if(sku!=null) {
-            // An exact identifier is a fresh lookup; never attach old trip or budget constraints.
-            trip=new TripContext();trip.active=true;intent=true;
-            trip.countries=countryCodes(question.substring(0,skuMatch.start())+" "+question.substring(skuMatch.end()));
-            if(BUDGET_MARKER.matcher(current).find())trip.budgetText=current;
-        }
-        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null);
+        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null,null);
         Set<Detail> details = EnumSet.noneOf(Detail.class);
         if (mixed) details.add(Detail.SUPPORT_FOLLOWUP);
         Set<String> countries=trip.countries;
-        if (countries.isEmpty() && sku == null) details.add(Detail.COUNTRY);
+        if (countries.isEmpty() && trip.sku == null) details.add(Detail.COUNTRY);
         List<Integer> durations=trip.durations;
         Integer days = durations.size() == 1 ? durations.getFirst() : null;
-        if (durations.size() > 1) details.add(Detail.MULTIPLE_DURATIONS);
+        if (durations.size() > 1||trip.durationAmbiguous) details.add(Detail.MULTIPLE_DURATIONS);
         if(trip.invalidDates)details.add(Detail.INVALID_DATES);
         if(trip.dates!=null) { days=trip.dates.minimumDays();details.add(Detail.DATE_RANGE); }
+        else if(!trip.invalidDates&&trip.departure!=null)details.add(Detail.RETURN_DATE);
+        else if(!trip.invalidDates&&trip.returnDate!=null)details.add(Detail.DEPARTURE_DATE);
         else if (trip.month && days == null) details.add(Detail.CALENDAR_MONTH);
-        else if (days == null && sku == null && trip.requiresDuration) details.add(Detail.DAYS);
+        else if (days == null && trip.sku == null && trip.requiresDuration) details.add(Detail.DAYS);
         if (days != null && (days < 1 || days > 3650)) { details.add(Detail.DAYS); days = null; }
-        ProductCatalogService.Budget budget = null;
-        String budgetInput=trip.budgetText;
-        var budgetMatch = BUDGET.matcher(budgetInput);
-        if (BUDGET_MARKER.matcher(budgetInput).find()) {
-            if (!budgetMatch.find()) details.add(Detail.BUDGET_CURRENCY);
-            else {
-                String prefix = budgetMatch.group(1), suffix = budgetMatch.group(4);
-                String currency = suffix == null ? prefix : suffix;
-                if ("dong".equals(currency) || "đ".equals(currency)) currency = "vnd";
-                if (currency == null || !currency.matches("vnd|usd|eur|gbp|cny|jpy")
-                        || (prefix != null && !prefix.equals(currency))) details.add(Detail.BUDGET_CURRENCY);
-                else try {
-                    String number = budgetMatch.group(2);
-                    if (number.matches("\\d{1,3}(,\\d{3})+(\\.\\d{1,4})?")) number = number.replace(",", "");
-                    else if (number.matches("\\d{1,3}(\\.\\d{3})+(,\\d{1,4})?")) number = number.replace(".", "").replace(',', '.');
-                    else number = number.replace(',', '.');
-                    BigDecimal amount = new BigDecimal(number);
-                    String multiplier = budgetMatch.group(3);
-                    if (multiplier != null) amount = amount.multiply(BigDecimal.valueOf(Set.of("trieu","million").contains(multiplier) ? 1_000_000 : 1000));
-                    budget = new ProductCatalogService.Budget(amount, currency.toUpperCase(Locale.ROOT));
-                } catch (NumberFormatException invalid) { details.add(Detail.BUDGET_CURRENCY); }
-            }
-        }
-        return new Query(true, Set.copyOf(countries), days, budget, sku, Set.copyOf(details),trip.dates);
+        if(trip.budget.pending)details.add(Detail.BUDGET_CURRENCY);
+        if(trip.selectionInvalid)details.add(Detail.SELECTION);
+        if(trip.dataPending)details.add(Detail.DATA_REQUIREMENT);
+        return new Query(true, Set.copyOf(countries), days, trip.budget.value(), trip.sku, Set.copyOf(details),trip.dates,trip.data);
     }
 
     private static List<Integer> durationValues(String text) {
@@ -213,6 +244,10 @@ public class ProductAdvisor {
     }
 
     private Set<String> countryCodes(String text) {
+        return countryInput(text).included();
+    }
+    private record CountryInput(Set<String> included,Set<String> excluded) { }
+    private CountryInput countryInput(String text) {
         String normalized = ProductCatalogService.normalize(text);
         List<CountryMatch> matches = new ArrayList<>();
         COUNTRIES.forEach((name,code) -> {
@@ -224,16 +259,24 @@ public class ProductAdvisor {
         var codes = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])").matcher(text);
         Set<String> valid = Set.of(Locale.getISOCountries());
         while (codes.find()) if (!"AI".equals(codes.group()) && valid.contains(codes.group())
-                && !("GB".equals(codes.group()) && text.substring(0,codes.start()).matches("(?s).*\\d\\s*$")))
+                && !("GB".equals(codes.group()) && ProductQuantities.normalize(text.substring(0,codes.start())+" GB").matches("(?s).*\\d\\s+gb$")))
             matches.add(new CountryMatch(codes.start(), codes.end(), codes.group()));
-        matches.sort(Comparator.comparingInt((CountryMatch match) -> match.end() - match.start()).reversed());
         List<CountryMatch> accepted = new ArrayList<>();
         Set<String> result = new TreeSet<>();
-        if(Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})").matcher(text).find())result.add("US");
+        var us=Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})").matcher(text);
+        while(us.find())matches.add(new CountryMatch(us.start(),us.end(),"US"));
+        matches.sort(Comparator.comparingInt((CountryMatch match)->match.end()-match.start()).reversed());
+        Set<String> excluded=new TreeSet<>();
         for (CountryMatch match : matches) if (accepted.stream().noneMatch(other -> match.start() < other.end() && other.start() < match.end())) {
-            accepted.add(match); result.add(match.code());
+            accepted.add(match);
+            String before=normalized.substring(0,Math.min(match.start(),normalized.length()));
+            String[] clauses=before.replaceAll("\\bnot\\s+only\\b","").split("[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma)\\b|而是|但是|只去|只到");
+            String clause=clauses.length==0?"":clauses[clauses.length-1];
+            boolean negative=Pattern.compile("\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru)\\b|instead of|rather than|thay vi|不去|不去往|不是|而不是|除了|不包括").matcher(clause).find();
+            if(negative)excluded.add(match.code());else result.add(match.code());
         }
-        return Collections.unmodifiableSet(result);
+        result.removeAll(excluded);
+        return new CountryInput(Set.copyOf(result),Set.copyOf(excluded));
     }
     private static Map<String,String> countries() {
         Map<String,String> countries = new LinkedHashMap<>();

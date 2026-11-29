@@ -17,7 +17,8 @@ final class ProductTravelDates {
         int minimumDays() { return Math.max(1,elapsedDays()); }
         int inclusiveDays() { return elapsedDays()+1; }
     }
-    record Input(String durationText, Range range, boolean mentioned, boolean invalid) { }
+    enum Endpoint { DEPARTURE, RETURN, UNSPECIFIED }
+    record Input(String durationText, Range range, boolean mentioned, boolean invalid,LocalDate single,Endpoint endpoint) { }
     private record Dated(int offset,LocalDate value) { }
     static Input parse(String text) {
         List<Dated> dates=new ArrayList<>(); boolean invalid=false;
@@ -45,11 +46,18 @@ final class ProductTravelDates {
         }
         boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find();
         dates.sort(Comparator.comparingInt(Dated::offset));
-        Range range=null;
+        Range range=null;LocalDate single=null;Endpoint endpoint=Endpoint.UNSPECIFIED;
         if(dates.size()==2 && !invalid) {
             range=new Range(dates.get(0).value(),dates.get(1).value());
             if(range.elapsedDays()<0 || range.elapsedDays()>3650) { range=null; invalid=true; }
-        } else if(!dates.isEmpty()) invalid=true;
-        return new Input(rest.toString(),range,mentioned,invalid);
+        } else if(dates.size()==1&&!invalid) {
+            single=dates.getFirst().value();
+            String normalized=ProductCatalogService.normalize(rest.toString());
+            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程").matcher(normalized).find();
+            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來").matcher(normalized).find();
+            if(depart!=returning)endpoint=depart?Endpoint.DEPARTURE:Endpoint.RETURN;
+            else invalid=true;
+        } else if(!dates.isEmpty())invalid=true;
+        return new Input(rest.toString(),range,mentioned,invalid,single,endpoint);
     }
 }

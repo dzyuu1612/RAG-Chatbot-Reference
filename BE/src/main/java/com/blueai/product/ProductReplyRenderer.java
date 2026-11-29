@@ -25,9 +25,9 @@ final class ProductReplyRenderer {
                     "缓存目录已过期，暂时无法确认当前套餐或价格。请在目录更新后重试。"));
             case NEEDS_DETAILS -> Optional.of(details(language,grounding));
             case NO_MATCHES -> Optional.of(tr(language,
-                    "Mình chưa xác minh được gói đáp ứng đầy đủ yêu cầu trong bản danh mục hiện tại. Bạn có muốn điều chỉnh quốc gia, số ngày hoặc ngân sách không?",
-                    "I could not verify a plan meeting all your constraints in the current catalogue. Would you like to adjust the destinations, number of days or budget?",
-                    "当前目录中暂未核实到满足全部条件的套餐。是否需要调整目的地、旅行天数或预算？"));
+                    "Mình chưa xác minh được gói đáp ứng đầy đủ yêu cầu trong bản danh mục hiện tại. Bạn có muốn điều chỉnh quốc gia, số ngày, dung lượng hoặc ngân sách không?",
+                    "I could not verify a plan meeting all your constraints in the current catalogue. Would you like to adjust the destinations, number of days, data allowance or budget?",
+                    "当前目录中暂未核实到满足全部条件的套餐。是否需要调整目的地、旅行天数、流量或预算？"));
             case MATCHES -> Optional.of(matches(language, grounding.facts()) + (grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)
                     ? "\n" + ProductLabels.label(language,"supportNext") : ""));
         };
@@ -36,6 +36,10 @@ final class ProductReplyRenderer {
         Set<ProductAdvisor.Detail> details=grounding.details();
         List<String> prompts = new ArrayList<>();
         var trip=grounding.request();
+        if(details.contains(ProductAdvisor.Detail.SELECTION))return tr(language,
+                "Mình chưa xác định được gói tương ứng trong danh sách vừa gửi. Vui lòng gửi mã gói (SKU), hoặc yêu cầu xem lại danh sách để chọn chính xác.",
+                "I could not identify that option in the last displayed list. Please send its SKU, or ask to see the list again so I can check the correct plan.",
+                "暂时无法确定您在上一份列表中选择的套餐。请发送套餐SKU，或要求重新显示列表，以便准确核实。");
         if(trip.dates()!=null) {
             var dates=trip.dates();
             String start=dates.start().toString(),end=dates.end().toString();
@@ -54,7 +58,7 @@ final class ProductReplyRenderer {
             return String.join("\n",prompts);
         }
         if(details.contains(ProductAdvisor.Detail.DATE_RANGE) && !grounding.facts().isEmpty()) {
-            prompts.add(tr(language,"以下套餐仅按两日期之间至少 "+trip.days()+" 天筛选；是否覆盖首尾两天仍需确认：",
+            prompts.add(tr(language,"Các gói dưới đây đáp ứng tối thiểu "+trip.days()+" ngày giữa hai ngày đã nêu; vẫn cần xác nhận nhu cầu sử dụng cả ngày đầu và ngày cuối:",
                     "These options meet the minimum "+trip.days()+" days between the dates; coverage of both calendar endpoints still needs confirmation:",
                     "以下套餐按两日期间至少"+trip.days()+"天筛选；能否包含首尾两个日期仍需确认："));
             prompts.add(matches(language,grounding.facts()));
@@ -64,6 +68,18 @@ final class ProductReplyRenderer {
                 "Ngày đi/ngày về chưa hợp lệ hoặc định dạng chưa rõ. Vui lòng ghi hai ngày đầy đủ theo YYYY-MM-DD, hoặc cho biết số ngày cần dùng dữ liệu.",
                 "The dates are invalid or ambiguous. Please supply two complete YYYY-MM-DD dates or the number of data-use days.",
                 "日期无效或格式不明确。请提供两个完整的YYYY-MM-DD日期，或直接告知需要使用数据的天数。"));
+        if(details.contains(ProductAdvisor.Detail.RETURN_DATE))prompts.add(tr(language,
+                "Mình đã ghi nhận ngày đi. Bạn về ngày nào? Vui lòng ghi đầy đủ YYYY-MM-DD.",
+                "I have your departure date. What is your return date? Please use YYYY-MM-DD.",
+                "已记录出发日期。请提供返回日期，格式为YYYY-MM-DD。"));
+        if(details.contains(ProductAdvisor.Detail.DEPARTURE_DATE))prompts.add(tr(language,
+                "Mình đã ghi nhận ngày về. Bạn khởi hành ngày nào? Vui lòng ghi đầy đủ YYYY-MM-DD.",
+                "I have your return date. What is your departure date? Please use YYYY-MM-DD.",
+                "已记录返回日期。请提供出发日期，格式为YYYY-MM-DD。"));
+        if(details.contains(ProductAdvisor.Detail.DATA_REQUIREMENT))prompts.add(tr(language,
+                "Vui lòng xác nhận dung lượng tối thiểu và đó là tổng dung lượng hay dung lượng mỗi ngày, ví dụ 10 GB tổng cộng hoặc 1 GB/ngày.",
+                "Please confirm the minimum data allowance and whether it is total or per day, for example 10 GB total or 1 GB/day.",
+                "请确认最低流量要求以及是总流量还是每日流量，例如总共10 GB或每天1 GB。"));
         if (details.contains(ProductAdvisor.Detail.COUNTRY)) prompts.add(tr(language,
                 "Bạn sẽ đến quốc gia nào?", "Which countries will you visit?", "您将前往哪些国家或地区？"));
         if (details.contains(ProductAdvisor.Detail.CALENDAR_MONTH)) prompts.add(tr(language,
