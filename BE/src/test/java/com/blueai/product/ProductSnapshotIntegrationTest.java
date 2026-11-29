@@ -50,6 +50,22 @@ class ProductSnapshotIntegrationTest {
     private ProductCatalogService.AdviceSnapshot lookup(Set<String> countries,Integer days) {
         return catalog.adviceSnapshot(countries,days,null,null);
     }
+    @Test void dataRequirementsScanPastCheaperSmallPlansAndKeepBasisBudgetCoverageAndShorterValidity() {
+        List<JsonNode> incoming=new ArrayList<>();
+        for(int i=0;i<70;i++) {
+            var small=plan("SMALL-"+i,"US",30,"1","USD");
+            ((ObjectNode)small.get("extraData")).put("dataType",1).put("volume","3072");incoming.add(small);
+        }
+        var large=plan("LARGE","US",30,"20","USD");((ObjectNode)large.get("extraData")).put("dataType",1).put("volume","10240");incoming.add(large);
+        var daily=plan("DAILY-LARGE","US",30,"2","USD");((ObjectNode)daily.get("extraData")).put("dataType",2).put("volume","10240");incoming.add(daily);
+        var wrongCountry=plan("JP-LARGE","JP",30,"3","USD");((ObjectNode)wrongCountry.get("extraData")).put("dataType",1).put("volume","10240");incoming.add(wrongCountry);
+        sync(incoming.toArray(JsonNode[]::new));
+        var data=new ProductDataRequirement(new BigDecimal("10240"),ProductFacts.DataAllowance.Period.TOTAL,false);
+        assertThat(catalog.adviceSnapshot(Set.of("US"),30,null,null,data).facts()).extracting(ProductFacts::sku).containsExactly("LARGE");
+        assertThat(catalog.adviceSnapshot(Set.of("US"),30,new ProductCatalogService.Budget(BigDecimal.TEN,"USD"),null,data).facts()).isEmpty();
+        assertThat(catalog.adviceSnapshot(Set.of("US"),31,null,null,data).shorterPlans()).extracting(ProductFacts::sku).containsExactly("LARGE");
+        assertThat(catalog.adviceSnapshot(Set.of("US"),30,null,"SMALL-0",data).facts()).isEmpty();
+    }
     @Test void environmentSwitchCannotRelabelOrReuseTheStoredSandboxRows() {
         sync(plan("JP","JP",31,"19.95","USD"));
         var before = lookup(Set.of("JP"),31);

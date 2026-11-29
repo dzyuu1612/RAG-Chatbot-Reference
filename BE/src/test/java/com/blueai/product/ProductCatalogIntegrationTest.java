@@ -127,7 +127,8 @@ class ProductCatalogIntegrationTest {
         assertThat(advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày dưới 200000 VND",List.of()).facts().getFirst().sellingPrice())
                 .isEqualByComparingTo("150000");
         assertThat(advisor.context("hello how are you",List.of())).isEmpty();
-        assertThat(advisor.context("AI tư vấn eSIM Nhật Bản 7 ngày 3 GB",List.of())).contains("BLU-ESIM-JP-7D");
+        // These fixtures do not verify a 3 GB total allocation; never recommend a smaller/unknown allowance as a match.
+        assertThat(advisor.grounding("AI tư vấn eSIM Nhật Bản 7 ngày 3 GB",List.of()).status()).isEqualTo(ProductAdvisor.Status.NO_MATCHES);
         assertThat(advisor.context("Có gói nào rẻ nhất không?",List.of(new LlmChatMessage("user","eSIM Singapore 7 ngày"))))
                 .contains("BLU-ESIM-SG-7D").doesNotContain("BLU-ESIM-JP-7D");
     }

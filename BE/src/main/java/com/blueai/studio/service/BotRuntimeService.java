@@ -289,11 +289,12 @@ public class BotRuntimeService {
             RuntimeResponse result = dialogRuntimeService.evaluate(bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
             boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
             if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
-                var reply = ragChatService.answerForWidgetReply(snapshot, trimmedMessage, state.history(), language);
-                result = new RuntimeResponse(reply.text(), null, Map.of(), "BlueAI Core", result.context().withLanguage(language), reply.fallback())
+                var turn=ragChatService.answerForWidgetTurn(snapshot,trimmedMessage,state.history(),language,state.dialogContext()==null?null:state.dialogContext().productState());
+                var reply=turn.reply();
+                result = new RuntimeResponse(reply.text(), null, Map.of(), "BlueAI Core", result.context().withLanguage(language).withProductState(turn.productState()), reply.fallback())
                         .withAnswerStatus(reply.status());
             } else {
-                result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled());
+                result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
             }
             RuntimeMessageResponse response = new RuntimeMessageResponse(
                     request.requestId(),

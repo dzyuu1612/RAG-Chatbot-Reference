@@ -98,15 +98,21 @@ public class RagChatService {
     public void setProductAdvisor(com.blueai.product.ProductAdvisor productAdvisor) { this.productAdvisor = productAdvisor; }
 
     private ProductAdvisor.Grounding products(String question, List<LlmChatMessage> history, boolean publicAccess) {
+        return products(question,history,publicAccess,null);
+    }
+    private ProductAdvisor.Grounding products(String question,List<LlmChatMessage> history,boolean publicAccess,com.blueai.product.ProductConversationState state) {
         if (productAdvisor == null) return new ProductAdvisor.Grounding("", List.of());
-        return publicAccess ? productAdvisor.groundingForPublic(question, history) : productAdvisor.grounding(question, history);
+        return productAdvisor.grounding(question,history,publicAccess,state);
     }
 
     private ProductAdvisor.Grounding products(String question, ResolvedConversationContext context) {
+        return products(question,context,null);
+    }
+    private ProductAdvisor.Grounding products(String question,ResolvedConversationContext context,com.blueai.product.ProductConversationState state) {
         if (context.contextRecall()) return new ProductAdvisor.Grounding("", List.of());
         List<LlmChatMessage> history = context.recentHistory().stream()
                 .map(item -> new LlmChatMessage(item.role() == MessageRole.USER ? "user" : "assistant", item.content())).toList();
-        return products(question, history, false);
+        return products(question, history, false,state);
     }
 
     private GroundedReplyComposer.Reply productReply(ProductAdvisor.Grounding snapshot, ReplyLanguagePolicy.State language) {
@@ -184,7 +190,7 @@ public class RagChatService {
                 || dialogResponse.dialogHandled()
                 || Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled()));
         if (dialogHandled) {
-            dialogResponse = localizeDialog(dialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled());
+            dialogResponse = localizeDialog(dialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled()).withProductState(null);
             conversation.updateDialogState(writeDialogState(activeConfiguration, dialogResponse.context()));
             boolean usedContext = dialogResponse.trace() != null && dialogResponse.trace().contextSource() != null;
             AnswerOrigin origin = dialogResponse.trace() != null && "CONTEXT_CONFIRMATION".equals(dialogResponse.trace().route())
@@ -193,7 +199,7 @@ public class RagChatService {
                     usedContext ? evaluation.grounding().sources() : List.of(), origin);
         }
 
-        ProductAdvisor.Grounding productSnapshot = products(question, context);
+        ProductAdvisor.Grounding productSnapshot = products(question, context,dialogContext.productState());
         GroundedReplyComposer.Reply reply = productReply(productSnapshot, language);
         List<RetrievedChunk> chunks = context.contextRecall() || reply != null
                 ? List.of()
@@ -211,7 +217,7 @@ public class RagChatService {
         );
 
         conversation.updateDialogState(writeDialogState(activeConfiguration,
-                languageContext(dialogResponse == null ? null : dialogResponse.context(), language)));
+                languageContext(dialogResponse == null ? null : dialogResponse.context(), language).withProductState(productSnapshot.continuation())));
         return saveAnswer(conversation, question, reply.text(), sources, context.sources(), AnswerOrigin.CORE, reply.status());
     }
 
@@ -233,7 +239,7 @@ public class RagChatService {
                 .map(ConversationContextSourceResponse::from).toList();
         boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled()
                 || Boolean.FALSE.equals(snapshot.blueAiCoreEnabled());
-        if (handled) return localizeDialog(result, language, snapshot.blueAiCoreEnabled()).withEvidence(List.of(), contextSources);
+        if (handled) return localizeDialog(result, language, snapshot.blueAiCoreEnabled()).withProductState(null).withEvidence(List.of(), contextSources);
 
         List<ConversationHistoryMessage> history = new ArrayList<>(base.recentHistory());
         request.history().forEach(item -> history.add(new ConversationHistoryMessage(
@@ -250,12 +256,12 @@ public class RagChatService {
         ResolvedConversationContext context = new ResolvedConversationContext(base.retrievalQuery(), bounded,
                 base.conversationSummary(), base.memories(), base.relatedContexts(), base.sources(), base.contextRecall());
         try {
-            ProductAdvisor.Grounding productSnapshot = products(request.message(), context);
+            ProductAdvisor.Grounding productSnapshot = products(request.message(), context,request.context()==null?null:request.context().productState());
             GroundedReplyComposer.Reply reply = productReply(productSnapshot, language);
             List<RagSourceResponse> sources = reply != null ? productSnapshot.sources() : context.contextRecall() ? List.of()
                     : toVerifiedSources(ownerId, retrieve(ownerId, context.retrievalQuery()));
             if (reply == null) reply = askLlm(request.message(), context, sources, snapshot.customization(), snapshot.name(), snapshot.customInstructions(), language);
-            return new RuntimeResponse(reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core", languageContext(result.context(), language), reply.fallback())
+            return new RuntimeResponse(reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core", languageContext(result.context(), language).withProductState(productSnapshot.continuation()), reply.fallback())
                     .withTrace(new DialogTrace("CORE", "Không có nhánh Dialog phù hợp; đã gọi AI với context được giới hạn và nguồn KB.",
                             result.trace() == null ? List.of() : result.trace().visitedNodes(), java.util.Map.of(), null))
                     .withEvidence(sources, contextSources).withAnswerStatus(reply.status());
@@ -407,16 +413,21 @@ public class RagChatService {
 
     public GroundedReplyComposer.Reply answerForWidgetReply(BotSnapshot snapshot, String question, List<LlmChatMessage> history,
                                                            ReplyLanguagePolicy.State language) {
+        return answerForWidgetTurn(snapshot,question,history,language,null).reply();
+    }
+    public record WidgetCoreReply(GroundedReplyComposer.Reply reply,com.blueai.product.ProductConversationState productState) { }
+    public WidgetCoreReply answerForWidgetTurn(BotSnapshot snapshot,String question,List<LlmChatMessage> history,
+                                               ReplyLanguagePolicy.State language,com.blueai.product.ProductConversationState state) {
         BilingualReplyService.bindLanguage(language);
         requireActiveUser(snapshot.ownerId());
         List<String> allowed = snapshot.publicDocumentIds().stream()
                 .filter(id -> findReadyKnowledgeDocument(snapshot.ownerId(), id).isPresent()).toList();
         CustomizationInput customization = (snapshot.customization() == null
                 ? CustomizationInput.defaults() : snapshot.customization()).withDefaults();
-        ProductAdvisor.Grounding productSnapshot = products(question, history, true);
+        ProductAdvisor.Grounding productSnapshot = products(question, history, true,state);
         GroundedReplyComposer.Reply reply = productReply(productSnapshot, language);
-        if (reply != null) return reply;
-        if (allowed.isEmpty()) return GroundedReplyComposer.insufficient(language);
+        if (reply != null) return new WidgetCoreReply(reply,productSnapshot.continuation());
+        if (allowed.isEmpty()) return new WidgetCoreReply(GroundedReplyComposer.insufficient(language),productSnapshot.continuation());
         List<RetrievedChunk> chunks = allowed.isEmpty() ? List.of() : retrieve(snapshot.ownerId(), question, allowed);
         List<RagSourceResponse> sources = new ArrayList<>();
         for (RetrievedChunk chunk : chunks) {
@@ -424,7 +435,7 @@ public class RagChatService {
             findReadyKnowledgeDocument(snapshot.ownerId(), chunk.documentId())
                     .ifPresent(document -> sources.add(toSource(document, chunk)));
         }
-        if (sources.isEmpty()) return GroundedReplyComposer.insufficient(language);
+        if (sources.isEmpty()) return new WidgetCoreReply(GroundedReplyComposer.insufficient(language),productSnapshot.continuation());
         List<LlmChatMessage> messages = new ArrayList<>();
         messages.add(new LlmChatMessage("system", buildSystemPrompt(List.of(), null, sources, List.of(), false,
                 customization, snapshot.name(), snapshot.customInstructions()) + ReplyLanguagePolicy.instruction(language)));
@@ -432,7 +443,7 @@ public class RagChatService {
                 .skip(Math.max(0, history.size() - 20))
                 .forEach(item -> messages.add(new LlmChatMessage(item.role(), shorten(item.content(), 2000))));
         messages.add(new LlmChatMessage("user", question));
-        return composer().compose(messages, language, sources);
+        return new WidgetCoreReply(composer().compose(messages, language, sources),productSnapshot.continuation());
     }
 
     private List<RetrievedChunk> retrieve(String ownerId, String question) {
@@ -733,6 +744,8 @@ public class RagChatService {
         try {
             DialogStateEnvelope state = readJson(stateJson, DialogStateEnvelope.class);
             if (state.context() == null) return null;
+            if(activeConfiguration==null&&state.botId()==null&&state.releaseId()==null)
+                return state.context().languageOnly().withProductState(state.context().productState());
             if (activeConfiguration == null || state.botId() == null || state.releaseId() == null
                     || !state.botId().equals(activeConfiguration.snapshot().botId())
                     || !state.releaseId().equals(activeConfiguration.releaseId())

@@ -239,8 +239,13 @@ public final class BotStudioDtos {
             @Size(max = 1) Map<@NotBlank @Size(max = 100) String, @NotBlank @Size(max = 150) String> suggestedVariables,
             @Size(max = 500) String suggestionSource,
             @Pattern(regexp = "vi|en|zh-CN") String replyLanguage,
-            boolean languageExplicit
+            boolean languageExplicit,
+            @Valid com.blueai.product.ProductConversationState productState
     ) {
+        public PreviewContext(String pendingIntent,String pendingEntity,String lastIntent,Map<String,String> variables,
+                              String waitingNode,Map<String,String> suggestedVariables,String suggestionSource,String replyLanguage,boolean languageExplicit) {
+            this(pendingIntent,pendingEntity,lastIntent,variables,waitingNode,suggestedVariables,suggestionSource,replyLanguage,languageExplicit,null);
+        }
         public PreviewContext(String pendingIntent, String pendingEntity, String lastIntent, Map<String, String> variables,
                               String waitingNode, Map<String, String> suggestedVariables, String suggestionSource) {
             this(pendingIntent, pendingEntity, lastIntent, variables, waitingNode, suggestedVariables, suggestionSource, null, false);
@@ -266,7 +271,11 @@ public final class BotStudioDtos {
 
         public PreviewContext withLanguage(com.blueai.rag.chat.service.ReplyLanguagePolicy.State language) {
             return new PreviewContext(pendingIntent, pendingEntity, lastIntent, variables, waitingNode,
-                    suggestedVariables, suggestionSource, language.code(), language.explicit());
+                    suggestedVariables, suggestionSource, language.code(), language.explicit(),productState);
+        }
+
+        public PreviewContext withProductState(com.blueai.product.ProductConversationState state) {
+            return new PreviewContext(pendingIntent,pendingEntity,lastIntent,variables,waitingNode,suggestedVariables,suggestionSource,replyLanguage,languageExplicit,state);
         }
 
         public PreviewContext languageOnly() {
@@ -353,6 +362,10 @@ public final class BotStudioDtos {
         public RuntimeResponse withAnswerStatus(com.blueai.rag.conversation.model.AnswerStatus status) {
             return new RuntimeResponse(message, matchedIntent, recognizedEntities, matchedNode, context,
                     fallback, dialogHandled, trace, sources, contextSources, status);
+        }
+        public RuntimeResponse withProductState(com.blueai.product.ProductConversationState state) {
+            PreviewContext base=context==null?new PreviewContext(null,null,null,Map.of()):context;
+            return new RuntimeResponse(message,matchedIntent,recognizedEntities,matchedNode,base.withProductState(state),fallback,dialogHandled,trace,sources,contextSources,answerStatus);
         }
     }
 

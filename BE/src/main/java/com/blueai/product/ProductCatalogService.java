@@ -98,6 +98,10 @@ public class ProductCatalogService {
     /** One bounded database snapshot supplies the immutable facts, renderer and evidence for a turn. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdviceSnapshot adviceSnapshot(Set<String> countries, Integer days, Budget budget, String exactSku) {
+        return adviceSnapshot(countries,days,budget,exactSku,null);
+    }
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot adviceSnapshot(Set<String> countries,Integer days,Budget budget,String exactSku,ProductDataRequirement data) {
         if (!properties.adviceConfigured()) return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         if (budget != null && !properties.isSellingPriceCurrencyConfirmed())
             return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
@@ -116,21 +120,22 @@ public class ProductCatalogService {
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
         Specification<Product> spec=days==null ? base : base.and((root,query,cb)->cb.greaterThanOrEqualTo(root.get("durationDays"),days));
-        List<ProductFacts> eligible=eligible(spec,Sort.by("currencyCode","sellingPrice","sku"));
+        List<ProductFacts> eligible=eligible(spec,Sort.by("currencyCode","sellingPrice","sku"),data);
         List<ProductFacts> shorter=List.of();
         if(eligible.isEmpty() && days!=null && days>0 && exactSku==null) {
             var shorterSpec=base.and((root,query,cb)->cb.and(cb.greaterThan(root.get("durationDays"),0),cb.lessThan(root.get("durationDays"),days)));
-            shorter=eligible(shorterSpec,Sort.by(Sort.Order.desc("durationDays"),Sort.Order.asc("currencyCode"),Sort.Order.asc("sellingPrice"),Sort.Order.asc("sku")));
+            shorter=eligible(shorterSpec,Sort.by(Sort.Order.desc("durationDays"),Sort.Order.asc("currencyCode"),Sort.Order.asc("sellingPrice"),Sort.Order.asc("sku")),data);
         }
         return new AdviceSnapshot(Availability.READY,eligible,shorter);
     }
 
-    private List<ProductFacts> eligible(Specification<Product> spec,Sort sort) {
+    private List<ProductFacts> eligible(Specification<Product> spec,Sort sort,ProductDataRequirement data) {
         List<ProductFacts> eligible = new ArrayList<>();
         // Scan beyond rejected cheapest rows, but bound work per chat request.
         for (int page = 0; page < 16 && eligible.size() < 6; page++) {
             Page<Product> found = repository.findAll(spec, PageRequest.of(page,64,sort));
-            found.stream().map(this::facts).filter(ProductQuality::eligible).limit(6 - eligible.size()).forEach(eligible::add);
+            found.stream().map(this::facts).filter(ProductQuality::eligible).filter(fact->data==null||data.matches(fact))
+                    .limit(6 - eligible.size()).forEach(eligible::add);
             if (!found.hasNext()) break;
         }
         return List.copyOf(eligible);
