@@ -19,12 +19,15 @@ public class ProductAdvisor {
         static RequestInfo empty() { return new RequestInfo(Set.of(),null,null); }
     }
     public record Grounding(String context, List<RagSourceResponse> sources, Status status,
-                            List<ProductFacts> facts, Set<Detail> details, RequestInfo request) {
+                            List<ProductFacts> facts, Set<Detail> details, RequestInfo request,ProductConversationState continuation) {
         public Grounding {
             context = context == null ? "" : context;
             sources = List.copyOf(sources);
             facts = List.copyOf(facts);
             details = Set.copyOf(details);
+        }
+        public Grounding(String context,List<RagSourceResponse> sources,Status status,List<ProductFacts> facts,Set<Detail> details,RequestInfo request) {
+            this(context,sources,status,facts,details,request,null);
         }
         public Grounding(String context,List<RagSourceResponse> sources,Status status,List<ProductFacts> facts,Set<Detail> details) {
             this(context,sources,status,facts,details,RequestInfo.empty());
@@ -36,6 +39,7 @@ public class ProductAdvisor {
         public Optional<String> deterministicReply(ReplyLanguagePolicy.State language) {
             return ProductReplyRenderer.reply(this, language);
         }
+        Grounding continuing(ProductConversationState state) {return new Grounding(context,sources,status,facts,details,request,state);}
         public Set<String> factNames() {
             Set<String> names = new LinkedHashSet<>();
             facts.forEach(fact -> { names.add(fact.sku()); names.add(fact.name()); });
@@ -43,7 +47,7 @@ public class ProductAdvisor {
         }
     }
     private record Query(boolean intent, Set<String> countries, Integer days, ProductCatalogService.Budget budget,
-                         String sku, Set<Detail> details, ProductTravelDates.Range dates, ProductDataRequirement data) {
+                         String sku, Set<Detail> details, ProductTravelDates.Range dates, ProductDataRequirement data,ProductConversationState continuation) {
         RequestInfo info() { return new RequestInfo(countries,days,dates); }
     }
     private record CountryMatch(int start, int end, String code) { }
@@ -63,9 +67,21 @@ public class ProductAdvisor {
     public String context(String question, List<LlmChatMessage> history) { return grounding(question, history).context(); }
     public Grounding grounding(String question, List<LlmChatMessage> history) { return resolve(question, history, false); }
     public Grounding groundingForPublic(String question, List<LlmChatMessage> history) { return resolve(question, history, true); }
+    public Grounding grounding(String question,List<LlmChatMessage> history,boolean publicAccess,ProductConversationState state) {
+        return resolve(question,history,publicAccess,state);
+    }
 
     private Grounding resolve(String question, List<LlmChatMessage> history, boolean publicAccess) {
-        Query query = query(question == null ? "" : question, history == null ? List.of() : history);
+        return resolve(question,history,publicAccess,null);
+    }
+    private Grounding resolve(String question,List<LlmChatMessage> history,boolean publicAccess,ProductConversationState state) {
+        Query query = query(question == null ? "" : question, history == null ? List.of() : history,state);
+        Grounding answer=resolve(query,publicAccess);
+        boolean displayed=answer.status()==Status.MATCHES||answer.status()==Status.NEEDS_DETAILS&&answer.details().contains(Detail.DATE_RANGE)&&!answer.details().contains(Detail.SHORTER_VALIDITY);
+        List<String> skus=displayed?answer.facts().stream().map(ProductFacts::sku).toList():answer.status()==Status.NONE&&query.continuation()!=null?query.continuation().displayedSkus():List.of();
+        return answer.continuing(query.continuation()==null?null:query.continuation().withDisplayedSkus(skus));
+    }
+    private Grounding resolve(Query query,boolean publicAccess) {
         if (!query.intent()) return result(Status.NONE, List.of(), Set.of());
         // Installing the optional catalogue must not disable existing approved-KB answers.
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled()))
@@ -119,14 +135,38 @@ public class ProductAdvisor {
         ProductBudgetInput.State budget=new ProductBudgetInput.State();
         ProductDataRequirement data;
         String sku;
+        ProductConversationState save(List<String> displayed) {
+            return !active?null:new ProductConversationState(1,countries,durations,month,requiresDuration,durationAmbiguous,invalidDates,
+                    departure==null?null:departure.toString(),returnDate==null?null:returnDate.toString(),
+                    budget.amount==null?null:budget.amount.toPlainString(),budget.currency,budget.pending,data,dataPending,sku,selectionInvalid,displayed);
+        }
+        static TripContext load(ProductConversationState state) {
+            TripContext trip=new TripContext();
+            if(state==null||state.version()!=1)return trip;
+            try {
+                trip.active=true;trip.countries=state.countries();trip.durations=state.durations();trip.month=state.calendarMonth();trip.requiresDuration=state.requiresDuration();
+                trip.durationAmbiguous=state.durationAmbiguous();trip.invalidDates=state.invalidDates();
+                trip.departure=state.departureDate()==null?null:java.time.LocalDate.parse(state.departureDate());trip.returnDate=state.returnDate()==null?null:java.time.LocalDate.parse(state.returnDate());
+                if(trip.departure!=null&&trip.returnDate!=null&&!trip.invalidDates) {
+                    trip.dates=new ProductTravelDates.Range(trip.departure,trip.returnDate);
+                    if(trip.dates.elapsedDays()<0||trip.dates.elapsedDays()>3650){trip.dates=null;trip.invalidDates=true;}
+                }
+                trip.budget.amount=state.budgetAmount()==null?null:new java.math.BigDecimal(state.budgetAmount());trip.budget.currency=state.budgetCurrency();trip.budget.pending=state.budgetPending();
+                trip.data=state.data();trip.dataPending=state.dataPending();trip.sku=state.selectedSku();trip.selectionInvalid=state.selectionInvalid();
+                return trip;
+            }catch(IllegalArgumentException|java.time.DateTimeException invalid){return new TripContext();}
+        }
     }
     private Query query(String question, List<LlmChatMessage> history) {
+        return query(question,history,null);
+    }
+    private Query query(String question,List<LlmChatMessage> history,ProductConversationState saved) {
         String current = ProductCatalogService.normalize(question);
         boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
                 && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些").matcher(current).find();
-        TripContext trip=new TripContext();boolean intent=false;
-        List<String> displayedSkus=List.of();
-        List<LlmChatMessage> turns=new ArrayList<>(history);
+        TripContext trip=TripContext.load(saved);boolean intent=false;
+        List<String> displayedSkus=trip.active?saved.displayedSkus():List.of();
+        List<LlmChatMessage> turns=new ArrayList<>(trip.active?List.of():history);
         turns.add(new LlmChatMessage("user",question));
         // Only customer turns update travel facts. Assistant rows provide SKU choice identity, never authoritative prices.
         for(LlmChatMessage message:turns) {
@@ -203,6 +243,9 @@ public class ProductAdvisor {
                     trip.sku=null;trip.selectionInvalid=false;
                     if(ordinal==null)displayedSkus=List.of();
                 }
+                if(ordinal==null&&Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|重新.*列表|显示.*套餐").matcher(text).find()) {
+                    trip.sku=null;trip.selectionInvalid=false;displayedSkus=List.of();
+                }
             }
             if(trip.budget.accepts(text))trip.budget.apply(text);
             if(dataInput.mentioned()){trip.data=dataInput.remove()?null:dataInput.requirement();trip.dataPending=dataInput.ambiguous();}
@@ -211,7 +254,7 @@ public class ProductAdvisor {
                 trip.sku=trip.selectionInvalid?null:displayedSkus.get(ordinal-1);
             }
         }
-        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null,null);
+        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null,null,trip.save(displayedSkus));
         Set<Detail> details = EnumSet.noneOf(Detail.class);
         if (mixed) details.add(Detail.SUPPORT_FOLLOWUP);
         Set<String> countries=trip.countries;
@@ -229,7 +272,7 @@ public class ProductAdvisor {
         if(trip.budget.pending)details.add(Detail.BUDGET_CURRENCY);
         if(trip.selectionInvalid)details.add(Detail.SELECTION);
         if(trip.dataPending)details.add(Detail.DATA_REQUIREMENT);
-        return new Query(true, Set.copyOf(countries), days, trip.budget.value(), trip.sku, Set.copyOf(details),trip.dates,trip.data);
+        return new Query(true, Set.copyOf(countries), days, trip.budget.value(), trip.sku, Set.copyOf(details),trip.dates,trip.data,trip.save(displayedSkus));
     }
 
     private static List<Integer> durationValues(String text) {

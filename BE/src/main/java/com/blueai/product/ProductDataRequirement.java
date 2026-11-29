@@ -6,6 +6,11 @@ import java.util.regex.Pattern;
 
 /** Explicit allocation basis prevents daily allowances from masquerading as a total bundle. */
 public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllowance.Period period,boolean unlimited) {
+    public ProductDataRequirement {
+        if(period==null||period==ProductFacts.DataAllowance.Period.UNKNOWN||unlimited==(minimumMb!=null)
+                ||minimumMb!=null&&(minimumMb.signum()<=0||minimumMb.precision()>30||minimumMb.compareTo(new BigDecimal("1000000000"))>0))
+            throw new IllegalArgumentException("Data requirement must have a verified allocation basis and positive bounded amount or unlimited flag");
+    }
     private static final Pattern AMOUNT=Pattern.compile("(?i)(?<![a-z0-9.])(\\d+(?:[.,]\\d{1,6})?)\\s*(gb|mb)(?![a-z])");
     private static final Pattern DAILY=Pattern.compile("/\\s*(?:day|ngay|天)|per day|each day|daily|moi ngay|每天|每日");
     private static final Pattern UNLIMITED=Pattern.compile("unlimited (?:data|internet)|(?:data|internet) unlimited|khong gioi han (?:data|du lieu|dung luong)|(?:data|du lieu|dung luong) khong gioi han|无限流量|無限流量|不限流量");

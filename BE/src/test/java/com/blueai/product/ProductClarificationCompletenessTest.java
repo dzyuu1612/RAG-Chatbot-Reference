@@ -153,4 +153,39 @@ class ProductClarificationCompletenessTest {
         assertThat(turn("Recommend USA eSIM 30 days with at least ten GB total data").facts()).extracting(ProductFacts::sku).containsExactly("US-LARGE");
         verify(catalog).adviceSnapshot(Set.of("US"),30,null,null,new ProductDataRequirement(new BigDecimal("10240"),ProductFacts.DataAllowance.Period.TOTAL,false));
     }
+    @Test void versionedPreferencesAndChoicesSurviveAnEmptyTranscriptAndPricesAreAlwaysRefreshed() throws Exception {
+        var answer=advisor.grounding("Recommend USA eSIM thirty days under 50 USD with at least 10 GB total data",List.of(),false,null);
+        var mapper=new ObjectMapper().findAndRegisterModules();
+        ProductConversationState state=mapper.readValue(mapper.writeValueAsString(answer.continuation()),ProductConversationState.class);
+        assertThat(mapper.writeValueAsString(state)).doesNotContain("sellingPrice","sources","apiKey","snapshotId");
+        for(int i=0;i<20;i++) {
+            answer=advisor.grounding("Tell me more",List.of(),false,state);
+            assertThat(answer.request().countries()).containsExactly("US");
+            assertThat(answer.facts()).extracting(ProductFacts::sku).containsExactly("US-LARGE");
+            state=answer.continuation();
+        }
+        plans=List.of(fact("US-LARGE",10240,"25"));
+        answer=advisor.grounding("the first option",List.of(),false,state);
+        assertThat(answer.facts().getFirst().sellingPrice()).isEqualByComparingTo("25");
+        assertThat(advisor.grounding("Write a poem about winter",List.of(),false,answer.continuation()).continuation()).isNull();
+    }
+    @Test void stateCanCompleteTheOtherDateWithoutReplayingOldHistory() {
+        var first=advisor.grounding("Recommend USA eSIM for a month",List.of(),false,null);
+        var departure=advisor.grounding("I depart on 2026-12-01",List.of(),false,first.continuation());
+        var returning=advisor.grounding("2026-12-31",List.of(),false,departure.continuation());
+        assertThat(returning.request().countries()).containsExactly("US");
+        assertThat(returning.request().days()).isEqualTo(30);
+    }
+    @Test void listAgainClearsTheSelectedSkuAndAnUnrelatedTopicDropsPreferenceState() {
+        var list=advisor.grounding("Recommend USA eSIM 30 days",List.of(),false,null);
+        var chosen=advisor.grounding("the second option",List.of(),false,list.continuation());
+        assertThat(chosen.facts()).hasSize(1);
+        assertThat(advisor.grounding("Show the list again",List.of(),false,chosen.continuation()).facts()).hasSize(2);
+        assertThat(advisor.grounding("ok",List.of(),false,chosen.continuation()).continuation()).isNotNull();
+        assertThat(advisor.grounding("How do I install it?",List.of(),false,chosen.continuation()).continuation()).isNull();
+    }
+    @Test void forgedOrUnknownAllocationStateCannotMakeUnknownDataMeetAMinimum() {
+        assertThatThrownBy(()->new ProductDataRequirement(null,ProductFacts.DataAllowance.Period.TOTAL,false)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->new ProductDataRequirement(BigDecimal.TEN,ProductFacts.DataAllowance.Period.UNKNOWN,false)).isInstanceOf(IllegalArgumentException.class);
+    }
 }
