@@ -35,8 +35,9 @@ public class ProductCatalogService {
         public PageResult { items = List.copyOf(items); }
     }
     public enum Availability { READY, UNAVAILABLE, STALE }
-    public record AdviceSnapshot(Availability availability, List<ProductFacts> facts) {
-        public AdviceSnapshot { facts = List.copyOf(facts); }
+    public record AdviceSnapshot(Availability availability, List<ProductFacts> facts, List<ProductFacts> shorterPlans) {
+        public AdviceSnapshot { facts = List.copyOf(facts); shorterPlans=List.copyOf(shorterPlans); }
+        public AdviceSnapshot(Availability availability,List<ProductFacts> facts) { this(availability,facts,List.of()); }
     }
     public record Budget(BigDecimal amount, String currencyCode) { }
 
@@ -103,12 +104,10 @@ public class ProductCatalogService {
         Product latest = currentSourceLatest();
         if (latest == null || latest.getSnapshotId() == null) return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         if (!fresh(latest)) return new AdviceSnapshot(Availability.STALE, List.of());
-        Specification<Product> spec = currentSourceSpec();
-        spec = spec.and((root, query, cb) -> {
+        Specification<Product> base = currentSourceSpec().and((root, query, cb) -> {
             var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
             predicates.add(cb.equal(root.get("snapshotId"), latest.getSnapshotId()));
             for (String country : countries) predicates.add(cb.like(root.get("locationCodes"), "%|" + country + "|%"));
-            if (days != null) predicates.add(cb.greaterThanOrEqualTo(root.get("durationDays"), days));
             if (budget != null) {
                 predicates.add(cb.equal(root.get("currencyCode"), budget.currencyCode()));
                 predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), budget.amount()));
@@ -116,14 +115,25 @@ public class ProductCatalogService {
             if (exactSku != null) predicates.add(cb.equal(cb.upper(root.get("sku")), exactSku.toUpperCase(Locale.ROOT)));
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
+        Specification<Product> spec=days==null ? base : base.and((root,query,cb)->cb.greaterThanOrEqualTo(root.get("durationDays"),days));
+        List<ProductFacts> eligible=eligible(spec,Sort.by("currencyCode","sellingPrice","sku"));
+        List<ProductFacts> shorter=List.of();
+        if(eligible.isEmpty() && days!=null && days>0 && exactSku==null) {
+            var shorterSpec=base.and((root,query,cb)->cb.and(cb.greaterThan(root.get("durationDays"),0),cb.lessThan(root.get("durationDays"),days)));
+            shorter=eligible(shorterSpec,Sort.by(Sort.Order.desc("durationDays"),Sort.Order.asc("currencyCode"),Sort.Order.asc("sellingPrice"),Sort.Order.asc("sku")));
+        }
+        return new AdviceSnapshot(Availability.READY,eligible,shorter);
+    }
+
+    private List<ProductFacts> eligible(Specification<Product> spec,Sort sort) {
         List<ProductFacts> eligible = new ArrayList<>();
         // Scan beyond rejected cheapest rows, but bound work per chat request.
         for (int page = 0; page < 16 && eligible.size() < 6; page++) {
-            Page<Product> found = repository.findAll(spec, PageRequest.of(page, 64, Sort.by("currencyCode", "sellingPrice", "sku")));
+            Page<Product> found = repository.findAll(spec, PageRequest.of(page,64,sort));
             found.stream().map(this::facts).filter(ProductQuality::eligible).limit(6 - eligible.size()).forEach(eligible::add);
             if (!found.hasNext()) break;
         }
-        return new AdviceSnapshot(Availability.READY, List.copyOf(eligible));
+        return List.copyOf(eligible);
     }
 
     public PageResult search(String query, String country, Integer days, BigDecimal budget, int page, int size, boolean admin) {

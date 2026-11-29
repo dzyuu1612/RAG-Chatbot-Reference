@@ -46,3 +46,11 @@ The operator supplies the approved endpoint/key privately, checks the server's o
 7. Fresh encrypted backup, original images and scoped rollback commands are retained. Deployment waits for the above gates and the approved source credentials; no real customer accounts or documents are used as disposable test fixtures.
 
 CI crash-recovery harness keeps a referenced timer until bounded probes finish, preventing an unresolved startup await from silently terminating Node with exit code 13. A failing fixture now emits its own container diagnostics before cleanup. This does not change the backend's recovery implementation.
+
+## Trip clarification regression
+
+Catalogue routing folds the retained current-conversation USER turns instead of inspecting only the immediately preceding message. It preserves destination and budget across vague-date clarification, full dates, availability questions and a later explicit duration correction. Assistant refusals are never authoritative trip facts. A new destination sales request or exact SKU lookup resets unrelated trip constraints; installation and unrelated topics retain their separate route.
+
+Calendar date tokens are removed before parsing day/week durations: `2026年12月1日` is not a one-day request. Supported complete date forms include ISO, explicit Chinese dates, English month names and unambiguous day/month/year dates. Invalid, partial, reversed and ambiguous dates request clarification. Date pairs disclose elapsed days versus inclusive calendar days; a subsequent explicit data-use duration overrides the date ambiguity. A 30-day plan is not silently claimed to cover a 31/32-day requirement.
+
+If the minimum validity query finds no eligible plan, the same repeatable-read source snapshot is checked for shorter eligible options while preserving all destination and budget predicates. Those options are sorted by verified validity descending. The answer explains the longest verified shorter validity, retains a NEEDS_DETAILS status, and asks whether to view shorter options or consult support; it never invents extension, top-up or package-combination eligibility. This needs no schema change. Regression acceptance includes the reported US month → vague dates → 31/32-day dates → availability → revised dates → explicit 30-day sequence on authenticated chat, preview and published runtime in VI/EN/zh-CN.

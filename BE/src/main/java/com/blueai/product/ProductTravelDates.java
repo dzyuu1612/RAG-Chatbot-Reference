@@ -1,0 +1,55 @@
+package com.blueai.product;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/** Calendar dates are not durations. No locale, timezone or inclusive-day convention is guessed. */
+final class ProductTravelDates {
+    private ProductTravelDates() { }
+    private static final Pattern NUMERIC = Pattern.compile("(?<!\\d)(?:(\\d{4})年(\\d{1,2})月(\\d{1,2})日|(\\d{4})-(\\d{1,2})-(\\d{1,2})|(\\d{1,2})/(\\d{1,2})/(\\d{4}))(?!\\d)");
+    private static final Pattern ENGLISH = Pattern.compile("(?i)\\b(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2},? \\d{4}\\b");
+    private static final Pattern VAGUE = Pattern.compile("年|月初|月底|月末|月中|一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月|\\b(?:departure|depart|return|travel dates|early|late|January|February|March|April|May|June|July|August|September|October|November|December)\\b|ngay di|ngay ve|dau thang|cuoi thang",Pattern.CASE_INSENSITIVE);
+    record Range(LocalDate start, LocalDate end) {
+        int elapsedDays() { return Math.toIntExact(ChronoUnit.DAYS.between(start,end)); }
+        int minimumDays() { return Math.max(1,elapsedDays()); }
+        int inclusiveDays() { return elapsedDays()+1; }
+    }
+    record Input(String durationText, Range range, boolean mentioned, boolean invalid) { }
+    private record Dated(int offset,LocalDate value) { }
+    static Input parse(String text) {
+        List<Dated> dates=new ArrayList<>(); boolean invalid=false;
+        StringBuilder rest=new StringBuilder(text);
+        var numeric=NUMERIC.matcher(text);
+        while(numeric.find()) {
+            try {
+                if(numeric.group(1)!=null) dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(1)),Integer.parseInt(numeric.group(2)),Integer.parseInt(numeric.group(3)))));
+                else if(numeric.group(4)!=null) dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(4)),Integer.parseInt(numeric.group(5)),Integer.parseInt(numeric.group(6)))));
+                else {
+                    int day=Integer.parseInt(numeric.group(7)),month=Integer.parseInt(numeric.group(8));
+                    if(day<=12 && month<=12 && day!=month)invalid=true;
+                    else dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(9)),month,day)));
+                }
+            } catch(java.time.DateTimeException ex) { invalid=true; }
+            for(int i=numeric.start();i<numeric.end();i++) rest.setCharAt(i,' ');
+        }
+        var partial=Pattern.compile("\\d{1,2}月\\d{1,2}日").matcher(rest.toString());
+        while(partial.find()) { invalid=true; for(int i=partial.start();i<partial.end();i++)rest.setCharAt(i,' '); }
+        var english=ENGLISH.matcher(text);
+        while(english.find()) {
+            try { dates.add(new Dated(english.start(),LocalDate.parse(english.group().replace(",",""),new java.time.format.DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("MMMM d uuuu").toFormatter(Locale.ENGLISH).withResolverStyle(java.time.format.ResolverStyle.STRICT)))); }
+            catch(DateTimeParseException ex) { invalid=true; }
+            for(int i=english.start();i<english.end();i++) rest.setCharAt(i,' ');
+        }
+        boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find();
+        dates.sort(Comparator.comparingInt(Dated::offset));
+        Range range=null;
+        if(dates.size()==2 && !invalid) {
+            range=new Range(dates.get(0).value(),dates.get(1).value());
+            if(range.elapsedDays()<0 || range.elapsedDays()>3650) { range=null; invalid=true; }
+        } else if(!dates.isEmpty()) invalid=true;
+        return new Input(rest.toString(),range,mentioned,invalid);
+    }
+}

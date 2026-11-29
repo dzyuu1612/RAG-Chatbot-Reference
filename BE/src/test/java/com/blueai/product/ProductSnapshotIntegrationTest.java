@@ -153,4 +153,16 @@ class ProductSnapshotIntegrationTest {
         assertThat(catalog.detail("BAD-30",true).path("adviceExclusionReasons").toString()).contains("VALIDITY_CONFLICT");
         assertThat(catalog.detail("JP-VERIFIED",false).has("adviceExclusionReasons")).isFalse();
     }
+    @Test void shorterOptionsUseLongestVerifiedValidityAndKeepCoverageBudgetAndSourceConstraints() {
+        var invalid=plan("BAD-90","US",90,"1","USD");invalid.put("name","United States - 30 days");
+        sync(plan("US-1","US",1,"1","USD"),plan("US-30","US",30,"20","USD"),
+                plan("US-SG-30","US,SG",30,"25","USD"),plan("US-EXPENSIVE","US",30,"200","USD"),
+                plan("JP-90","JP",90,"1","USD"),invalid);
+        var advice=catalog.adviceSnapshot(Set.of("US"),31,new ProductCatalogService.Budget(new BigDecimal("50"),"USD"),null);
+        assertThat(advice.facts()).isEmpty();
+        assertThat(advice.shorterPlans()).extracting(ProductFacts::sku).containsExactly("US-30","US-SG-30","US-1");
+        assertThat(catalog.adviceSnapshot(Set.of("US","SG"),31,null,null).shorterPlans()).extracting(ProductFacts::sku).containsExactly("US-SG-30");
+        assertThat(catalog.adviceSnapshot(Set.of("US"),31,null,"MISSING").shorterPlans()).isEmpty();
+        assertThat(catalog.adviceSnapshot(Set.of("US"),30,null,null).shorterPlans()).isEmpty();
+    }
 }
