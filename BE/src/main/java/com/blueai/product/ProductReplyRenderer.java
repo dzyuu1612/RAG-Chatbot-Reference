@@ -20,15 +20,28 @@ final class ProductReplyRenderer {
             case UNAVAILABLE -> Optional.of(tr(language, "reply.unavailable"));
             case STALE -> Optional.of(tr(language, "reply.stale"));
             case NEEDS_DETAILS -> Optional.of(details(language,grounding));
-            case NO_MATCHES -> Optional.of(tr(language, "reply.noMatches"));
-            case MATCHES -> Optional.of(matches(language, grounding.facts()) + (grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)
-                    ? "\n" + ProductLabels.label(language,"supportNext") : ""));
+            case NO_MATCHES -> Optional.of(tr(language, "reply.noMatches")+groupBudget(language,grounding));
+            case MATCHES -> Optional.of((grounding.details().contains(ProductAdvisor.Detail.COMPARISON)?tr(language,"reply.comparison")+"\n":"")
+                    +matches(language, grounding.facts())+groupBudget(language,grounding)+groupSummary(language,grounding)
+                    +(grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)?"\n" + ProductLabels.label(language,"supportNext") : ""));
         };
     }
     private static String details(String language,ProductAdvisor.Grounding grounding) {
         Set<ProductAdvisor.Detail> details=grounding.details();
         List<String> prompts = new ArrayList<>();
         var trip=grounding.request();
+        if(details.contains(ProductAdvisor.Detail.TRANSACTION))return tr(language,"reply.transaction");
+        if(details.contains(ProductAdvisor.Detail.COMPARISON))return tr(language,"reply.comparisonSelect");
+        if(details.contains(ProductAdvisor.Detail.DESTINATION_CHANGE))return tr(language,"reply.destinationChange");
+        if(details.contains(ProductAdvisor.Detail.ITINERARY)) {
+            var requirements=grounding.continuation()==null?null:grounding.continuation().requirements();
+            int total=requirements==null?0:requirements.legs().stream().mapToInt(ProductSalesRequirements.TravelLeg::days).sum();
+            return tr(language,"reply.itinerary",total);
+        }
+        if(details.contains(ProductAdvisor.Detail.ALTERNATIVES))return tr(language,"reply.alternatives");
+        if(details.contains(ProductAdvisor.Detail.CAPABILITIES))return tr(language,"reply.capabilities");
+        if(details.contains(ProductAdvisor.Detail.QUANTITY))return tr(language,"reply.quantity");
+        if(details.contains(ProductAdvisor.Detail.BUDGET_SCOPE))return tr(language,"reply.budgetScope");
         if(details.contains(ProductAdvisor.Detail.SELECTION))return tr(language, "reply.selection");
         if(trip.dates()!=null) {
             var dates=trip.dates();
@@ -98,4 +111,17 @@ final class ProductReplyRenderer {
         return text.toString();
     }
     private static String number(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
+    private static String groupSummary(String language,ProductAdvisor.Grounding grounding) {
+        var state=grounding.continuation();var requirements=state==null?null:state.requirements();
+        if(requirements==null||requirements.quantity()==null||requirements.quantity()<2)return "";
+        StringBuilder text=new StringBuilder("\n").append(tr(language,"reply.groupPrices",requirements.quantity()));
+        for(var fact:grounding.facts())if(fact.sellingPrice()!=null&&fact.currencyCode()!=null)
+            text.append("\n").append(fact.sku()).append(": ").append(ProductLabels.price(fact.sellingPrice().multiply(BigDecimal.valueOf(requirements.quantity())),fact.currencyCode(),language));
+        return text.toString();
+    }
+    private static String groupBudget(String language,ProductAdvisor.Grounding grounding) {
+        var state=grounding.continuation();var requirements=state==null?null:state.requirements();
+        if(requirements==null||!requirements.groupBudget()||requirements.quantity()==null||state.budgetAmount()==null||state.budgetCurrency()==null||state.budgetPending())return "";
+        return "\n"+tr(language,"reply.groupBudget",requirements.quantity(),ProductLabels.price(new BigDecimal(state.budgetAmount()),state.budgetCurrency(),language));
+    }
 }

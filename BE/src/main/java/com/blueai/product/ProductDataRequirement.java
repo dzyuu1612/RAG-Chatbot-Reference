@@ -5,8 +5,13 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /** Explicit allocation basis prevents daily allowances from masquerading as a total bundle. */
-public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllowance.Period period,boolean unlimited) {
+public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllowance.Period period,boolean unlimited,Relation relation) {
+    public enum Relation { MINIMUM, MAXIMUM, EXACT }
+    public ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllowance.Period period,boolean unlimited) {
+        this(minimumMb,period,unlimited,Relation.MINIMUM);
+    }
     public ProductDataRequirement {
+        relation=relation==null?Relation.MINIMUM:relation;
         if(period==null||period==ProductFacts.DataAllowance.Period.UNKNOWN||unlimited==(minimumMb!=null)
                 ||minimumMb!=null&&(minimumMb.signum()<=0||minimumMb.precision()>30||minimumMb.compareTo(new BigDecimal("1000000000"))>0))
             throw new IllegalArgumentException("Data requirement must have a verified allocation basis and positive bounded amount or unlimited flag");
@@ -20,24 +25,35 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
         String value=ProductQuantities.normalize(text);
         if(REMOVE.matcher(value).find())return new Input(true,true,false,null);
         boolean unlimited=UNLIMITED.matcher(value).find();
-        var amounts=AMOUNT.matcher(value);List<BigDecimal> values=new ArrayList<>();
+        var amounts=AMOUNT.matcher(value);List<BigDecimal> values=new ArrayList<>();int firstStart=-1,firstEnd=-1;
         while(amounts.find()) {
+            if(firstStart<0){firstStart=amounts.start();firstEnd=amounts.end();}
             BigDecimal mb=new BigDecimal(amounts.group(1).replace(',','.'));
             if(amounts.group(2).equalsIgnoreCase("GB"))mb=mb.multiply(BigDecimal.valueOf(1024));
             values.add(mb);
         }
         boolean unsupported=Pattern.compile("\\d+\\s*tb\\b|(?:data|dung luong|流量).*(?:at least|toi thieu|至少)|(?:데이터|용량).*(?:최소|이상)|최소.*(?:데이터|용량)").matcher(value).find();
         if(!unlimited&&values.isEmpty())return new Input(unsupported,false,unsupported,null);
-        boolean ambiguous=values.size()>1||unlimited&&!values.isEmpty()||values.stream().anyMatch(v->v.signum()<=0||v.compareTo(new BigDecimal("1000000000"))>0);
+        boolean negated=Pattern.compile("(?:khong can|khong muon|khong lay|do not need|don't need|do not want|don't want|not need|不需要|不要|필요\\s*없|원하지).*\\d|\\d.*(?:필요\\s*없|원하지)").matcher(value).find();
+        boolean negativeNumber=Pattern.compile("-\\s*\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)").matcher(value).find();
+        String before=firstStart<0?"":value.substring(0,firstStart),after=firstEnd<0?"":value.substring(firstEnd);
+        String optionalData="\\s*(?:(?:total|data|tong(?: dung luong)?|du lieu|총|데이터|流量)\\s*)?$";
+        boolean maximum=Pattern.compile("(?:at most|no more than|maximum|max|up to|toi da|khong qua|不超过|不超過|最多|至多|최대)"+optionalData).matcher(before).find()
+                ||Pattern.compile("^\\s*(?:이하|이내)").matcher(after).find();
+        boolean exact=Pattern.compile("(?:exact(?:ly)?|chinh xac|dung|正好|恰好|刚好|剛好|정확히|딱)"+optionalData).matcher(before).find();
+        boolean ambiguous=negated||negativeNumber||values.size()>1||unlimited&&!values.isEmpty()||values.stream().anyMatch(v->v.signum()<=0||v.compareTo(new BigDecimal("1000000000"))>0);
         return new Input(true,false,ambiguous,ambiguous?null:new ProductDataRequirement(unlimited?null:values.getFirst(),
-                DAILY.matcher(ProductCatalogService.normalize(text)).find()?ProductFacts.DataAllowance.Period.DAILY:ProductFacts.DataAllowance.Period.TOTAL,unlimited));
+                DAILY.matcher(ProductCatalogService.normalize(text)).find()?ProductFacts.DataAllowance.Period.DAILY:ProductFacts.DataAllowance.Period.TOTAL,unlimited,
+                exact?Relation.EXACT:maximum?Relation.MAXIMUM:Relation.MINIMUM));
     }
     public boolean matches(ProductFacts fact) {
         var data=fact.data();
         if(data==null||data.period()!=period)return false;
-        if(data.unlimited())return true;
+        if(data.unlimited())return unlimited||relation==Relation.MINIMUM;
         if(unlimited||data.amount()==null)return false;
         BigDecimal mb=switch(data.unit()){case "MB"->data.amount();case "GB"->data.amount().multiply(BigDecimal.valueOf(1024));default->null;};
-        return mb!=null&&mb.compareTo(minimumMb)>=0;
+        if(mb==null)return false;
+        int comparison=mb.compareTo(minimumMb);
+        return switch(relation){case MINIMUM->comparison>=0;case MAXIMUM->comparison<=0;case EXACT->comparison==0;};
     }
 }

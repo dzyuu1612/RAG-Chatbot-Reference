@@ -178,6 +178,17 @@ public class RagChatService {
         ReplyLanguagePolicy.State language = resolveLanguage(question, dialogContext, context);
         BilingualReplyService.bindLanguage(language);
         dialogContext = languageContext(dialogContext, language);
+        // Verified product advice/clarification precedes broad Dialog purchase intents.
+        // Core-off bots retain their configured operational flow.
+        if(activeConfiguration==null||!Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled())) {
+            ProductAdvisor.Grounding product=products(question,context,dialogContext.productState());
+            var verified=productReply(product,language);
+            if(verified!=null) {
+                conversation.updateDialogState(writeDialogState(activeConfiguration,
+                        languageContext(null,language).withProductState(product.continuation())));
+                return saveAnswer(conversation,question,verified.text(),product.sources(),context.sources(),AnswerOrigin.CORE,verified.status());
+            }
+        }
         DialogEvaluation evaluation = activeConfiguration == null ? null
                 : evaluateDialog(ownerId, conversation, activeConfiguration.snapshot(), dialogContext, question, context);
         RuntimeResponse dialogResponse = evaluation == null ? null : evaluation.response();
@@ -232,6 +243,16 @@ public class RagChatService {
                 : conversationContextService.resolve(ownerId, selected, contextLookupQuestion(request.message(), request.context()));
         ReplyLanguagePolicy.State language = resolveLanguage(request.message(), request.context(), base);
         BilingualReplyService.bindLanguage(language);
+        if(!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+            List<LlmChatMessage> productHistory=new ArrayList<>();
+            base.recentHistory().forEach(item->productHistory.add(new LlmChatMessage(item.role()==MessageRole.USER?"user":"assistant",item.content())));
+            request.history().forEach(item->productHistory.add(new LlmChatMessage(item.role(),item.content())));
+            var product=products(request.message(),productHistory,false,request.context()==null?null:request.context().productState());
+            var verified=productReply(product,language);
+            if(verified!=null)return new RuntimeResponse(verified.text(),null,java.util.Map.of(),"BlueAI Core",
+                    languageContext(null,language).withProductState(product.continuation()),verified.fallback())
+                    .withEvidence(product.sources(),List.of()).withAnswerStatus(verified.status());
+        }
         DialogEvaluation evaluation = evaluateDialog(ownerId, selected, snapshot,
                 languageContext(request.context(), language), request.message(), base);
         RuntimeResponse result = evaluation.response();
@@ -416,6 +437,13 @@ public class RagChatService {
         return answerForWidgetTurn(snapshot,question,history,language,null).reply();
     }
     public record WidgetCoreReply(GroundedReplyComposer.Reply reply,com.blueai.product.ProductConversationState productState) { }
+    public WidgetCoreReply productForWidgetTurn(BotSnapshot snapshot,String question,List<LlmChatMessage> history,
+                                               ReplyLanguagePolicy.State language,com.blueai.product.ProductConversationState state) {
+        if(Boolean.FALSE.equals(snapshot.blueAiCoreEnabled()))return null;
+        requireActiveUser(snapshot.ownerId());
+        var product=products(question,history,true,state);var reply=productReply(product,language);
+        return reply==null?null:new WidgetCoreReply(reply,product.continuation());
+    }
     public WidgetCoreReply answerForWidgetTurn(BotSnapshot snapshot,String question,List<LlmChatMessage> history,
                                                ReplyLanguagePolicy.State language,com.blueai.product.ProductConversationState state) {
         BilingualReplyService.bindLanguage(language);

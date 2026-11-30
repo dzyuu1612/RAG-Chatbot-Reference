@@ -15,7 +15,9 @@ final class ProductQuantities {
     private static final Pattern WORD_QUANTITY = Pattern.compile("((?<![a-z])(?:(?:"+EN_WORDS+"|"+VI_WORDS+")(?:[ -]+(?:(?:"+EN_WORDS+"|"+VI_WORDS+")))*)|[零〇一二三四五六七八九十百千两兩]+)(?=\\s*(?:calendar\\s+)?(?:days?\\b|weeks?\\b|months?\\b|ngay\\b|tuan\\b|thang\\b|gb\\b|mb\\b|(?:个|個)?(?:天|日|周|週|星期|月)))");
 
     static String normalize(String text) {
-        var matcher=WORD_QUANTITY.matcher(KoreanNumbers.normalize(ProductCatalogService.normalize(text)));
+        // Preserve this grammatical distinction before accent folding; bare "tu ngay" is ambiguous too.
+        String source=text.replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
+        var matcher=WORD_QUANTITY.matcher(KoreanNumbers.normalize(ProductCatalogService.normalize(source)));
         StringBuilder result=new StringBuilder();
         while(matcher.find()) {
             Integer value=number(matcher.group());
