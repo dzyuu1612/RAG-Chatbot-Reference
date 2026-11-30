@@ -25,6 +25,7 @@ final class ProductBudgetInput {
         ProductCatalogService.Budget value(){return !pending&&amount!=null&&currency!=null ? new ProductCatalogService.Budget(amount,currency) : null;}
         boolean accepts(String text) {
             text=currencyWords(text);
+            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY))return true;
             if(amount!=null && text.matches("^(?:(?:1|一)人あたり|グループ全体|全員|合計)(?:の)?予算(?:です|でお願いします)?[。.! ]*$"))return false;
             var marker=MARKER.matcher(text);
             boolean limit=false;
@@ -42,6 +43,7 @@ final class ProductBudgetInput {
         }
         void apply(String text) {
             text=currencyWords(text);
+            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
             var currencyOnly=CURRENCY.matcher(text.strip());
             if((pending||amount!=null)&&currencyOnly.matches()){currency=currencyOnly.group(1).toUpperCase(Locale.ROOT);pending=amount==null;return;}
@@ -63,8 +65,9 @@ final class ProductBudgetInput {
             var span=choices.getFirst();var matcher=MONEY.matcher(value.substring(span[0],span[1]));
             if(!matcher.matches()){amount=null;pending=true;return;}
             String remainder=value.substring(span[1]).strip();
-            if(!VALUE.matcher("1 vnd "+remainder).matches()
-                    &&!Pattern.compile("^[,;，。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)").matcher(remainder).find()) {
+            String firstClause=remainder.split("[,;，、。]",2)[0].strip();
+            if(!VALUE.matcher("1 vnd "+firstClause).matches()
+                    &&!Pattern.compile("^[,;，、。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)").matcher(remainder).find()) {
                 amount=null;pending=true;return;
             }
             String prefix=matcher.group(1),suffix=matcher.group(4);

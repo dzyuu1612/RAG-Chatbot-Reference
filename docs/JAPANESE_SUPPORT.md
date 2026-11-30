@@ -48,4 +48,6 @@ Private release evidence and live harnesses are kept outside the repository unde
 
 ## Known source-quality boundary
 
+Japanese budgets accept ordered Arabic-number expressions such as `12万5千VND` (125,000 VND), full-width input and spaces between places. A lower-order place cannot overflow its position. Malformed expressions, unsupported large scales or mixed Kanji amounts ask for a numeric amount/currency instead of using a trailing partial number. Budget modifiers may end before a Japanese comma introducing the next constraint. This normalization does not perform currency conversion.
+
 Live review found internal iPhone instructions mixing Data Roaming and Allow Cellular Data Switching. These controls have different purposes ([Apple Dual SIM](https://support.apple.com/en-us/109317), [Apple roaming options](https://support.apple.com/en-us/109037)). The common prompt distinguishes the labels. A narrow five-language output guard changes a positive instruction presenting them as alternatives into a localized device/OS clarification (`NEEDS_DETAILS`), without another paid retry or a service-error message. Separate instructions and explicit warnings remain valid. The same guard runs after language repair. This bounded rule does not establish all other technical or commercial claims as correct; the underlying documents still need content-owner review.

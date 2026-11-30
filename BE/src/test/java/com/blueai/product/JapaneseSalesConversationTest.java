@@ -66,6 +66,35 @@ class JapaneseSalesConversationTest {
         assertThat(g.facts()).isEmpty();
         assertThat(text(g)).contains("条件");
     }
+    @ParameterizedTest @CsvSource(delimiter='|',value={"12万5千|125000","１２万５千|125000","12 万 5 千|125000","12万5000|125000","12万5千5百|125500","12万5千5百50|125550","2千5百|2500","5百50|550","20万|200000","1.5万|15000"})
+    void completeJapaneseMoneyExpressionIsTheAppliedPriceCap(String amount,String expected)throws Exception {
+        var g=turn("アメリカeSIM30日、予算"+amount+"VND以内でお願いします。");
+        assertThat(g.continuation().budgetAmount()).isEqualTo(expected);
+        assertThat(g.continuation().budgetCurrency()).isEqualTo("VND");
+        assertThat(h.appliedBudget.amount()).isEqualByComparingTo(expected);
+        assertThat(g.facts()).allSatisfy(f->assertThat(f.sellingPrice()).isLessThanOrEqualTo(new BigDecimal(expected)));
+    }
+    @ParameterizedTest @ValueSource(strings={"12万50千","12万5千5千","12万5千1000","1.5万5千","十二万5000","1億5000"})
+    void malformedJapaneseMoneyPlacesAskInsteadOfUsingTheLastNumber(String amount)throws Exception {
+        var g=turn("アメリカeSIM30日、予算"+amount+"VND以内です。");
+        assertThat(g.details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(g.facts()).isEmpty();
+    }
+    @Test void compositeYenIsNotConvertedAndCompositeGroupBudgetKeepsQuantity()throws Exception {
+        var yen=turn("アメリカeSIM30日、予算3万5千円以内です。");
+        assertThat(yen.continuation().budgetAmount()).isEqualTo("35000");
+        assertThat(yen.continuation().budgetCurrency()).isEqualTo("JPY");
+        assertThat(yen.facts()).isEmpty();
+        var group=turn("予算はグループ全体で80万5千VND以内、4人で使います。");
+        assertThat(group.continuation().requirements().quantity()).isEqualTo(4);
+        assertThat(group.continuation().budgetAmount()).isEqualTo("805000");
+        assertThat(h.appliedBudget.amount()).isEqualByComparingTo("201250");
+    }
+    @Test void unmarkedUnsupportedJapaneseAmountCannotBecomeOnlyItsArabicTail()throws Exception {
+        var g=turn("アメリカeSIM30日、十二万5000VND以内でお願いします。");
+        assertThat(g.details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(g.facts()).isEmpty();
+    }
     @Test void ambiguousYenSymbolRequiresCurrency()throws Exception {
         assertThat(turn("アメリカeSIM30日、予算¥30000以内です。").details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
     }

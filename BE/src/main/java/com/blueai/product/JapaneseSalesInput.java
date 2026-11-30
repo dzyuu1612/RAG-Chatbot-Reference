@@ -7,7 +7,12 @@ import java.util.regex.Pattern;
 final class JapaneseSalesInput {
     private JapaneseSalesInput() { }
     private static final Pattern COUNT = Pattern.compile("(?<![零〇一二三四五六七八九十百千万億兆])[零〇一二三四五六七八九十百千]+(?=\\s*(?:日間?|週間?|か月|ヶ月|カ月|人|名|枚|番目|つ目|泊|gb|mb))");
-    private static final Pattern MONEY = Pattern.compile("(?<![a-z0-9.])(\\d+(?:[.,]\\d+)?)\\s*(万|千|百)(?=\\s*(?:vnd|usd|eur|gbp|cny|jpy|krw|円|ドン|ドル|[以内以下まで]))");
+    private static final String MONEY_END="(?=\\s*(?:vnd|usd|eur|gbp|cny|jpy|krw|円|ドン|ドル|以内|以下|まで))";
+    static final String UNCONFIRMED_MONEY="__blueai_unconfirmed_japanese_money__";
+    private static final String MONEY_CHARS="0-9.,零〇一二三四五六七八九十百千万億兆\\s";
+    private static final Pattern MONEY_EXPRESSION=Pattern.compile("(?<![a-z0-9.零〇一二三四五六七八九十百千万億兆])(?=[0-9零〇一二三四五六七八九十])(?=["+MONEY_CHARS+"]*[百千万億兆])["+MONEY_CHARS+"]+"+MONEY_END);
+    private static final Pattern COMPOSITE_MONEY=Pattern.compile("(?=\\d+(?:万|千|百))(?:(\\d+)万)?(?:(\\d+)千)?(?:(\\d+)百)?(\\d+)?");
+    private static final Pattern DECIMAL_MONEY=Pattern.compile("(\\d+\\.\\d+)(万|千|百)");
 
     static String quantities(String input) {
         var matcher=COUNT.matcher(input);StringBuilder result=new StringBuilder();
@@ -30,16 +35,29 @@ final class JapaneseSalesInput {
 
     static String money(String input) {
         String value=ProductCatalogService.normalize(input);
-        var matcher=MONEY.matcher(value);StringBuilder result=new StringBuilder();
-        while(matcher.find()) {
-            String raw=matcher.group(1);
-            // A decimal comma or grouped number is deliberately not guessed here.
-            if(raw.contains(",")) {matcher.appendReplacement(result,java.util.regex.Matcher.quoteReplacement(matcher.group()));continue;}
-            BigDecimal scale=BigDecimal.valueOf(switch(matcher.group(2)){case "万"->10000;case "千"->1000;default->100;});
-            matcher.appendReplacement(result,new BigDecimal(raw).multiply(scale).stripTrailingZeros().toPlainString());
+        // Expand the entire ordered expression before individual scales. Never turn
+        // 12万5千 into only 5,000 or accept a malformed lower-order place as a price.
+        var expression=MONEY_EXPRESSION.matcher(value);StringBuilder expanded=new StringBuilder();
+        while(expression.find()) {
+            String raw=expression.group().replaceAll("\\s+","");var composite=COMPOSITE_MONEY.matcher(raw);
+            BigDecimal total=BigDecimal.ZERO;int lastScale=0;boolean valid=true;
+            int[] scales={10000,1000,100,1};
+            if(composite.matches()) {
+                for(int i=1;i<=4;i++)if(composite.group(i)!=null) {
+                    BigDecimal part=new BigDecimal(composite.group(i));
+                    int bound=i==4?lastScale:lastScale>0?10:0;
+                    if(part.precision()>30 || bound>0&&part.compareTo(BigDecimal.valueOf(bound))>=0)valid=false;
+                    total=total.add(part.multiply(BigDecimal.valueOf(scales[i-1])));lastScale=scales[i-1];
+                }
+            } else {
+                var decimal=DECIMAL_MONEY.matcher(raw);
+                if(decimal.matches())total=new BigDecimal(decimal.group(1)).multiply(BigDecimal.valueOf(switch(decimal.group(2)){case "万"->10000;case "千"->1000;default->100;}));
+                else valid=false;
+            }
+            expression.appendReplacement(expanded,java.util.regex.Matcher.quoteReplacement(valid?total.stripTrailingZeros().toPlainString():UNCONFIRMED_MONEY));
         }
-        matcher.appendTail(result);
-        return result.toString().replaceAll("(\\d)\\s*円", "$1 jpy")
+        expression.appendTail(expanded);
+        return expanded.toString().replaceAll("(\\d)\\s*円", "$1 jpy")
                 .replaceAll("ベトナムドン|ベトナム・ドン", "vnd")
                 .replaceAll("米ドル|アメリカドル", "usd")
                 .replaceAll("(?<=\\d)\\s*ドン", " vnd");
