@@ -11,6 +11,7 @@ final class ProductTravelDates {
     private ProductTravelDates() { }
     private static final Pattern NUMERIC = Pattern.compile("(?<!\\d)(?:(\\d{4})年(\\d{1,2})月(\\d{1,2})日|(\\d{4})-(\\d{1,2})-(\\d{1,2})|(\\d{1,2})/(\\d{1,2})/(\\d{4}))(?!\\d)");
     private static final Pattern ENGLISH = Pattern.compile("(?i)\\b(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2},? \\d{4}\\b");
+    private static final Pattern KOREAN = Pattern.compile("(?<!\\d)(\\d{4})\\s*년\\s*(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일(?!\\d)");
     private static final Pattern VAGUE = Pattern.compile("年|月初|月底|月末|月中|一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月|\\b(?:departure|depart|return|travel dates|early|late|January|February|March|April|May|June|July|August|September|October|November|December)\\b|ngay di|ngay ve|dau thang|cuoi thang",Pattern.CASE_INSENSITIVE);
     record Range(LocalDate start, LocalDate end) {
         int elapsedDays() { return Math.toIntExact(ChronoUnit.DAYS.between(start,end)); }
@@ -23,6 +24,12 @@ final class ProductTravelDates {
     static Input parse(String text) {
         List<Dated> dates=new ArrayList<>(); boolean invalid=false;
         StringBuilder rest=new StringBuilder(text);
+        var korean=KOREAN.matcher(text);
+        while(korean.find()) {
+            try { dates.add(new Dated(korean.start(),LocalDate.of(Integer.parseInt(korean.group(1)),Integer.parseInt(korean.group(2)),Integer.parseInt(korean.group(3))))); }
+            catch(java.time.DateTimeException ex){invalid=true;}
+            for(int i=korean.start();i<korean.end();i++)rest.setCharAt(i,' ');
+        }
         var numeric=NUMERIC.matcher(text);
         while(numeric.find()) {
             try {
@@ -36,7 +43,7 @@ final class ProductTravelDates {
             } catch(java.time.DateTimeException ex) { invalid=true; }
             for(int i=numeric.start();i<numeric.end();i++) rest.setCharAt(i,' ');
         }
-        var partial=Pattern.compile("\\d{1,2}月\\d{1,2}日").matcher(rest.toString());
+        var partial=Pattern.compile("\\d{1,2}月\\d{1,2}日|\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일").matcher(rest.toString());
         while(partial.find()) { invalid=true; for(int i=partial.start();i<partial.end();i++)rest.setCharAt(i,' '); }
         var english=ENGLISH.matcher(text);
         while(english.find()) {
@@ -44,7 +51,8 @@ final class ProductTravelDates {
             catch(DateTimeParseException ex) { invalid=true; }
             for(int i=english.start();i<english.end();i++) rest.setCharAt(i,' ');
         }
-        boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find();
+        boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find()
+                ||Pattern.compile("출발|출국|귀국|귀환|돌아|여행\\s*날짜|\\d{4}\\s*년|\\d{1,2}\\s*월|월초|월말").matcher(text).find();
         dates.sort(Comparator.comparingInt(Dated::offset));
         Range range=null;LocalDate single=null;Endpoint endpoint=Endpoint.UNSPECIFIED;
         if(dates.size()==2 && !invalid) {
@@ -53,8 +61,8 @@ final class ProductTravelDates {
         } else if(dates.size()==1&&!invalid) {
             single=dates.getFirst().value();
             String normalized=ProductCatalogService.normalize(rest.toString());
-            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程").matcher(normalized).find();
-            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來").matcher(normalized).find();
+            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程|출발|출국|떠나|시작").matcher(normalized).find();
+            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來|귀국|귀환|돌아|복귀|종료").matcher(normalized).find();
             if(depart!=returning)endpoint=depart?Endpoint.DEPARTURE:Endpoint.RETURN;
             else invalid=true;
         } else if(!dates.isEmpty())invalid=true;

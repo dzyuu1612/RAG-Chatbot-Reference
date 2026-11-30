@@ -23,6 +23,13 @@ public final class ReplyLanguagePolicy {
                     + "|(?:请|請)?(?:用|使用|以|切换到|切換到)(?:简体中文|简体汉语|中文|汉语|簡體中文)(?:回答|回复|回覆|解释|解釋|继续|繼續|交流|沟通|溝通)?");
     private static final Pattern CHINESE_ENGLISH_REQUEST = Pattern.compile("(?:请|請)?(?:用|使用|以|切换到|切換到)(?:英语|英文|英語)(?:回答|回复|回覆|解释|解釋|交流|沟通|溝通)?");
     private static final Pattern CHINESE_VIETNAMESE_REQUEST = Pattern.compile("(?:请|請)?(?:用|使用|以|切换到|切換到)(?:越南语|越南語)(?:回答|回复|回覆|解释|解釋|交流|沟通|溝通)?");
+    private static final Pattern KOREAN_REQUEST = Pattern.compile(
+            "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? (?:korean|tieng han)"
+                    + "|(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng han|korean)"
+                    + "|(?:请|請)?(?:用|使用|以|切换到|切換到)(?:韩语|韓語|韩文|韓文)(?:回答|回复|回覆|解释|解釋|交流)?"
+                    + "|(?:한국어|한국말|조선말)(?:로|으로)?\\s*(?:답변|대답|설명|말|이야기|계속|응답|작성|번역|해\\s*주|해주세요|해줘)");
+    private static final Pattern KOREAN_OTHER_REQUEST = Pattern.compile(
+            "^(영어|베트남어|중국어)(?:로|으로)\\s*(?:답변|대답|설명|계속|말|작성|해\\s*주|해주세요|해줘)");
     private static final Pattern IDENTIFIERS = Pattern.compile("https?://[^\\s<>\"'，。！？；、）】]+|[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\b[A-Z0-9]+(?:[-_][A-Z0-9]+)+\\b|\\b[\\w-]+(?:\\.[\\w-]+)+\\b");
     private static final Set<String> ENGLISH = Set.of(
             "hello", "hi", "hey", "how", "what", "why", "where", "when", "which", "please", "help", "cannot",
@@ -39,7 +46,8 @@ public final class ReplyLanguagePolicy {
             "sao", "nao", "nhu", "the", "voi", "cho", "cua", "mot", "xin", "cam", "on", "them", "ve",
             "bao", "nhieu", "han", "ngay", "luong", "ket", "noi", "bat", "du", "lich");
     private static final Set<String> NEUTRAL = Set.of("ok", "okay", "yes", "no", "yep", "nope", "confirm", "cancel",
-            "好的", "好", "是", "不是", "谢谢", "謝謝", "确认", "確認", "取消", "可以", "不可以");
+            "好的", "好", "是", "不是", "谢谢", "謝謝", "确认", "確認", "取消", "可以", "不可以",
+            "네", "예", "아니요", "아니오", "감사합니다", "고마워요", "확인", "취소", "알겠습니다", "좋아요");
 
     private ReplyLanguagePolicy() { }
 
@@ -63,6 +71,7 @@ public final class ReplyLanguagePolicy {
         if (text.matches("(?:english|tieng anh)(?: please)?")) return new State("en", true);
         if (text.matches("(?:vietnamese|tieng viet)(?: please)?")) return new State("vi", true);
         if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文)(?: please)?")) return new State("zh-CN", true);
+        if (ReplyLanguages.koreanEnabled() && text.matches("(?:korean|tieng han|한국어|한국말)(?: please)?")) return new State("ko-KR", true);
         // Only direct requests at a clause boundary change the persistent preference.
         String preference = null;
         String preferenceText = QUOTED_TEXT.matcher(message == null ? "" : message).replaceAll(" ");
@@ -75,6 +84,15 @@ public final class ReplyLanguagePolicy {
             if (CHINESE_ENGLISH_REQUEST.matcher(command).lookingAt()) preference = "en";
             if (CHINESE_VIETNAMESE_REQUEST.matcher(command).lookingAt()) preference = "vi";
             if (ReplyLanguages.chineseEnabled() && CHINESE_REQUEST.matcher(command).lookingAt()) preference = "zh-CN";
+            if (ReplyLanguages.koreanEnabled() && KOREAN_REQUEST.matcher(command).lookingAt()
+                    && !command.matches(".*(?:하지\\s*마|말아|아닌|말고|않|마세요|싫).*")) preference = "ko-KR";
+            var koreanOther = KOREAN_OTHER_REQUEST.matcher(command);
+            if (koreanOther.find() && !command.matches(".*(?:하지\\s*마|말아|말고|않|마세요).*")) {
+                preference = switch (koreanOther.group(1)) {
+                    case "영어" -> "en"; case "베트남어" -> "vi";
+                    default -> ReplyLanguages.chineseEnabled() ? "zh-CN" : preference;
+                };
+            }
         }
         if (preference != null) return new State(preference, true);
         if (previous != null && previous.explicit()) return previous;
@@ -87,6 +105,20 @@ public final class ReplyLanguagePolicy {
         String sample = IDENTIFIERS.matcher(original).replaceAll(" ");
         String normalized = normalize(sample);
         if (normalized.isBlank() || NEUTRAL.contains(normalized)) return null;
+        if (sample.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL)) {
+            if (!ReplyLanguages.koreanEnabled()) return null;
+            if (Set.of("안녕하세요", "안녕", "안녕하십니까").contains(normalized)) return "ko-KR";
+            // A bare place/device/quantity is a slot, not a new language preference.
+            String koreanProse = sample.replaceAll("\\p{IsHangul}+", " ");
+            String latinLanguage = detect(koreanProse);
+            long hangul = sample.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL).count();
+            long latin = koreanProse.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+            if (latinLanguage != null && latin > hangul * 2) return latinLanguage;
+            if (normalized.matches("(?:미국|일본|한국|대한민국|베트남|중국|유럽|서울|도쿄|아이폰(?:\\s*\\d+)?|\\d+\\s*(?:일|주|개월|원))")) return null;
+            if (sample.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HIRAGANA
+                    || Character.UnicodeScript.of(cp) == Character.UnicodeScript.KATAKANA)) return null;
+            return LocalLanguageDetector.detect(Normalizer.normalize(sample, Normalizer.Form.NFC));
+        }
         long han = sample.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
         boolean otherCjk = sample.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
             case HIRAGANA, KATAKANA, HANGUL -> true;
@@ -125,6 +157,7 @@ public final class ReplyLanguagePolicy {
         return "\nReply language for this turn: " + state.name() + " (" + state.code() + "). "
                 + ("zh-CN".equals(state.code()) ? "请用简体中文完整回答，包括追问、信息不足提示、操作步骤和界面菜单名称。请将越南语参考资料中的说明和菜单翻译成中文，不能直接复制越南语句子。只保留必须保持原样的姓名、产品标识、URL、APN、错误代码和数值。 " : "")
                 + ("zh-CN".equals(state.code()) ? "术语参考（仅翻译相关来源，不补充未获证实的步骤或设备能力）：iPhone的Cài đặt为设置，Di động为蜂窝网络（或移动数据，具体以设备界面为准），Chuyển vùng dữ liệu为数据漫游，Bật đường dây này为启用此号码，eSIM du lịch为旅行eSIM，Chế độ máy bay为飞行模式，không có mạng为无网络，không có sóng为无信号。不要将越南语说明作为引文、括注或代码保留；这些说明必须译成中文。 " : "")
+                + ("ko-KR".equals(state.code()) ? "고객에게 보이는 모든 설명과 추가 질문은 정중한 한국어로 작성하세요. 베트남어 자료의 설명과 메뉴 명칭도 한국어로 옮기되, 근거에 없는 기능이나 절차를 추가하지 마세요. eSIM, iPhone, APN, SKU, URL과 검증된 수치 및 통화 코드는 그대로 유지하세요. 설치는 설치, 데이터 로밍은 데이터 로밍, 셀룰러는 셀룰러, 비행기 모드는 비행기 모드로 표현하세요. 한국어를 쓴다는 이유로 목적지나 통화를 한국 또는 KRW로 추정하지 마세요. " : "")
                 + "Write all customer-facing prose in this language, including follow-up questions and insufficient-evidence messages. "
                 + "Translate the meaning of authorized evidence as needed. Keep product identifiers, URLs, APNs, error codes, "
                 + "amounts, currencies, data allowances and validity periods exact. Do not infer product availability from the language. "
@@ -155,7 +188,7 @@ public final class ReplyLanguagePolicy {
     }
 
     private static String normalizeAccents(String text) {
-        return MARKS.matcher(Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD))
-                .replaceAll("").replace('đ', 'd');
+        return Normalizer.normalize(MARKS.matcher(Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD))
+                .replaceAll("").replace('đ', 'd'), Normalizer.Form.NFC);
     }
 }

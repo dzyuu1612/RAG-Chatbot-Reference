@@ -52,13 +52,13 @@ public class ProductAdvisor {
     }
     private record CountryMatch(int start, int end, String code) { }
     private static final Pattern SKU = Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|(?:BLU-ESIM|ESIM|SIM|TOPUP)-[a-z0-9-]+|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159})");
-    private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日)(?![a-z])");
-    private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
-    private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|1)\\s+(?:calendar\\s+)?month\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月)");
-    private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定");
-    private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品");
-    private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊");
-    private static final Pattern RECOMMEND = Pattern.compile("\\b(?:recommend|travel|suitable|cheaper|cheapest)\\b|tu van|phu hop|du lich|推荐|推薦|适合|適合|旅行|旅游|旅遊");
+    private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日|일(?!본)|날)(?![a-z])");
+    private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|주(?:일)?|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
+    private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|1)\\s+(?:calendar\\s+)?month\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月|(?:한|1)\\s*(?:달|개월))");
+    private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제");
+    private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品|요금제|유심|이심|상품|패키지|플랜");
+    private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊|추천|구매|판매|여행|출장|가격|비용|예산|요금제|목록|저렴|유효기간|지원|가능|찾고|찾아|알려|얼마");
+    private static final Pattern RECOMMEND = Pattern.compile("\\b(?:recommend|travel|suitable|cheaper|cheapest)\\b|tu van|phu hop|du lich|推荐|推薦|适合|適合|旅行|旅游|旅遊|추천|여행|출장|저렴|찾고|찾아");
     private static final Map<String,String> COUNTRIES = countries();
     private final ProductCatalogService catalog;
     private final ObjectMapper mapper;
@@ -163,7 +163,7 @@ public class ProductAdvisor {
     private Query query(String question,List<LlmChatMessage> history,ProductConversationState saved) {
         String current = ProductCatalogService.normalize(question);
         boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
-                && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些").matcher(current).find();
+                && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록").matcher(current).find();
         TripContext trip=TripContext.load(saved);boolean intent=false;
         List<String> displayedSkus=trip.active?saved.displayedSkus():List.of();
         List<LlmChatMessage> turns=new ArrayList<>(trip.active?List.of():history);
@@ -194,13 +194,13 @@ public class ProductAdvisor {
             boolean budgetInput=trip.budget.accepts(text);
             boolean support=SUPPORT.matcher(text).find();
             boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||!durations.isEmpty()||month||dataInput.mentioned());
-            boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些").matcher(text).find();
+            boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록").matcher(text).find();
             boolean followup=trip.active && (dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
                     || budgetInput||dataInput.mentioned()||SALES.matcher(text).find()
-                    || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang").matcher(text).find());
+                    || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang|자세히|상세|더 알려|한국어|영어|중국어|베트남어").matcher(text).find());
             intent=(!support||purchaseWithSupport) && (sales||followup||ordinal!=null||exactSku!=null);
             if(!intent) {
-                if(!text.matches("(?:ok|okay|好的|谢谢|cam on|duoc roi)[.!。 ]*")){trip=new TripContext();displayedSkus=List.of();}
+                if(!text.matches("(?:ok|okay|好的|谢谢|cam on|duoc roi|네|예|감사합니다|고마워요|알겠습니다|좋아요)[.!。 ]*")){trip=new TripContext();displayedSkus=List.of();}
                 continue;
             }
             if(exactSku!=null) {
@@ -243,7 +243,7 @@ public class ProductAdvisor {
                     trip.sku=null;trip.selectionInvalid=false;
                     if(ordinal==null)displayedSkus=List.of();
                 }
-                if(ordinal==null&&Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|重新.*列表|显示.*套餐").matcher(text).find()) {
+                if(ordinal==null&&Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|重新.*列表|显示.*套餐|목록.*(?:다시|보여)|다시.*목록").matcher(text).find()) {
                     trip.sku=null;trip.selectionInvalid=false;displayedSkus=List.of();
                 }
             }
@@ -316,6 +316,8 @@ public class ProductAdvisor {
             String[] clauses=before.replaceAll("\\bnot\\s+only\\b","").split("[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma)\\b|而是|但是|只去|只到");
             String clause=clauses.length==0?"":clauses[clauses.length-1];
             boolean negative=Pattern.compile("\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru)\\b|instead of|rather than|thay vi|不去|不去往|不是|而不是|除了|不包括").matcher(clause).find();
+            String after=normalized.substring(Math.min(match.end(),normalized.length()));
+            negative|=Pattern.compile("^\\s*(?:에는|에서는|은|는|이|가|을|를|에|으로|로)?\\s*(?:말고|제외|아니라|아니고|빼고|대신|안\\s*(?:가|갈)|가지\\s*않)").matcher(after).find();
             if(negative)excluded.add(match.code());else result.add(match.code());
         }
         result.removeAll(excluded);
@@ -325,7 +327,7 @@ public class ProductAdvisor {
         Map<String,String> countries = new LinkedHashMap<>();
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE))
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN))
                 countries.put(ProductCatalogService.normalize(country.getDisplayCountry(language)), code);
         }
         countries.putAll(Map.of("di nhat","JP","nhat ban","JP","han quoc","KR","trung quoc","CN","dai loan","TW",

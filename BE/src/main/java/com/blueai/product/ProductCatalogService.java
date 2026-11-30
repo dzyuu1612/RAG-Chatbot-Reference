@@ -252,7 +252,7 @@ public class ProductCatalogService {
     }
     private BigDecimal decimal(JsonNode item,String field) { return item.path(field).isNumber() ? item.path(field).decimalValue() : null; }
     public static String normalize(String value) {
-        return Normalizer.normalize(value,Normalizer.Form.NFD).replaceAll("\\p{M}", "")
-                .replace('đ','d').replace('Đ','D').toLowerCase(Locale.ROOT);
+        return Normalizer.normalize(Normalizer.normalize(value,Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .replace('đ','d').replace('Đ','D').toLowerCase(Locale.ROOT),Normalizer.Form.NFC);
     }
 }

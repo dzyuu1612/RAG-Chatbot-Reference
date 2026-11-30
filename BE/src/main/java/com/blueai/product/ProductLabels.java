@@ -9,10 +9,11 @@ final class ProductLabels {
     private ProductLabels() { }
     static Locale locale(String language) {
         return language.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
-                : language.startsWith("en") ? Locale.US : Locale.forLanguageTag("vi-VN");
+                : language.startsWith("en") ? Locale.US : language.startsWith("ko") ? Locale.KOREAN : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
-        return ResourceBundle.getBundle("com.blueai.product.labels", locale(language)).getString(key);
+        return ResourceBundle.getBundle("com.blueai.product.labels", locale(language),
+                ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_DEFAULT)).getString(key);
     }
     static String country(String code, String language) {
         return new Locale.Builder().setRegion(code).build().getDisplayCountry(locale(language));

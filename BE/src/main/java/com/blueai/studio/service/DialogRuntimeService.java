@@ -62,7 +62,7 @@ public class DialogRuntimeService {
         }
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
-        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "取消", "重新开始").contains(normalizedMessage)) {
+        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터").contains(normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -88,9 +88,9 @@ public class DialogRuntimeService {
             current = new PreviewContext(current.pendingIntent(), current.pendingEntity(), current.lastIntent(),
                     current.variables(), current.waitingNode(), current.suggestedVariables(), liveSuggestion.source());
         }
-        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "是", "对", "确认", "正确", "同意").contains(normalizedMessage);
+        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "是", "对", "确认", "正确", "同意", "네", "예", "맞아요", "확인", "동의합니다").contains(normalizedMessage);
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
-        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "不是", "不对", "不同意").contains(normalizedMessage)) {
+        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다").contains(normalizedMessage)) {
             DialogNodeInput waiting = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
             return new RuntimeResponse(missingEntityPrompt(waiting, current.pendingEntity()), current.pendingIntent(),
                     Map.of(), current.waitingNode(), new PreviewContext(current.pendingIntent(), current.pendingEntity(),
@@ -501,6 +501,10 @@ public class DialogRuntimeService {
     }
 
     private boolean containsPhrase(String message, String alias) {
+        if(alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL)) {
+            return Pattern.compile("(?<![\\p{L}\\p{N}_])"+Pattern.quote(alias)
+                    + "(?=(?:(?:에서|으로|이에요|입니다|예요|은|는|이|가|을|를|에|로|와|과|도|요))?(?:\\s|$))").matcher(message).find();
+        }
         // Chinese words do not require spaces. Keep Latin identifiers on the
         // original token-boundary path so a partial SKU cannot become an entity.
         if (alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)) {
@@ -538,7 +542,7 @@ public class DialogRuntimeService {
 
     static String normalize(String input) {
         String value = input == null ? "" : input.trim().toLowerCase(Locale.ROOT).replace('đ', 'd');
-        value = COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll("");
+        value = Normalizer.normalize(COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll(""),Normalizer.Form.NFC);
         return NON_WORD.matcher(value).replaceAll(" ").trim().replaceAll("\\s+", " ");
     }
 

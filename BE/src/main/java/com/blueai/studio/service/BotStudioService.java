@@ -181,19 +181,19 @@ public class BotStudioService {
     @Transactional(readOnly = true)
     public RuntimeResponse preview(String ownerId, String botId, PreviewRequest request) {
         Bot bot = requireOwnedBot(ownerId, botId);
+        var language = com.blueai.rag.chat.service.ReplyLanguagePolicy.resolve(request.message(),
+                request.context() == null ? null : request.context().languageState(), request.history().stream()
+                        .map(item -> new com.blueai.rag.chat.service.LlmChatMessage(item.role(), item.content())).toList());
+        com.blueai.rag.chat.service.BilingualReplyService.bindLanguage(language);
         ragChatService.checkUserQuota(ownerId);
         BotSnapshot snapshot = snapshot(bot);
-        if ((request.conversationId() != null && !request.conversationId().isBlank()) || !request.history().isEmpty()) {
-            return ragChatService.previewWithSnapshot(ownerId, snapshot, request);
+        if (request.context() == null && (request.conversationId() == null || request.conversationId().isBlank())
+                && !request.history().isEmpty()) {
+            request = new PreviewRequest(request.message(), new com.blueai.studio.dto.BotStudioDtos.PreviewContext(
+                    null, null, null, Map.of()).withLanguage(language), request.conversationId(), request.history());
         }
-        RuntimeResponse deterministic = runtimeService.evaluate(snapshot, request.context(), request.message().trim());
-        if (deterministic.fallback()
-                && deterministic.context().pendingEntity() == null
-                && !deterministic.dialogHandled()
-                && bot.isBlueAiCoreEnabled()) {
-            return ragChatService.previewWithSnapshot(ownerId, snapshot, request);
-        }
-        return deterministic;
+        // The first turn must use the same language, evidence and Core-off policy as later turns.
+        return ragChatService.previewWithSnapshot(ownerId, snapshot, request);
     }
 
     @Transactional

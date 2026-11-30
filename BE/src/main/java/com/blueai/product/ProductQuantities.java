@@ -15,7 +15,7 @@ final class ProductQuantities {
     private static final Pattern WORD_QUANTITY = Pattern.compile("((?<![a-z])(?:(?:"+EN_WORDS+"|"+VI_WORDS+")(?:[ -]+(?:(?:"+EN_WORDS+"|"+VI_WORDS+")))*)|[零〇一二三四五六七八九十百千两兩]+)(?=\\s*(?:calendar\\s+)?(?:days?\\b|weeks?\\b|months?\\b|ngay\\b|tuan\\b|thang\\b|gb\\b|mb\\b|(?:个|個)?(?:天|日|周|週|星期|月)))");
 
     static String normalize(String text) {
-        var matcher=WORD_QUANTITY.matcher(ProductCatalogService.normalize(text));
+        var matcher=WORD_QUANTITY.matcher(KoreanNumbers.normalize(ProductCatalogService.normalize(text)));
         StringBuilder result=new StringBuilder();
         while(matcher.find()) {
             Integer value=number(matcher.group());
@@ -25,13 +25,15 @@ final class ProductQuantities {
         return result.toString();
     }
     static boolean ambiguousDuration(String text) {
-        String unit="(?:days?\\b|weeks?\\b|ngay\\b|tuan\\b|天|日|周|週|星期)";
+        String unit="(?:days?\\b|weeks?\\b|ngay\\b|tuan\\b|天|日|周|週|星期|일|주)";
         return Pattern.compile("(?:\\d+|[a-z]+)\\s*(?:\\b(?:or|to|hoac|den)\\b|至|到|或|[-~–])\\s*\\d+\\s*"+unit).matcher(text).find()
-                ||Pattern.compile("(?:half|nua|半)\\s*(?:a\\s+)?"+unit+"|"+unit+"\\s*(?:(?:and|va)\\s*(?:a\\s*)?)?(?:half|nua|半)").matcher(text).find();
+                ||Pattern.compile("(?:half|nua|半)\\s*(?:a\\s+)?"+unit+"|"+unit+"\\s*(?:(?:and|va)\\s*(?:a\\s*)?)?(?:half|nua|半|반)").matcher(text).find()
+                ||Pattern.compile("\\d+\\s*(?:일|주)?\\s*(?:에서|부터|또는|혹은|~|〜|-)\\s*\\d+\\s*(?:일|주)").matcher(text).find();
     }
     static Integer number(String text) {
         String normalized=ProductCatalogService.normalize(text).strip();
         if(normalized.matches("\\d{1,4}"))return Integer.parseInt(normalized);
+        Integer korean=KoreanNumbers.number(normalized);if(korean!=null)return korean;
         if(normalized.matches("[零〇一二三四五六七八九十百千两兩]+"))return chinese(normalized);
         String[] words=normalized.split("[ -]+");
         int total=0,current=0;boolean found=false;
