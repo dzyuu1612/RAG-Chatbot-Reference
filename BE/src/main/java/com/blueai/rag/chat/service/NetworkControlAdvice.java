@@ -1,0 +1,35 @@
+package com.blueai.rag.chat.service;
+
+import java.text.Normalizer;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Narrow semantic guard: roaming and data-line switching are distinct controls, not alternatives.
+ * See Apple support 109317 and 109037. This is not a general factual verifier. */
+final class NetworkControlAdvice {
+    private NetworkControlAdvice() { }
+    private record Terms(Pattern roaming, Pattern switching, Pattern alternative, Pattern enabled, Pattern caution) {
+        Terms(String roaming,String switching,String alternative,String enabled,String caution) {
+            this(Pattern.compile(roaming),Pattern.compile(switching),Pattern.compile(alternative),Pattern.compile(enabled),Pattern.compile(caution));
+        }
+    }
+    private static final List<Terms> LANGUAGES=List.of(
+            new Terms("データローミング", "(?:モバイル|セルラー)データ通信の切り替え", "または|もしくは|あるいは", "許可|有効|オン", "別の設定|異なる|代わりにはなりません|同じではありません|しないで"),
+            new Terms("data roaming", "(?:allow )?(?:cellular|mobile) data switching", "\\bor\\b", "\\benable\\b|turn on|\\ballow\\b", "\\bnot\\b|different|distinct|separate|do not"),
+            new Terms("chuyển vùng dữ liệu", "(?:cho phép )?chuyển đổi dữ liệu di động", "hoặc|hay", "bật|cho phép", "không|khác nhau|riêng biệt"),
+            new Terms("数据漫游|數據漫遊", "(?:允许|允許)?(?:切换|切換)(?:蜂窝|蜂窩|移动|行動)数据|(?:蜂窝|蜂窩|移动|行動)数据切换", "或者|或是|或", "开启|開啟|打开|打開|允许|允許", "不是|不同|不能替代|不应|不應"),
+            new Terms("데이터\\s*로밍", "(?:셀룰러|모바일)\\s*데이터\\s*전환", "또는|혹은", "켜|활성|허용", "다른|별개|않|아닙|마세요"));
+
+    static boolean conflatesControls(String text) {
+        String value=Normalizer.normalize(text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
+                .replaceAll("[*_`\"「」“”]", "");
+        for(String sentence:value.split("[。.!?\\n]+"))for(Terms terms:LANGUAGES) {
+            var roaming=terms.roaming.matcher(sentence);var switching=terms.switching.matcher(sentence);
+            if(!roaming.find()||!switching.find()||!terms.enabled.matcher(sentence).find()||terms.caution.matcher(sentence).find())continue;
+            int start=Math.min(roaming.end(),switching.end()),end=Math.max(roaming.start(),switching.start());
+            if(start<=end && end-start<=160 && terms.alternative.matcher(sentence.substring(start,end)).find())return true;
+        }
+        return false;
+    }
+}

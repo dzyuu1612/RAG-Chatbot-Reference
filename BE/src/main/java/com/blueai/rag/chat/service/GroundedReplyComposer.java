@@ -58,6 +58,7 @@ public class GroundedReplyComposer {
         String candidate = completion.complete(messages);
         if (candidate == null || candidate.isBlank() || candidate.length() > MAX_TEXT_LENGTH
                 || candidate.contains(MARKER_PREFIX)) return safeFallback(language);
+        if (NetworkControlAdvice.conflatesControls(candidate)) return clarifyNetworkControls(language);
         List<String> names = authorizedTerms(evidence);
         var assessment = OutputLanguageAssessment.assess(candidate, language, names);
         if (assessment != OutputLanguageAssessment.Result.MISMATCH) {
@@ -120,6 +121,7 @@ public class GroundedReplyComposer {
             if (translated.contains(MARKER_PREFIX) || translated.length() > MAX_TEXT_LENGTH
                     || OutputLanguageAssessment.assess(translated, language, names) != OutputLanguageAssessment.Result.MATCH)
                 return safeFallback(language);
+            if (NetworkControlAdvice.conflatesControls(translated)) return clarifyNetworkControls(language);
             return new Reply(translated, AnswerStatus.ANSWERED, true);
         } catch (ApiException error) {
             if (error.getStatus() == org.springframework.http.HttpStatus.TOO_MANY_REQUESTS
@@ -162,6 +164,16 @@ public class GroundedReplyComposer {
             case "en" -> "I do not have enough verified information to answer confidently. Could you provide more details?";
             default -> "Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.";
         }, AnswerStatus.INSUFFICIENT_EVIDENCE, false);
+    }
+
+    private static Reply clarifyNetworkControls(ReplyLanguagePolicy.State language) {
+        return new Reply(switch(language.code()) {
+            case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
+            case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";
+            case "zh-CN" -> "为核实正确的设置选项，请提供手机型号和操作系统版本。连接设置也请向客服确认。";
+            case "en" -> "Please tell me your phone model and operating-system version so the correct settings can be checked. Please also confirm the connection settings with support.";
+            default -> "Bạn cho biết mẫu máy và phiên bản hệ điều hành để xác nhận đúng mục cài đặt nhé. Bạn cũng có thể liên hệ nhân viên hỗ trợ để kiểm tra thiết lập kết nối.";
+        },AnswerStatus.NEEDS_DETAILS,false);
     }
 
     static List<String> authorizedTerms(List<RagSourceResponse> sources) {

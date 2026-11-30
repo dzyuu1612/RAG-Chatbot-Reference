@@ -45,3 +45,7 @@ Review key Japanese customer-facing phrases with a fluent reviewer before a wide
 - Live acceptance must compare every offered SKU, coverage, duration, data and amount against the synchronized catalogue snapshot, test exact request replays, and distinguish private QA from official-site and actual Telegram tests.
 
 Private release evidence and live harnesses are kept outside the repository under `D:\ThucTap\BlueAI_Archive\20261130-japanese-support` on the operator workstation and `/opt/blueai/qa/japanese-20261130` on the server. Credentials and database copies must never be committed or included in the shareable report.
+
+## Known source-quality boundary
+
+Live review found internal iPhone instructions mixing Data Roaming and Allow Cellular Data Switching. These controls have different purposes ([Apple Dual SIM](https://support.apple.com/en-us/109317), [Apple roaming options](https://support.apple.com/en-us/109037)). The common prompt distinguishes the labels. A narrow five-language output guard changes a positive instruction presenting them as alternatives into a localized device/OS clarification (`NEEDS_DETAILS`), without another paid retry or a service-error message. Separate instructions and explicit warnings remain valid. The same guard runs after language repair. This bounded rule does not establish all other technical or commercial claims as correct; the underlying documents still need content-owner review.
