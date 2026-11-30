@@ -22,6 +22,11 @@ final class ProductTravelDates {
     record Input(String durationText, Range range, boolean mentioned, boolean invalid,LocalDate single,Endpoint endpoint) { }
     private record Dated(int offset,LocalDate value) { }
     static Input parse(String text) {
+        // Relative dates need the customer's timezone and an agreed calendar date.
+        // Do not let Vietnamese "từ ngày" become the numeric quantity "tư ngày".
+        String normalizedText=ProductCatalogService.normalize(text);
+        if(Pattern.compile("ngay mai|ngay kia|tuan sau|cuoi tuan|\\b(?:tomorrow|tonight|next week|next weekend|this weekend)\\b|明天|后天|後天|下周|下週|周末|週末|내일|모레|다음\\s*주|이번\\s*주말").matcher(normalizedText).find())
+            return new Input("",null,true,true,null,Endpoint.UNSPECIFIED);
         List<Dated> dates=new ArrayList<>(); boolean invalid=false;
         StringBuilder rest=new StringBuilder(text);
         var korean=KOREAN.matcher(text);

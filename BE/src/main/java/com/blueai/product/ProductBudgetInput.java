@@ -7,7 +7,10 @@ import java.util.regex.Pattern;
 /** A missing currency remains a pending field; it is never guessed or converted. */
 final class ProductBudgetInput {
     private ProductBudgetInput() { }
-    private static final Pattern MARKER=Pattern.compile("\\b(?:under|budget|maximum|max)\\b|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?");
+    private static final Pattern MARKER=Pattern.compile("\\b(?:no more than|at most|up to|within|under|below|budget|maximum|max)\\b|khong qua|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?");
+    private static final Pattern STRONG=Pattern.compile("\\bbudget\\b|ngan sach|预算|預算|예산");
+    private static final Pattern MONEY=Pattern.compile("(?<![a-z0-9.\\-])(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?![a-z0-9])");
+    private static final Pattern NON_MONEY_UNIT=Pattern.compile("^\\s*(?:gb|mb|tb|days?|weeks?|ngay|tuan|nguoi|people|persons?|天|日|일|명|개)(?![a-z])");
     private static final Pattern REMOVE=Pattern.compile("(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없");
     private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다))*[.!。 ]*$");
     private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with)\\b)"));
@@ -22,10 +25,19 @@ final class ProductBudgetInput {
         ProductCatalogService.Budget value(){return !pending&&amount!=null&&currency!=null ? new ProductCatalogService.Budget(amount,currency) : null;}
         boolean accepts(String text) {
             text=currencyWords(text);
-            return MARKER.matcher(text).find()||REMOVE.matcher(text).find()
+            var marker=MARKER.matcher(text);
+            boolean limit=false;
+            while(marker.find()) {
+                String tail=text.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is)\\b|[:：])?\\s*","");
+                var money=MONEY.matcher(tail);
+                if(money.lookingAt()&&!NON_MONEY_UNIT.matcher(tail.substring(money.end())).find())limit=true;
+            }
+            var money=MONEY.matcher(text);boolean explicitMoney=false;
+            while(money.find())if((money.group(1)!=null||money.group(4)!=null)&&!NON_MONEY_UNIT.matcher(text.substring(money.end())).find())explicitMoney=true;
+            return STRONG.matcher(text).find()||limit||explicitMoney||REMOVE.matcher(text).find()
                     ||(pending||amount!=null)&&CURRENCY.matcher(text.strip()).matches()
                     ||pending&&VALUE.matcher(text.strip()).matches()
-                    ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高).*").matcher(text).matches();
+                    ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|gbp|cny|jpy|krw)?[.!。 ]*$").matcher(text).matches();
         }
         void apply(String text) {
             text=currencyWords(text);
@@ -38,11 +50,21 @@ final class ProductBudgetInput {
             else if(amount!=null)value=value.replaceFirst("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*","");
             var codeOnly=CURRENCY.matcher(value);
             if(codeOnly.matches()){currency=codeOnly.group(1).toUpperCase(Locale.ROOT);pending=amount==null;return;}
-            // The amount/currency may be followed by another independent request clause.
-            var matcher=VALUE.matcher(value);
-            if(!matcher.matches()) {
-                matcher=CLAUSE_VALUE.matcher(value);
-                if(!matcher.find()){pending=true;return;}
+            // Scan the money clause, never quantity/duration numbers elsewhere in the request.
+            if(Pattern.compile("\\d\\s*[-~–]\\s*\\d|(?:^|\\s)-\\s*\\d").matcher(value).find()){amount=null;pending=true;return;}
+            var scan=MONEY.matcher(value);List<int[]> candidates=new ArrayList<>();List<int[]> explicit=new ArrayList<>();
+            while(scan.find())if(!NON_MONEY_UNIT.matcher(value.substring(scan.end())).find()) {
+                int[] span={scan.start(),scan.end()};candidates.add(span);
+                if(scan.group(1)!=null||scan.group(4)!=null)explicit.add(span);
+            }
+            List<int[]> choices=explicit.isEmpty()?candidates:explicit;
+            if(choices.size()!=1){amount=null;pending=true;return;}
+            var span=choices.getFirst();var matcher=MONEY.matcher(value.substring(span[0],span[1]));
+            if(!matcher.matches()){amount=null;pending=true;return;}
+            String remainder=value.substring(span[1]).strip();
+            if(!VALUE.matcher("1 vnd "+remainder).matches()
+                    &&!Pattern.compile("^[,;，。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom)\\b|^每(?:人|张|張)|^1인당").matcher(remainder).find()) {
+                amount=null;pending=true;return;
             }
             String prefix=matcher.group(1),suffix=matcher.group(4);
             String code=suffix==null?prefix:suffix;

@@ -382,8 +382,17 @@ public class DialogRuntimeService {
     }
 
     private String missingEntityPrompt(DialogNodeInput node, String entityName) {
+        String field=switch(entityName==null?"":entityName.toLowerCase(Locale.ROOT)) {
+            case "data_usage","data_requirement"->"nhu cầu sử dụng dữ liệu";
+            case "destination","country","location"->"điểm đến";
+            case "duration","trip_duration","days"->"số ngày cần sử dụng";
+            case "budget"->"ngân sách và loại tiền tệ";
+            case "device","device_model"->"mẫu thiết bị đang sử dụng";
+            case "quantity"->"số lượng cần mua";
+            default->"thông tin còn thiếu để tiếp tục";
+        };
         return node == null || isBlank(node.missingEntityPrompt())
-                ? "Bạn vui lòng cho biết " + entityName + "."
+                ? "Bạn vui lòng cho biết " + field + "."
                 : node.missingEntityPrompt();
     }
 

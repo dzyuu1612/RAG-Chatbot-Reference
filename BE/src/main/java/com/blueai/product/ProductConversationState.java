@@ -16,8 +16,17 @@ public record ProductConversationState(
         @Pattern(regexp="VND|USD|EUR|GBP|CNY|JPY|KRW") String budgetCurrency,
         boolean budgetPending,@Valid ProductDataRequirement data,boolean dataPending,
         @Size(max=160) String selectedSku,boolean selectionInvalid,
-        @Size(max=6) List<@Size(max=160) String> displayedSkus
+        @Size(max=6) List<@Size(max=160) String> displayedSkus,
+        @Valid ProductSalesRequirements requirements
 ) {
+    /** Compatibility for existing saved sessions and callers; new constraints are additive. */
+    public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
+            boolean calendarMonth,boolean requiresDuration,boolean durationAmbiguous,boolean invalidDates,
+            String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
+            ProductDataRequirement data,boolean dataPending,String selectedSku,boolean selectionInvalid,List<String> displayedSkus) {
+        this(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,departureDate,returnDate,
+                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,null);
+    }
     public ProductConversationState {
         countries=countries==null?Set.of():Set.copyOf(countries);
         durations=durations==null?List.of():List.copyOf(durations);
@@ -25,6 +34,6 @@ public record ProductConversationState(
     }
     public ProductConversationState withDisplayedSkus(List<String> skus) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements);
     }
 }
