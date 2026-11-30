@@ -9,9 +9,9 @@ final class ProductBudgetInput {
     private ProductBudgetInput() { }
     private static final Pattern MARKER=Pattern.compile("\\b(?:under|budget|maximum|max)\\b|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?");
     private static final Pattern REMOVE=Pattern.compile("(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없");
-    private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|부탁합니다))*[.!。 ]*$");
+    private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다))*[.!。 ]*$");
     private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with)\\b)"));
-    private static final Pattern CURRENCY=Pattern.compile("^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|통화는|통화)\\s*[:：]?\\s*)?(vnd|usd|eur|gbp|cny|jpy|krw)(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다))?[.!。 ]*$");
+    private static final Pattern CURRENCY=Pattern.compile("^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|통화는|통화)\\s*[:：]?\\s*)?(vnd|usd|eur|gbp|cny|jpy|krw)(?:으로|로)?(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다|해\\s*주세요))?[.!。 ]*$");
     private static String currencyWords(String text) {
         String value=text.replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");

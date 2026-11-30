@@ -105,6 +105,30 @@ class KoreanProductConversationTest {
             assertThat(factory.getValidator().validate(answer.continuation())).isEmpty();
         }
     }
+
+    @ParameterizedTest @ValueSource(strings={"로 추천해 주세요.","로 추천해주세요.","이하로 추천해 주세요.","이내로 찾아 주세요.","로 알려 주세요.","예요.","으로 부탁드립니다."})
+    void explicitBudgetWithKoreanRequestEndingKeepsCurrencyAndOtherConstraints(String ending) {
+        var result=turn("안녕하세요. 미국 여행용 eSIM을 31일 동안 쓰고 싶어요. 총 10GB 이상, 예산 300000 VND"+ending);
+        assertThat(result.details()).doesNotContain(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(result.continuation().budgetAmount()).isEqualTo("300000");
+        assertThat(result.continuation().budgetCurrency()).isEqualTo("VND");
+        assertThat(result.request().countries()).containsExactly("US");
+        assertThat(result.request().days()).isEqualTo(31);
+        verify(catalog).adviceSnapshot(eq(Set.of("US")),eq(31),eq(new ProductCatalogService.Budget(new BigDecimal("300000"),"VND")),isNull(),any(ProductDataRequirement.class));
+    }
+
+    @ParameterizedTest @ValueSource(strings={"VND로","VND로 해 주세요.","USD으로 해주세요."})
+    void currencyClarificationAcceptsBoundedKoreanParticles(String reply) {
+        turn("미국 eSIM 30일 예산은 200");
+        var result=turn(reply);
+        assertThat(result.details()).doesNotContain(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(result.continuation().budgetAmount()).isEqualTo("200");
+        assertThat(result.continuation().budgetCurrency()).isEqualTo(reply.startsWith("VND")?"VND":"USD");
+    }
+
+    @Test void unknownTextAfterBudgetStillAsksRatherThanDiscardingPossibleConstraints() {
+        assertThat(turn("미국 eSIM 30일 예산은 300000 VND 알수없는조건").details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+    }
     @Test void ordinalUsesPreviouslyDisplayedSkuAndRevalidatesCurrentPriceAfterTranscriptTrimming() throws Exception {
         var answer=advisor.grounding("미국 여행용 eSIM 30일 추천해 주세요.",List.of(),false,null);
         var saved=mapper.readValue(mapper.writeValueAsString(answer.continuation()),ProductConversationState.class);
