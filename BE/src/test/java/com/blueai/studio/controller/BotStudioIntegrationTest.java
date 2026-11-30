@@ -28,6 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.List;
@@ -43,6 +44,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -57,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class BotStudioIntegrationTest {
 
     @MockitoBean private SystemMetricsService systemMetricsService;
-    @MockitoBean private RagChatService ragChatService;
+    @MockitoSpyBean private RagChatService ragChatService;
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private BotTurnRepository turnRepository;
@@ -565,7 +567,10 @@ class BotStudioIntegrationTest {
         );
         assertThat(saved.path("bot").path("customInstructions").asText()).isEqualTo(customInstructions);
 
-        when(ragChatService.previewWithSnapshot(
+        doReturn(new com.blueai.studio.dto.BotStudioDtos.RuntimeResponse(
+                "BlueAI đã tra cứu chính sách đổi trả cho bạn.", null, java.util.Map.of(), "BlueAI Core",
+                new com.blueai.studio.dto.BotStudioDtos.PreviewContext(null, null, null, java.util.Map.of()), false))
+                .when(ragChatService).previewWithSnapshot(
                 anyString(),
                 argThat(snapshot -> snapshot != null && "CSKH BlueAI".equals(snapshot.name())
                         && customInstructions.equals(snapshot.customInstructions())
@@ -573,10 +578,8 @@ class BotStudioIntegrationTest {
                         && "short".equals(snapshot.customization().answerLength())
                         && "steps".equals(snapshot.customization().responseStructure())
                         && "proactive".equals(snapshot.customization().proactivity())),
-                argThat(request -> "Chính sách đổi trả là gì?".equals(request.message()))
-        )).thenReturn(new com.blueai.studio.dto.BotStudioDtos.RuntimeResponse(
-                "BlueAI đã tra cứu chính sách đổi trả cho bạn.", null, java.util.Map.of(), "BlueAI Core",
-                new com.blueai.studio.dto.BotStudioDtos.PreviewContext(null, null, null, java.util.Map.of()), false));
+                argThat(request -> request != null && "Chính sách đổi trả là gì?".equals(request.message()))
+        );
 
         JsonNode response = postJson(
                 "/api/v1/studio/bots/" + botId + "/preview",

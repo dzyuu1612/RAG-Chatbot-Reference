@@ -22,6 +22,7 @@ final class LocalLanguageDetector {
             case VIETNAMESE -> "vi";
             case ENGLISH -> "en";
             case CHINESE -> "zh-CN";
+            case KOREAN -> ReplyLanguages.koreanEnabled() ? "ko-KR" : null;
             default -> null;
         };
     }

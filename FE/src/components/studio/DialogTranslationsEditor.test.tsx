@@ -48,12 +48,34 @@ afterEach(async () => {
 });
 
 describe('Dialog translation language selection', () => {
+  it.each([
+    [0, 'responseText', '안녕하세요 {{location}}'],
+    [1, 'missingEntityPrompt', '휴대전화 모델을 알려 주세요.'],
+    [2, 'irrelevantResponseText', '다시 말씀해 주시겠어요?'],
+  ] as const)('edits and clears Korean field %i without dropping any saved language', async (index, field, text) => {
+    const translations = {
+      en: { responseText: 'Hello', missingEntityPrompt: 'Device?', irrelevantResponseText: 'Please repeat' },
+      'zh-CN': { responseText: '你好' },
+      'ko-KR': { responseText: '안녕하세요', missingEntityPrompt: '기기는요?', irrelevantResponseText: '다시요?' },
+      ja: { responseText: 'こんにちは' },
+    };
+    current = { ...node, translations: structuredClone(translations) };
+    await renderEditor();
+    await selectLocale('ko-KR');
+    expect(host.querySelector('select')!.selectedOptions[0].textContent).toBe('Tiếng Hàn');
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+    await editText(host.querySelectorAll('textarea')[index], text);
+    expect(current.translations).toEqual({ ...translations, 'ko-KR': { ...translations['ko-KR'], [field]: text } });
+    await editText(host.querySelectorAll('textarea')[index], '');
+    expect(current.translations).toEqual({ ...translations, 'ko-KR': { ...translations['ko-KR'], [field]: '' } });
+    expect(current.englishResponseText).toBe('Hello');
+  });
   it('offers Simplified Chinese on a legacy draft and labels all three reply fields', async () => {
     await renderEditor();
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['ko-KR', 'Tiếng Hàn'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
@@ -73,10 +95,10 @@ describe('Dialog translation language selection', () => {
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'ja']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'ko-KR', 'ja']);
     await selectLocale('ja');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
-    expect(host.textContent).toContain('hỗ trợ trả lời bằng tiếng Việt, tiếng Anh và tiếng Trung giản thể');
+    expect(host.textContent).toContain('hỗ trợ trả lời bằng tiếng Việt, tiếng Anh, tiếng Trung giản thể và tiếng Hàn');
     await selectLocale('zh-CN');
     expect(host.querySelector('textarea')!.value).toBe('你好');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');

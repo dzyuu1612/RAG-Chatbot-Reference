@@ -15,7 +15,7 @@ public final class OutputLanguageAssessment {
     private static final Pattern HAN_PROSE = Pattern.compile("\\p{IsHan}+");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
-            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:esim|sim|apn|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
+            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
     // These are prose cues, not language votes or a Latin/Han character quota.
     // A statistical guess about a bare brand name is not sufficient to reject an answer.
     private static final Pattern ENGLISH_PROSE = Pattern.compile(
@@ -40,14 +40,18 @@ public final class OutputLanguageAssessment {
      */
     public static Result assess(String text, ReplyLanguagePolicy.State language, List<String> authorizedTerms) {
         if (text == null || text.isBlank() || language == null) return Result.UNCERTAIN;
-        String prose = TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(text, authorizedTerms)).replaceAll(" ");
+        String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(text, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
         if (prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
-            case HIRAGANA, KATAKANA, HANGUL -> true;
+            case HIRAGANA, KATAKANA -> true;
             default -> false;
         })) return Result.MISMATCH;
 
         boolean matched = false;
         boolean uncertain = false;
+        if (prose.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL)) {
+            if (!"ko-KR".equals(language.code())) return Result.MISMATCH;
+            matched = true;
+        }
         var latin = LATIN_PROSE.matcher(prose);
         while (latin.find()) {
             String run = latin.group().trim();

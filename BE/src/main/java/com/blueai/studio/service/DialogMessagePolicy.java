@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 final class DialogMessagePolicy {
     private static final Pattern GREETING_ONLY = Pattern.compile(
             "(?:(?:xin )?chao(?: ban|anh|chi|em|moi nguoi)?|hello|hi|hey|good morning|good afternoon|good evening)"
-                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好");
+                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
                     + "|(?:^| )co .+ khong(?: |$)|(?:^| )duoc khong(?: |$)"
@@ -28,7 +28,10 @@ final class DialogMessagePolicy {
                 || normalized.matches(".*(?:如何|怎么|为什么|什么|多少|请问|无法|不能|没有网络|安装|激活|退款|我想|我需要|请帮).*"));
         // Short slot replies and ambiguous acknowledgements stay in Dialog.
         // An unmatched substantive question must not be trapped by that state.
-        return chineseRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
+        long hangul=normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL).count();
+        boolean koreanRequest=hangul>=4&&!isGreetingOnly(normalized)
+                && Pattern.compile("어떻게|왜|무엇|얼마|언제|어디|설치|활성화|환불|연결.*안|신호|추천|구매|알려\\s*주|도와\\s*주").matcher(normalized).find();
+        return chineseRequest || koreanRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
                 || (words >= 4 && !hasRecognizedEntity && REQUEST_CUE.matcher(normalized).find());
     }
 }
