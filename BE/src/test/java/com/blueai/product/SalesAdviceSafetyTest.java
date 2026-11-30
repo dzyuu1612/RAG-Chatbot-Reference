@@ -178,4 +178,10 @@ class SalesAdviceSafetyTest {
         assertThat(changed.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
         assertThat(changed.facts()).isEmpty();
     }
+    @Test void shorterOnlyGroupPlansExplainTheTotalGroupBudget()throws Exception {
+        plans=List.of(fact("US-ONE-DAY",Set.of("US"),1,3,50000,"4G",false),plans.getFirst());
+        var g=turn("Tư vấn eSIM Mỹ 30 ngày cho 4 người, tổng ngân sách cả nhóm 300000 VND");
+        assertThat(g.details()).contains(ProductAdvisor.Detail.SHORTER_VALIDITY);
+        assertThat(g.deterministicReply(new ReplyLanguagePolicy.State("vi",false)).orElseThrow()).contains("4 eSIM","cả nhóm 300.000 VND","không đủ");
+    }
 }

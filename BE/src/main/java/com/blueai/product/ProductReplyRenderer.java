@@ -52,7 +52,7 @@ final class ProductReplyRenderer {
             int maximum=grounding.facts().stream().map(ProductFacts::validityDays).filter(Objects::nonNull).max(Integer::compareTo).orElseThrow();
             String countries=trip.countries().stream().map(code->ProductLabels.country(code,language)).sorted().collect(java.util.stream.Collectors.joining(", "));
             prompts.add(tr(language, "reply.shorter", countries, maximum, trip.days()));
-            return String.join("\n",prompts);
+            return String.join("\n",prompts)+groupBudget(language,grounding);
         }
         if(details.contains(ProductAdvisor.Detail.DATE_RANGE) && !grounding.facts().isEmpty()) {
             prompts.add(tr(language, "reply.dateOptions", trip.days()));
