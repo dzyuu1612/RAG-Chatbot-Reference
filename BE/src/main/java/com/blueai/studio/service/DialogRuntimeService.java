@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 @Service
 public class DialogRuntimeService {
 
-    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{M}+");
+    private static final Pattern COMBINING_MARKS = Pattern.compile("(?<=\\p{IsLatin})\\p{M}+");
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final double INTENT_THRESHOLD = 0.42;
     private static final int MAX_AUTOMATIC_STEPS = 20;
@@ -62,7 +62,7 @@ public class DialogRuntimeService {
         }
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
-        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터").contains(normalizedMessage)) {
+        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から").contains(normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -510,6 +510,10 @@ public class DialogRuntimeService {
     }
 
     private boolean containsPhrase(String message, String alias) {
+        if(alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
+                ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA)) {
+            return Pattern.compile(Pattern.quote(alias)+"(?=(?:に|へ|で|から|まで|を|は|です|、|\\s|$))").matcher(message).find();
+        }
         if(alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL)) {
             return Pattern.compile("(?<![\\p{L}\\p{N}_])"+Pattern.quote(alias)
                     + "(?=(?:(?:에서|으로|이에요|입니다|예요|은|는|이|가|을|를|에|로|와|과|도|요))?(?:\\s|$))").matcher(message).find();
@@ -550,7 +554,7 @@ public class DialogRuntimeService {
     }
 
     static String normalize(String input) {
-        String value = input == null ? "" : input.trim().toLowerCase(Locale.ROOT).replace('đ', 'd');
+        String value = input == null ? "" : Normalizer.normalize(input,Normalizer.Form.NFKC).trim().toLowerCase(Locale.ROOT).replace('đ', 'd');
         value = Normalizer.normalize(COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll(""),Normalizer.Form.NFC);
         return NON_WORD.matcher(value).replaceAll(" ").trim().replaceAll("\\s+", " ");
     }

@@ -1,7 +1,8 @@
 import type { StudioDialogNode, StudioDialogReply } from '../../api/blueAiApi';
 
 export function dialogReply(node: StudioDialogNode, locale: string): StudioDialogReply {
-  if (node.translations != null) return node.translations[locale] ?? {};
+  if (node.translations != null) return node.translations[locale]
+    ?? (locale === 'ja-JP' ? node.translations.ja : undefined) ?? {};
   return locale === 'en' ? {
     responseText: node.englishResponseText,
     missingEntityPrompt: node.englishMissingEntityPrompt,

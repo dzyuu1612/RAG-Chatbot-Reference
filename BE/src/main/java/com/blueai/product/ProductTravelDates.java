@@ -24,8 +24,9 @@ final class ProductTravelDates {
     static Input parse(String text) {
         // Relative dates need the customer's timezone and an agreed calendar date.
         // Do not let Vietnamese "từ ngày" become the numeric quantity "tư ngày".
+        text=java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC);
         String normalizedText=ProductCatalogService.normalize(text);
-        if(Pattern.compile("ngay mai|ngay kia|tuan sau|cuoi tuan|\\b(?:tomorrow|tonight|next week|next weekend|this weekend)\\b|明天|后天|後天|下周|下週|周末|週末|내일|모레|다음\\s*주|이번\\s*주말").matcher(normalizedText).find())
+        if(Pattern.compile("ngay mai|ngay kia|tuan sau|cuoi tuan|\\b(?:tomorrow|tonight|next week|next weekend|this weekend)\\b|明天|后天|後天|下周|下週|周末|週末|내일|모레|다음\\s*주|이번\\s*주말|明日|明後日|来週|今週末|来月").matcher(normalizedText).find())
             return new Input("",null,true,true,null,Endpoint.UNSPECIFIED);
         List<Dated> dates=new ArrayList<>(); boolean invalid=false;
         StringBuilder rest=new StringBuilder(text);
@@ -57,7 +58,7 @@ final class ProductTravelDates {
             for(int i=english.start();i<english.end();i++) rest.setCharAt(i,' ');
         }
         boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find()
-                ||Pattern.compile("출발|출국|귀국|귀환|돌아|여행\\s*날짜|\\d{4}\\s*년|\\d{1,2}\\s*월|월초|월말").matcher(text).find();
+                ||Pattern.compile("출발|출국|귀국|귀환|돌아|여행\\s*날짜|\\d{4}\\s*년|\\d{1,2}\\s*월|월초|월말|出発|帰国|帰り|旅行日程").matcher(text).find();
         dates.sort(Comparator.comparingInt(Dated::offset));
         Range range=null;LocalDate single=null;Endpoint endpoint=Endpoint.UNSPECIFIED;
         if(dates.size()==2 && !invalid) {
@@ -66,8 +67,8 @@ final class ProductTravelDates {
         } else if(dates.size()==1&&!invalid) {
             single=dates.getFirst().value();
             String normalized=ProductCatalogService.normalize(rest.toString());
-            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程|출발|출국|떠나|시작").matcher(normalized).find();
-            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來|귀국|귀환|돌아|복귀|종료").matcher(normalized).find();
+            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程|출발|출국|떠나|시작|出発").matcher(normalized).find();
+            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來|귀국|귀환|돌아|복귀|종료|帰国|帰り").matcher(normalized).find();
             if(depart!=returning)endpoint=depart?Endpoint.DEPARTURE:Endpoint.RETURN;
             else invalid=true;
         } else if(!dates.isEmpty())invalid=true;

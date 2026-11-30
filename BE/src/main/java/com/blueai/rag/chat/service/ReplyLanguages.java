@@ -5,7 +5,7 @@ import java.util.Map;
 /** Registry shared by detection and output. Stored locale strings remain backward compatible. */
 public final class ReplyLanguages {
     private static final Map<String, String> NAMES = Map.of(
-            "vi", "Vietnamese", "en", "English", "zh-CN", "Simplified Chinese", "ko-KR", "Korean");
+            "vi", "Vietnamese", "en", "English", "zh-CN", "Simplified Chinese", "ko-KR", "Korean", "ja-JP", "Japanese");
     private ReplyLanguages() { }
 
     public static boolean chineseEnabled() {
@@ -15,6 +15,8 @@ public final class ReplyLanguages {
 
     public static String canonical(String code) {
         if ("ko".equals(code)) code = "ko-KR";
+        if ("ja".equals(code)) code = "ja-JP";
+        if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
         if ("ko-KR".equals(code) && !koreanEnabled()) return "vi";
         if ("zh-CN".equals(code) && !chineseEnabled()) return "vi";
         return NAMES.containsKey(code == null ? "" : code) ? code : "vi";
@@ -26,4 +28,9 @@ public final class ReplyLanguages {
     }
 
     public static String name(String code) { return NAMES.get(canonical(code)); }
+
+    public static boolean japaneseEnabled() {
+        return !"false".equalsIgnoreCase(System.getProperty("blueai.chat.japanese-enabled",
+                System.getenv().getOrDefault("APP_CHAT_JAPANESE_ENABLED", "true")));
+    }
 }
