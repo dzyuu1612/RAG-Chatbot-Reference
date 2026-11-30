@@ -201,7 +201,8 @@ class GroundedReplyComposerTest {
     @ValueSource(strings = {" ", "{", "null", "[]", "{\"translation\":null}", "{\"translation\":1}",
             "{\"translation\":\"请开启数据漫游。\",\"sources\":[]}",
             "{\"translation\":\"请开启数据漫游。\",\"translation\":\"请开启数据漫游。\"}",
-            "{\"translation\":\"请开启数据漫游。\"} {}", "```json\n{\"translation\":\"请开启数据漫游。\"}\n```"})
+            "{\"translation\":\"请开启数据漫游。\"} {}", "```json\n{\"translation\":\"请开启数据漫游。\"}\n``` trailing",
+            "```json\n{\"translation\":\"请开启数据漫游。", "```json\n{\"translation\":\"请开启数据漫游。\"} {}\n```"})
     void malformedRepairPayloadsFallBackWithoutRetry(String raw) {
         when(completion.complete(anyList())).thenReturn(WRONG).thenReturn(raw);
 
@@ -209,6 +210,29 @@ class GroundedReplyComposerTest {
                 .isEqualTo(GroundedReplyComposer.safeFallback(CHINESE));
         verify(completion, times(2)).complete(anyList());
         verifyNoMoreInteractions(completion);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"```json\n%s\n```", "```\n%s\n```", "```json\n%s", "```json\r\n%s\r\n```"})
+    void providerPresentationFencesKeepStrictFactChecksAndOneRepair(String wrapper) throws Exception {
+        var korean = new ReplyLanguagePolicy.State("ko-KR", false);
+        String candidate = "Cài đặt에서 eSIM을 추가하세요. 10 GB를 7일 동안 사용할 수 있습니다.";
+        when(completion.complete(anyList())).thenReturn(candidate).thenAnswer(call -> {
+            String masked = maskedCandidate(call.getArgument(0));
+            return wrapper.formatted(json(masked.replace("Cài đặt", "설정")));
+        });
+        var reply = composer.compose(MESSAGES, korean, List.of());
+        assertThat(reply.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(reply.text()).isEqualTo(candidate.replace("Cài đặt", "설정"));
+        assertThat(reply.repaired()).isTrue();
+        verify(completion,times(2)).complete(anyList());
+        verifyNoMoreInteractions(completion);
+    }
+
+    @Test void fencedRepairCannotAddAnUnverifiedAmount() throws Exception {
+        when(completion.complete(anyList())).thenReturn(WRONG, "```json\n"+json("请开启数据漫游。费用100000 VND。")+"\n```");
+        assertThat(composer.compose(MESSAGES,CHINESE,List.of())).isEqualTo(GroundedReplyComposer.safeFallback(CHINESE));
+        verify(completion,times(2)).complete(anyList());
     }
 
     @ParameterizedTest

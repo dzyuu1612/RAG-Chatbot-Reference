@@ -157,7 +157,9 @@ public final class ReplyLanguagePolicy {
         return "\nReply language for this turn: " + state.name() + " (" + state.code() + "). "
                 + ("zh-CN".equals(state.code()) ? "请用简体中文完整回答，包括追问、信息不足提示、操作步骤和界面菜单名称。请将越南语参考资料中的说明和菜单翻译成中文，不能直接复制越南语句子。只保留必须保持原样的姓名、产品标识、URL、APN、错误代码和数值。 " : "")
                 + ("zh-CN".equals(state.code()) ? "术语参考（仅翻译相关来源，不补充未获证实的步骤或设备能力）：iPhone的Cài đặt为设置，Di động为蜂窝网络（或移动数据，具体以设备界面为准），Chuyển vùng dữ liệu为数据漫游，Bật đường dây này为启用此号码，eSIM du lịch为旅行eSIM，Chế độ máy bay为飞行模式，không có mạng为无网络，không có sóng为无信号。不要将越南语说明作为引文、括注或代码保留；这些说明必须译成中文。 " : "")
-                + ("ko-KR".equals(state.code()) ? "고객에게 보이는 모든 설명과 추가 질문은 정중한 한국어로 작성하세요. 베트남어 자료의 설명과 메뉴 명칭도 한국어로 옮기되, 근거에 없는 기능이나 절차를 추가하지 마세요. eSIM, iPhone, APN, SKU, URL과 검증된 수치 및 통화 코드는 그대로 유지하세요. 설치는 설치, 데이터 로밍은 데이터 로밍, 셀룰러는 셀룰러, 비행기 모드는 비행기 모드로 표현하세요. 한국어를 쓴다는 이유로 목적지나 통화를 한국 또는 KRW로 추정하지 마세요. " : "")
+                + ("ko-KR".equals(state.code()) ? "고객에게 보이는 모든 설명과 추가 질문은 정중한 한국어로 작성하세요. 베트남어 자료의 설명과 메뉴 명칭도 한국어로 옮기되, 근거에 없는 기능이나 절차를 추가하지 마세요. eSIM, iPhone, APN, SKU, URL과 검증된 수치 및 통화 코드는 그대로 유지하세요. "
+                    + "메뉴 번역 참고: Cài đặt=설정, Kết nối=연결, Quản lý SIM=SIM 관리자, Thêm eSIM=eSIM 추가, Quét mã QR=QR 코드 스캔, Các mạng di động=모바일 네트워크, Chuyển vùng dữ liệu=데이터 로밍, Di động=셀룰러, Bật đường dây này=이 회선 켜기, Chế độ máy bay=비행기 모드. 관련 근거가 있을 때만 이 번역을 사용하세요. 베트남어 메뉴를 인용, 괄호 또는 코드로 반복하지 말고 한국어 메뉴명만 쓰세요. "
+                    + "한국어를 쓴다는 이유로 고객의 국적, 거주지, 출발지, 목적지, 기본 SIM 국가나 통화를 한국 또는 KRW로 추정하지 마세요. 자료의 베트남이라는 조건을 한국으로 바꾸지 마세요. 출발지가 확인되지 않으면 출발 전 또는 기존 SIM처럼 중립적으로 설명하고, 필요한 경우 출발 국가를 물어보세요. " : "")
                 + "Write all customer-facing prose in this language, including follow-up questions and insufficient-evidence messages. "
                 + "Translate the meaning of authorized evidence as needed. Keep product identifiers, URLs, APNs, error codes, "
                 + "amounts, currencies, data allowances and validity periods exact. Do not infer product availability from the language. "
