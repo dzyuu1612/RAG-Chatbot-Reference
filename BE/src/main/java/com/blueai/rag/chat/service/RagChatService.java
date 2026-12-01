@@ -207,7 +207,7 @@ public class RagChatService {
             AnswerOrigin origin = dialogResponse.trace() != null && "CONTEXT_CONFIRMATION".equals(dialogResponse.trace().route())
                     ? AnswerOrigin.DIALOG_CONTEXT_CONFIRMATION : AnswerOrigin.DIALOG;
             return saveAnswer(conversation, question, dialogResponse.message(), List.of(),
-                    usedContext ? evaluation.grounding().sources() : List.of(), origin);
+                    usedContext ? evaluation.grounding().sources() : List.of(), origin, dialogResponse.answerStatus());
         }
 
         ProductAdvisor.Grounding productSnapshot = products(question, context,dialogContext.productState());

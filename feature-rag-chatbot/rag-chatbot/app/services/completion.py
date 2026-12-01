@@ -18,6 +18,13 @@ from app.models.schemas import (
 LOGGER = logging.getLogger("blueai.rag.completion")
 
 
+def _is_ambiguous_timeout(error: Exception) -> bool:
+    if isinstance(error, TimeoutError):
+        return True
+    message = str(error).upper()
+    return "TIMEOUT" in message or "TIMED OUT" in message
+
+
 def _is_transient_completion_error(error: Exception) -> bool:
     message = str(error).upper()
     return any(
@@ -73,8 +80,6 @@ class CompletionService:
             for message in request.messages
         ]
         models = _chat_models()
-        if request.operation_id:
-            models = models[:1]
         for index, model_name in enumerate(models):
             try:
                 # The Java client sends an OpenAI-compatible model name, which
@@ -116,7 +121,15 @@ class CompletionService:
                 )
             except Exception as error:
                 has_fallback = index + 1 < len(models)
-                if not has_fallback or not _is_transient_completion_error(error):
+                can_failover = _is_transient_completion_error(error) and not (
+                    request.operation_id and _is_ambiguous_timeout(error)
+                )
+                if not has_fallback or not can_failover:
+                    LOGGER.exception(
+                        "Gemini chat completion failed on model %s (operation_id=%s).",
+                        model_name,
+                        request.operation_id,
+                    )
                     raise
                 LOGGER.warning(
                     "Gemini chat model %s is temporarily unavailable; trying configured fallback %s.",

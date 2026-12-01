@@ -1,12 +1,16 @@
 package com.blueai.rag.chat.service;
 
 import com.blueai.auth.exception.ApiException;
+import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
+import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeResponse;
 import com.blueai.studio.service.BotSnapshot;
 
@@ -19,6 +23,7 @@ import java.util.regex.Pattern;
 /** Localizes legacy Dialog output without changing routing, slots or actions. */
 @Service
 public class BilingualReplyService {
+    private static final Logger LOG = LoggerFactory.getLogger(BilingualReplyService.class);
     public static final String LANGUAGE_ATTRIBUTE = "blueai.replyLanguage";
     private static final Map<String, String> ENGLISH_ERRORS = Map.ofEntries(
             Map.entry("AI_TOKEN_QUOTA_EXHAUSTED", "Your AI usage limit has been reached. Please try again after the limit resets."),
@@ -301,9 +306,26 @@ public class BilingualReplyService {
     }
 
     public RuntimeResponse dialogReply(RuntimeResponse result, ReplyLanguagePolicy.State language, Boolean coreEnabled) {
-        return new RuntimeResponse(localize(result.message(), language, !Boolean.FALSE.equals(coreEnabled), result.context().variables()), result.matchedIntent(),
-                result.recognizedEntities(), result.matchedNode(), result.context().withLanguage(language), result.fallback(),
-                result.dialogHandled(), result.trace(), result.sources(), result.contextSources());
+        PreviewContext preservedContext = (result.context() == null
+                ? new PreviewContext(null, null, null, Map.of())
+                : result.context()).withLanguage(language);
+        Map<String, String> variables = result.context() == null ? Map.of() : result.context().variables();
+        try {
+            String localized = localize(result.message(), language, !Boolean.FALSE.equals(coreEnabled), variables);
+            return new RuntimeResponse(localized, result.matchedIntent(), result.recognizedEntities(), result.matchedNode(),
+                    preservedContext, result.fallback(), result.dialogHandled(), result.trace(),
+                    result.sources(), result.contextSources(), result.answerStatus());
+        } catch (ApiException exception) {
+            if (!"REPLY_TRANSLATION_FAILED".equals(exception.getCode())) {
+                throw exception;
+            }
+            LOG.warn("Dialog reply translation failed; returning SAFE_FALLBACK while preserving step (node={}, pendingEntity={}, language={}).",
+                    result.matchedNode(), preservedContext.pendingEntity(), language.code(), exception);
+            GroundedReplyComposer.Reply safe = GroundedReplyComposer.safeFallback(language);
+            return new RuntimeResponse(safe.text(), result.matchedIntent(), result.recognizedEntities(), result.matchedNode(),
+                    preservedContext, true, result.dialogHandled(), result.trace(),
+                    result.sources(), result.contextSources(), AnswerStatus.SAFE_FALLBACK);
+        }
     }
 
     private static String withoutEntityValues(String text, Map<String, String> variables) {

@@ -102,6 +102,24 @@ class CompletionUsageTest(unittest.TestCase):
         self.assertEqual(["test-primary", "test-backup"],
                          [call.kwargs["model"] for call in self.factory.call_args_list])
 
+    def test_operation_id_keeps_model_failover_with_zero_sdk_retries(self):
+        unavailable = Mock()
+        unavailable.invoke.side_effect = RuntimeError("503 HIGH DEMAND")
+        self.factory.side_effect = [unavailable, self.llm]
+        response = self.ask(operation_id="op-123")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("test-backup", response.json()["model"])
+        self.assertEqual(["test-primary", "test-backup"],
+                         [call.kwargs["model"] for call in self.factory.call_args_list])
+        self.assertEqual([0, 0], [call.kwargs["max_retries"] for call in self.factory.call_args_list])
+
+    def test_unhandled_failure_logs_exception_before_returning_502(self):
+        self.llm.invoke.side_effect = RuntimeError("401 UNAUTHENTICATED")
+        with self.assertLogs(completion_service.LOGGER, level="ERROR") as captured:
+            response = self.ask(operation_id="op-fail")
+        self.assertEqual(502, response.status_code)
+        self.assertTrue(any("op-fail" in msg for msg in captured.output))
+
     def test_history_and_system_prompt_are_sent_to_the_provider(self):
         response = self.ask(messages=[
             {"role": "system", "content": "System instructions"},

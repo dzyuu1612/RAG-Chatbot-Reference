@@ -173,7 +173,7 @@ class GroundedReplyComposerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"missing", "duplicate", "reordered", "altered", "foreign", "newAmount", "newSource"})
+    @ValueSource(strings = {"missing", "duplicate", "altered", "foreign", "newAmount", "newSource"})
     void invalidFactEditsFallBackWithoutAnotherCompletion(String edit) throws Exception {
         stubRepair(FACTUAL_CANDIDATE, masked -> {
             var markers = markers(masked);
@@ -181,7 +181,6 @@ class GroundedReplyComposerTest {
             return switch (edit) {
                 case "missing" -> valid.replace(markers.getFirst(), "");
                 case "duplicate" -> valid + markers.getFirst();
-                case "reordered" -> factualTranslation(List.of(markers.get(1), markers.get(0), markers.get(2), markers.get(3)));
                 case "altered" -> valid.replace(markers.getFirst(), markers.getFirst().replace("_0__", "_00__"));
                 case "foreign" -> valid + "__BLUEAI_FACT_foreign_0__";
                 case "newAmount" -> valid + "另送99 GB流量。";
@@ -194,6 +193,36 @@ class GroundedReplyComposerTest {
                 .isEqualTo(GroundedReplyComposer.safeFallback(CHINESE));
         verify(completion, times(2)).complete(anyList());
         verifyNoMoreInteractions(completion);
+    }
+
+    @Test
+    void reorderedPlaceholdersSucceedForSovGrammarAndTargetScriptWithBrandNames() throws Exception {
+        var japanese = new ReplyLanguagePolicy.State("ja-JP", false);
+        String svoCandidate = "Use TEST-JP-7D with 10 GB for 7 days via SoftBank.";
+        var evidence = List.of(source("USER_DOCUMENT", "guide.txt", "TEST-JP-7D; 10 GB; 7 days"));
+        stubRepair(svoCandidate, masked -> {
+            var markers = markers(masked);
+            assertThat(markers).hasSize(3);
+            // SOV Japanese puts 7 days (markers.get(2)) before 10 GB (markers.get(1)) and keeps brand SoftBank.
+            return "SoftBankの" + markers.get(0) + "は" + markers.get(2) + "日間で合計" + markers.get(1) + "をご利用いただけます。";
+        });
+
+        var reply = composer.compose(MESSAGES, japanese, evidence);
+
+        assertThat(reply.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(reply.repaired()).isTrue();
+        assertThat(reply.text()).contains("SoftBank", "TEST-JP-7D", "7日間", "10 GB");
+
+        var korean = new ReplyLanguagePolicy.State("ko-KR", false);
+        var koCompletion = mock(RagCompletionClient.class);
+        when(koCompletion.complete(anyList())).thenReturn(
+                "Please enable data roaming on your Samsung Galaxy phone.",
+                json("Samsung Galaxy에서 데이터 로밍을 켜 주세요.")
+        );
+        var koReply = new GroundedReplyComposer(koCompletion, mapper).compose(MESSAGES, korean, List.of());
+        assertThat(koReply.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(koReply.repaired()).isTrue();
+        assertThat(koReply.text()).isEqualTo("Samsung Galaxy에서 데이터 로밍을 켜 주세요.");
     }
 
     @ParameterizedTest

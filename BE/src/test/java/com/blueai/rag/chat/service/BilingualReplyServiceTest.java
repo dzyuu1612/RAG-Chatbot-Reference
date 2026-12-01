@@ -1,6 +1,7 @@
 package com.blueai.rag.chat.service;
 
 import com.blueai.auth.exception.ApiException;
+import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -56,9 +57,15 @@ class BilingualReplyServiceTest {
         var context = new PreviewContext(null, null, null, Map.of("location", "Hà Nội"));
         var result = new RuntimeResponse("Bạn đã chọn địa điểm Hà Nội.", null, Map.of(), "confirmed", context, false);
         when(completion.complete(anyList())).thenReturn("{\"translation\":\"Your location is Hanoi.\"}");
-        assertThatThrownBy(() -> replies.dialogReply(result, english, true)).isInstanceOf(ApiException.class);
+        RuntimeResponse failed = replies.dialogReply(result, english, true);
+        assertThat(failed.answerStatus()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
+        assertThat(failed.fallback()).isTrue();
+        assertThat(failed.message()).isEqualTo(GroundedReplyComposer.safeFallback(english).text());
+        assertThat(failed.context().variables()).containsEntry("location", "Hà Nội");
         when(completion.complete(anyList())).thenReturn("{\"translation\":\"Your location is Hà Nội.\"}");
-        assertThat(replies.dialogReply(result, english, true).message()).isEqualTo("Your location is Hà Nội.");
+        RuntimeResponse ok = replies.dialogReply(result, english, true);
+        assertThat(ok.message()).isEqualTo("Your location is Hà Nội.");
+        assertThat(ok.answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
     }
 
     @Test
@@ -258,7 +265,12 @@ class BilingualReplyServiceTest {
         var original = new RuntimeResponse("Bạn Minh đã chọn địa điểm Hà Nội.", "location", Map.of(), "confirmed", context, false);
         for (String translated : List.of("您好Minh，您选择的位置是河内。", "您好Minh，您选择的位置是Hà Nội。Hà Nội。", "您好明，您选择的位置是Hà Nội。")) {
             when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + translated + "\"}");
-            assertThatThrownBy(() -> replies.dialogReply(original, chinese, true)).isInstanceOf(ApiException.class);
+            RuntimeResponse safe = replies.dialogReply(original, chinese, true);
+            assertThat(safe.answerStatus()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
+            assertThat(safe.fallback()).isTrue();
+            assertThat(safe.message()).isEqualTo(GroundedReplyComposer.safeFallback(chinese).text());
+            assertThat(safe.matchedNode()).isEqualTo("confirmed");
+            assertThat(safe.context().variables()).containsEntry("location", "Hà Nội").containsEntry("customer", "Minh");
         }
         String valid = "您好Minh，您选择的位置是Hà Nội。";
         when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + valid + "\"}");
@@ -330,7 +342,40 @@ class BilingualReplyServiceTest {
         var context = new PreviewContext(null, null, null, Map.of("location", "北京"));
         var original = new RuntimeResponse("Bạn đã chọn địa điểm 北京.", "location", Map.of(), "confirmed", context, false);
         when(completion.complete(anyList())).thenReturn("{\"translation\":\"Your destination is 北京. Please enable data roaming.\"}");
-        assertThatThrownBy(() -> replies.dialogReply(original, chinese, true))
-                .isInstanceOfSatisfying(ApiException.class, exception -> assertThat(exception.getCode()).isEqualTo("REPLY_TRANSLATION_FAILED"));
+        RuntimeResponse safe = replies.dialogReply(original, chinese, true);
+        assertThat(safe.answerStatus()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
+        assertThat(safe.fallback()).isTrue();
+        assertThat(safe.message()).isEqualTo(GroundedReplyComposer.safeFallback(chinese).text());
+        assertThat(safe.context().variables()).containsEntry("location", "北京");
+    }
+
+    @Test
+    void dialogReplyConvertsTranslationFailureToSafeFallbackAndPreservesWaitingStepAnd429() {
+        var japanese = new ReplyLanguagePolicy.State("ja-JP", true);
+        var context = new PreviewContext("plan", "country", "greeting", Map.of("customer", "An"), "plan");
+        var waitingStep = new RuntimeResponse("Bạn đi nước nào?", "plan", Map.of("customer", "An"), "plan",
+                context, false, true);
+
+        when(completion.complete(anyList())).thenReturn("not-valid-json");
+        RuntimeResponse safe = replies.dialogReply(waitingStep, japanese, true);
+        assertThat(safe.answerStatus()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
+        assertThat(safe.fallback()).isTrue();
+        assertThat(safe.dialogHandled()).isTrue();
+        assertThat(safe.message()).isEqualTo(GroundedReplyComposer.safeFallback(japanese).text());
+        assertThat(safe.matchedNode()).isEqualTo("plan");
+        assertThat(safe.matchedIntent()).isEqualTo("plan");
+        assertThat(safe.context().pendingEntity()).isEqualTo("country");
+        assertThat(safe.context().waitingNode()).isEqualTo("plan");
+        assertThat(safe.context().variables()).containsEntry("customer", "An");
+        assertThat(safe.context().replyLanguage()).isEqualTo("ja-JP");
+        assertThat(safe.context().languageExplicit()).isTrue();
+
+        var rateLimited = new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AI_PROVIDER_RATE_LIMITED", "Rate limited", 60L);
+        doThrow(rateLimited).when(completion).complete(anyList());
+        assertThatThrownBy(() -> replies.dialogReply(waitingStep, japanese, true)).isSameAs(rateLimited);
+
+        var llmFailed = new ApiException(HttpStatus.BAD_GATEWAY, "LLM_REQUEST_FAILED", "Upstream failed");
+        doThrow(llmFailed).when(completion).complete(anyList());
+        assertThatThrownBy(() -> replies.dialogReply(waitingStep, japanese, true)).isSameAs(llmFailed);
     }
 }
