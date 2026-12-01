@@ -134,6 +134,25 @@ public class ProductCatalogService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot browseSnapshot(Set<String> countries,Integer days,Budget budget,ProductDataRequirement data,ProductSalesRequirements requirements,int page) {
+        if(page<0||page>100||!properties.adviceConfigured()||budget!=null&&!properties.isSellingPriceCurrencyConfirmed())
+            return new AdviceSnapshot(Availability.UNAVAILABLE,List.of());
+        Product latest=currentSourceLatest();
+        if(latest==null||latest.getSnapshotId()==null)return new AdviceSnapshot(Availability.UNAVAILABLE,List.of());
+        if(!fresh(latest))return new AdviceSnapshot(Availability.STALE,List.of());
+        Specification<Product> spec=currentSourceSpec().and((root,q,cb)->{
+            var conditions=new ArrayList<jakarta.persistence.criteria.Predicate>();
+            conditions.add(cb.equal(root.get("snapshotId"),latest.getSnapshotId()));
+            for(String country:countries)conditions.add(cb.like(root.get("locationCodes"),"%|"+country+"|%"));
+            if(days!=null)conditions.add(cb.greaterThanOrEqualTo(root.get("durationDays"),days));
+            if(budget!=null){conditions.add(cb.equal(root.get("currencyCode"),budget.currencyCode()));conditions.add(cb.lessThanOrEqualTo(root.get("sellingPrice"),budget.amount()));}
+            return cb.and(conditions.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        });
+        // Seven verified rows provide six visible items and a truthful next-page indicator.
+        return new AdviceSnapshot(Availability.READY,eligible(spec,Sort.by("currencyCode","sellingPrice","sku"),data,requirements,page*6,7));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdviceSnapshot comparisonSnapshot(List<String> skus) {
         if(!properties.adviceConfigured()||skus.size()<2||skus.size()>6)return new AdviceSnapshot(Availability.UNAVAILABLE,List.of());
         Product latest=currentSourceLatest();
@@ -144,13 +163,20 @@ public class ProductCatalogService {
         return new AdviceSnapshot(Availability.READY,skus.stream().flatMap(sku->facts.stream().filter(f->f.sku().equalsIgnoreCase(sku))).toList());
     }
     private List<ProductFacts> eligible(Specification<Product> spec,Sort sort,ProductDataRequirement data,ProductSalesRequirements requirements) {
+        return eligible(spec,sort,data,requirements,0,6);
+    }
+    private List<ProductFacts> eligible(Specification<Product> spec,Sort sort,ProductDataRequirement data,ProductSalesRequirements requirements,int offset,int limit) {
         List<ProductFacts> eligible = new ArrayList<>();
+        int skipped=0;
         // Scan beyond rejected cheapest rows, but bound work per chat request.
-        for (int page = 0; page < 16 && eligible.size() < 6; page++) {
+        for (int page = 0; page < 16 && eligible.size() < limit; page++) {
             Page<Product> found = repository.findAll(spec, PageRequest.of(page,64,sort));
-            found.stream().map(this::facts).filter(ProductQuality::eligible).filter(fact->data==null||data.matches(fact))
-                    .filter(requirements::matches)
-                    .limit(6 - eligible.size()).forEach(eligible::add);
+            for(Product item:found) {
+                var fact=facts(item);
+                if(!ProductQuality.eligible(fact)||data!=null&&!data.matches(fact)||!requirements.matches(fact))continue;
+                if(skipped++<offset)continue;
+                eligible.add(fact);if(eligible.size()==limit)break;
+            }
             if (!found.hasNext()) break;
         }
         return List.copyOf(eligible);

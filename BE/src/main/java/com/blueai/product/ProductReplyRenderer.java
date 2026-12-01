@@ -22,7 +22,9 @@ final class ProductReplyRenderer {
             case NEEDS_DETAILS -> Optional.of(details(language,grounding));
             case NO_MATCHES -> Optional.of(tr(language, "reply.noMatches")+groupBudget(language,grounding));
             case MATCHES -> Optional.of((grounding.details().contains(ProductAdvisor.Detail.COMPARISON)?tr(language,"reply.comparison")+"\n":"")
+                    +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?tr(language,"reply.browse",grounding.continuation().flow().page()+1)+"\n":"")
                     +matches(language, grounding.facts())+groupBudget(language,grounding)+groupSummary(language,grounding)
+                    +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?"\n"+tr(language,grounding.details().contains(ProductAdvisor.Detail.BROWSE_MORE)?"reply.browseMore":"reply.browseEnd"):"")
                     +(grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)?"\n" + ProductLabels.label(language,"supportNext") : ""));
         };
     }
@@ -31,6 +33,11 @@ final class ProductReplyRenderer {
         List<String> prompts = new ArrayList<>();
         var trip=grounding.request();
         if(details.contains(ProductAdvisor.Detail.TRANSACTION))return tr(language,"reply.transaction");
+        if(details.contains(ProductAdvisor.Detail.CONFIRM_COUNTRY)) {
+            String code=grounding.continuation().flow().candidateCountry();
+            return tr(language,"reply.confirmCountry",ProductLabels.country(code,language));
+        }
+        if(details.contains(ProductAdvisor.Detail.BROWSE_END))return tr(language,"reply.browseEnd");
         if(details.contains(ProductAdvisor.Detail.COMPARISON))return tr(language,"reply.comparisonSelect");
         if(details.contains(ProductAdvisor.Detail.DESTINATION_CHANGE))return tr(language,"reply.destinationChange");
         if(details.contains(ProductAdvisor.Detail.ITINERARY)) {
@@ -43,6 +50,8 @@ final class ProductReplyRenderer {
         if(details.contains(ProductAdvisor.Detail.QUANTITY))return tr(language,"reply.quantity");
         if(details.contains(ProductAdvisor.Detail.BUDGET_SCOPE))return tr(language,"reply.budgetScope");
         if(details.contains(ProductAdvisor.Detail.SELECTION))return tr(language, "reply.selection");
+        if(details.contains(ProductAdvisor.Detail.COUNTRY))return tr(language,"reply.country");
+        if(details.contains(ProductAdvisor.Detail.COUNTRY_AVAILABLE))return tr(language,"reply.countryAvailable",trip.countries().stream().map(code->ProductLabels.country(code,language)).sorted().collect(java.util.stream.Collectors.joining(", ")));
         if(trip.dates()!=null) {
             var dates=trip.dates();
             String start=dates.start().toString(),end=dates.end().toString();
@@ -71,7 +80,7 @@ final class ProductReplyRenderer {
         return String.join(" ", prompts);
     }
     private static String matches(String language, List<ProductFacts> facts) {
-        StringBuilder text = new StringBuilder(tr(language, "reply.list"));
+        StringBuilder text = new StringBuilder(tr(language, "reply.list",facts.size()));
         for (ProductFacts fact : facts) {
             text.append("\n- ").append(fact.sku()).append(" — ").append(ProductLabels.name(fact,language));
             text.append("; ").append(tr(language, "reply.coverage"));

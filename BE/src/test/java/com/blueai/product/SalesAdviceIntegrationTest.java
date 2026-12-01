@@ -118,6 +118,43 @@ class SalesAdviceIntegrationTest {
         }
         verifyNoInteractions(completion,retrieval);verifyNoInteractions(upstream);
     }
+    @ParameterizedTest @MethodSource("com.blueai.product.ProductSalesQualificationTest#languages")
+    void qualificationIsSharedByPersistedChatPreviewAndWidget(String language,String opening,String country,String days)throws Exception {
+        sync(List.of(plan("TW-ONE","TW",7,3,"100000","4G"),plan("TW-TWO","TW",10,5,"150000","5G"),
+                plan("TW-THREE","TW",30,10,"200000","5G"),plan("TW-FOUR","TW",30,20,"300000","5G")));
+        User owner=users.saveAndFlush(new User(UUID.randomUUID()+"@example.test","unused","Qualification QA",UserRole.ADMIN));
+        var config=bot(owner,true);String address="127.13."+Math.floorMod(owner.getId().hashCode(),200)+".2";
+        var session=runtime.createSession(config.bot().publicKey(),address);
+        var conversation=conversations.saveAndFlush(new Conversation(owner,"Qualification QA"));PreviewContext preview=null;
+        String[] questions={opening,country,days};
+        for(int index=0;index<questions.length;index++) {
+            String question=questions[index];
+            var a=chat.ask(owner.getId(),conversation.getId(),new AskQuestionRequest(question));
+            var p=studio.preview(owner.getId(),config.bot().id(),new PreviewRequest(question,preview));
+            preview=mapper.readValue(mapper.writeValueAsString(p.context()),PreviewContext.class);
+            var request=new RuntimeMessageRequest(UUID.randomUUID().toString(),question);
+            var w=runtime.message(session.sessionId(),session.accessToken(),request,address);
+            assertThat(runtime.message(session.sessionId(),session.accessToken(),request,address)).isEqualTo(w);
+            String expected=index<2?"NEEDS_DETAILS":"ANSWERED";
+            assertThat(a.assistantMessage().answerStatus().name()).isEqualTo(expected);
+            assertThat(p.answerStatus().name()).isEqualTo(expected);assertThat(w.result().answerStatus().name()).isEqualTo(expected);
+            for(String text:List.of(a.assistantMessage().content(),p.message(),w.result().message())) {
+                assertThat(text).doesNotContain("[S1]","LLM_RESPONSE","RAG API");
+                if(index<2)assertThat(text).doesNotContain("TW-ONE","TW-TWO","TW-THREE");
+                else assertThat(text).contains("TW-ONE").doesNotContain("TW-FOUR");
+            }
+        }
+        verifyNoInteractions(completion,retrieval);verifyNoInteractions(upstream);
+    }
+    @Test void cataloguePagesKeepVerifiedIdentityAcrossSqlPageBoundaries() {
+        List<JsonNode> values=new ArrayList<>();
+        for(int i=0;i<75;i++)values.add(plan("TW-"+i,"TW",7,3,Integer.toString(100+i),"4G"));
+        sync(values);
+        var one=catalog.browseSnapshot(Set.of("TW"),null,null,null,ProductSalesRequirements.empty(),0);
+        var eleven=catalog.browseSnapshot(Set.of("TW"),null,null,null,ProductSalesRequirements.empty(),11);
+        assertThat(one.facts()).hasSize(7);assertThat(eleven.facts()).hasSize(7);
+        assertThat(eleven.facts()).extracting(ProductFacts::sku).containsExactly("TW-66","TW-67","TW-68","TW-69","TW-70","TW-71","TW-72");
+    }
     @Test void coreOffBotsRemainInDialogWithoutAnyProviderOrProductCall(){
         User owner=users.saveAndFlush(new User(UUID.randomUUID()+"@example.test","unused","Dialog audit",UserRole.ADMIN));var config=bot(owner,false);
         var session=runtime.createSession(config.bot().publicKey(),"127.12.1.1");
