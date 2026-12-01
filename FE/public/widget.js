@@ -130,18 +130,28 @@
   form.append(input, send);
   panel.appendChild(form);
 
+  const COMPOSITION_END_GUARD_MS = 50;
   let initialized = false;
   let sessionId;
   let accessToken;
   let busy = false;
   let composing = false;
+  let compositionEndedAt = Number.NEGATIVE_INFINITY;
 
-  input.addEventListener('compositionstart', () => { composing = true; });
-  input.addEventListener('compositionend', () => { composing = false; });
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+    compositionEndedAt = Number.NEGATIVE_INFINITY;
+  });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    // Safari/WebKit can emit Enter with isComposing=false immediately after compositionend.
+    compositionEndedAt = Date.now();
+  });
   input.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    if (event.shiftKey || composing || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    const recentlyEnded = Date.now() - compositionEndedAt < COMPOSITION_END_GUARD_MS;
+    if (event.shiftKey || composing || recentlyEnded || event.isComposing || event.keyCode === 229 || event.repeat) return;
     form.requestSubmit();
   });
 
@@ -161,22 +171,41 @@
     notice.classList.add('visible');
   };
 
+  const resetSession = () => {
+    initialized = false;
+    sessionId = undefined;
+    accessToken = undefined;
+  };
+
+  const readRetryAfterSeconds = (response) => {
+    const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '60', 10);
+    return Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60;
+  };
+
+  const openSession = async (announceWelcome = true) => {
+    status.textContent = 'Đang kết nối…';
+    notice.classList.remove('visible');
+    const response = await fetch(`${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions`, { method: 'POST' });
+    if (response.status === 429) {
+      throw new Error(`Bạn đang gửi yêu cầu quá nhanh. Vui lòng thử lại sau ${readRetryAfterSeconds(response)} giây.`);
+    }
+    if (!response.ok) throw new Error('Chatbot chưa được phát hành hoặc tạm thời không khả dụng.');
+    const session = await response.json();
+    sessionId = session.sessionId;
+    accessToken = session.accessToken;
+    initialized = true;
+    status.textContent = 'Sẵn sàng hỗ trợ';
+    if (announceWelcome && session.welcome && session.welcome.message) addMessage('assistant', session.welcome.message);
+  };
+
   const initialize = async () => {
     if (initialized || busy) return;
     busy = true;
     send.disabled = true;
-    status.textContent = 'Đang kết nối…';
-    notice.classList.remove('visible');
     try {
-      const response = await fetch(`${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions`, { method: 'POST' });
-      if (!response.ok) throw new Error('Chatbot chưa được phát hành hoặc tạm thời không khả dụng.');
-      const session = await response.json();
-      sessionId = session.sessionId;
-      accessToken = session.accessToken;
-      initialized = true;
-      status.textContent = 'Sẵn sàng hỗ trợ';
-      if (session.welcome && session.welcome.message) addMessage('assistant', session.welcome.message);
+      await openSession(messages.children.length === 0);
     } catch (error) {
+      resetSession();
       status.textContent = 'Không thể kết nối';
       showError(error instanceof Error ? error.message : 'Không thể khởi tạo phiên chat.');
     } finally {
@@ -218,31 +247,51 @@
     }
   };
 
+  const createRequestId = () => (
+    window.crypto && window.crypto.randomUUID
+      ? window.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  );
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const message = input.value.trim();
+    const draft = input.value;
+    const message = draft.trim();
     if (!message || busy) return;
     if (!initialized) await initialize();
     if (!initialized || !sessionId || !accessToken) return;
 
-    input.value = '';
-    addMessage('user', message);
     busy = true;
     send.disabled = true;
     notice.classList.remove('visible');
     status.textContent = 'Đang trả lời…';
     try {
-      const requestId = window.crypto && window.crypto.randomUUID
-        ? window.crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      const response = await sendRuntimeMessage(requestId, message);
-      if (!response.ok && response.status === 429) {
-        const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '60', 10);
-        const seconds = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60;
-        throw new Error(`Bạn đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau ${seconds} giây.`);
+      let response = await sendRuntimeMessage(createRequestId(), message);
+      if (response.status === 401 || response.status === 410) {
+        resetSession();
+        try {
+          await openSession(false);
+        } catch (reconnectError) {
+          throw new Error(
+            reconnectError instanceof Error && reconnectError.message
+              ? `Phiên chat đã hết hạn. ${reconnectError.message}`
+              : 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.',
+          );
+        }
+        status.textContent = 'Đang trả lời…';
+        response = await sendRuntimeMessage(createRequestId(), message);
       }
-      if (!response.ok) throw new Error(response.status === 401 ? 'Phiên chat đã hết hạn. Hãy tải lại trang.' : 'Không thể gửi tin nhắn.');
+      if (!response.ok && response.status === 429) {
+        throw new Error(`Bạn đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau ${readRetryAfterSeconds(response)} giây.`);
+      }
+      if (response.status === 401 || response.status === 410) {
+        resetSession();
+        throw new Error('Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.');
+      }
+      if (!response.ok) throw new Error('Không thể gửi tin nhắn.');
       const payload = await response.json();
+      if (input.value === draft) input.value = '';
+      addMessage('user', message);
       addMessage('assistant', payload.result.message);
       status.textContent = 'Sẵn sàng hỗ trợ';
     } catch (error) {

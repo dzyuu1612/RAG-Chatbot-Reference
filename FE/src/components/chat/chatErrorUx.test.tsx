@@ -106,6 +106,11 @@ describe.each([
     expect(blueAiApi.askQuestion).toHaveBeenLastCalledWith(expect.any(String), draft);
     expect(input.value).toBe('');
     expect(document.activeElement).toBe(input);
+    if (surface.name === 'main composer') {
+      const session = store.sessions.find(item => item.id === store.activeSessionId)!;
+      expect(session.messages.filter(m => m.sender === 'user')).toHaveLength(1);
+      expect(session.messages.filter(m => m.error)).toHaveLength(0);
+    }
   });
 
   it('keeps the draft for a localized HTTP 200 safe fallback', async () => {
