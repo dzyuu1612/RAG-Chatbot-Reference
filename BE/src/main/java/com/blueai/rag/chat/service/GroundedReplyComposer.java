@@ -60,6 +60,9 @@ public class GroundedReplyComposer {
                 || candidate.contains(MARKER_PREFIX)) return safeFallback(language);
         if (NetworkControlAdvice.conflatesControls(candidate)) return clarifyNetworkControls(language);
         List<String> names = authorizedTerms(evidence);
+        candidate=UiTerminology.normalize(candidate,language,names);
+        if(candidate.length()>MAX_TEXT_LENGTH)return safeFallback(language);
+        if(NetworkControlAdvice.conflatesControls(candidate))return clarifyNetworkControls(language);
         var assessment = OutputLanguageAssessment.assess(candidate, language, names);
         if (assessment != OutputLanguageAssessment.Result.MISMATCH) {
             return Reply.answered(candidate);
@@ -118,6 +121,8 @@ public class GroundedReplyComposer {
             if (unprotected.contains(MARKER_PREFIX) || protect.matcher(unprotected).find())
                 return safeFallback(language);
             for (int index = 0; index < values.size(); index++) translated = translated.replace(prefix + index + "__", values.get(index));
+            if(NetworkControlAdvice.conflatesControls(translated))return clarifyNetworkControls(language);
+            translated=UiTerminology.normalize(translated,language,names);
             if (translated.contains(MARKER_PREFIX) || translated.length() > MAX_TEXT_LENGTH
                     || OutputLanguageAssessment.assess(translated, language, names) != OutputLanguageAssessment.Result.MATCH)
                 return safeFallback(language);

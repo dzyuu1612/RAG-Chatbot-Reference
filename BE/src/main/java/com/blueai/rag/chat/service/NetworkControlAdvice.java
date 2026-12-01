@@ -11,7 +11,7 @@ final class NetworkControlAdvice {
     private NetworkControlAdvice() { }
     private record Terms(Pattern roaming, Pattern switching, Pattern alternative, Pattern enabled, Pattern caution) {
         Terms(String roaming,String switching,String alternative,String enabled,String caution) {
-            this(Pattern.compile(roaming),Pattern.compile(switching),Pattern.compile(alternative),Pattern.compile(enabled),Pattern.compile(caution));
+            this(Pattern.compile(roaming),Pattern.compile(switching),Pattern.compile("(?:"+alternative+")|\\bor\\b|\\bhoặc\\b|\\bhay\\b|または|もしくは|或者|또는|혹은"),Pattern.compile(enabled),Pattern.compile(caution));
         }
     }
     private static final List<Terms> LANGUAGES=List.of(
