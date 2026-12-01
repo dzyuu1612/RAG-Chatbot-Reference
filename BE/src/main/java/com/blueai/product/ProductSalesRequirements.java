@@ -44,25 +44,29 @@ public record ProductSalesRequirements(Boolean topUpRequired,
     }
     static ProductSalesRequirements update(ProductSalesRequirements previous,String input,boolean hasBudget) {
         ProductSalesRequirements old=previous==null?empty():previous;
-        String text=KoreanNumbers.normalize(ProductCatalogService.normalize(input));
+        String text=ProductQuantities.normalize(input);
         Boolean topup=old.topUpRequired;Set<String> networks=new HashSet<>(old.networks);
         Set<Clarification> pending=new HashSet<>(old.pending);Integer quantity=old.quantity;boolean group=old.groupBudget;
-        boolean remove=Pattern.compile("bo (?:cac )?dieu kien|khong can.*(?:nap them|5g|4g|hotspot|sms)|remove.*(?:condition|requirement)|no.*(?:top.?up|hotspot).*requirement|取消.*(?:条件|要求)|조건.*(?:없|제거|취소)").matcher(text).find();
+        boolean remove=Pattern.compile("bo (?:cac )?dieu kien|khong can.*(?:nap them|5g|4g|hotspot|sms)|remove.*(?:condition|requirement)|no.*(?:top.?up|hotspot).*requirement|取消.*(?:条件|要求)|조건.*(?:없|제거|취소)|条件(?:を|は)?(?:解除|取り消し|なし|不要)").matcher(text).find();
         if(remove){topup=null;networks.clear();pending.remove(Clarification.CAPABILITIES);}
         else {
-            if(Pattern.compile("nap them|top[ -]?up|recharge|充值|续费|續費|추가\\s*충전|충전.*가능").matcher(text).find())topup=true;
-            for(String technology:List.of("4g","5g"))if(Pattern.compile("(?<![a-z0-9])"+technology+"(?![a-z0-9])").matcher(text).find())networks.add(technology.toUpperCase(Locale.ROOT));
-            if(Pattern.compile("hotspot|chia se (?:mang|du lieu)|phat wifi|tether|sms|nghe goi|goi thoai|phone number|voice call|throttl|fup|giam toc|(?:may|iphone).*\\block|\\blocked\\b|tuong thich|compatible|热点|熱點|短信|通话|通話|限速|锁机|鎖機|핫스팟|테더링|문자|음성|전화번호|속도\\s*제한|잠금").matcher(text).find())pending.add(Clarification.CAPABILITIES);
+            if(Pattern.compile("nap them|top[ -]?up|recharge|充值|续费|續費|추가\\s*충전|충전.*가능|追加チャージ|チャージ可能|リチャージ").matcher(text).find()
+                    &&!Pattern.compile("(?:追加)?チャージ(?:は|が|も)?(?:不要|いらない|必要ない)").matcher(text).find())topup=true;
+            for(String technology:List.of("4g","5g"))if(Pattern.compile("(?<![a-z0-9])"+technology+"(?![a-z0-9])").matcher(text).find()){
+                if(Pattern.compile(technology+"(?:は|が|も)?(?:不要|いらない|必要ない)").matcher(text).find())networks.remove(technology.toUpperCase(Locale.ROOT));
+                else networks.add(technology.toUpperCase(Locale.ROOT));
+            }
+            if(Pattern.compile("hotspot|chia se (?:mang|du lieu)|phat wifi|tether|sms|nghe goi|goi thoai|phone number|voice call|throttl|fup|giam toc|(?:may|iphone).*\\block|\\blocked\\b|tuong thich|compatible|热点|熱點|短信|通话|通話|限速|锁机|鎖機|핫스팟|테더링|문자|음성|전화번호|속도\\s*제한|잠금|テザリング|ホットスポット|通話|電話番号|速度制限|simロック|端末対応").matcher(text).find())pending.add(Clarification.CAPABILITIES);
         }
-        var people=Pattern.compile("(?<![a-z0-9])([0-9]+)\\s*(?:nguoi|people|persons?|esims?\\b|sims?\\b|张|張|人|명|개)").matcher(text);
+        var people=Pattern.compile("(?<![a-z0-9])([0-9]+)\\s*(?:nguoi|people|persons?|esims?\\b|sims?\\b|张|張|人|명|개|名|枚)(?!あたり|当たり|につき)").matcher(text);
         if(people.find()) {
             int count=people.group(1).length()>3?101:Integer.parseInt(people.group(1));
             if(count<1||count>100){quantity=null;pending.add(Clarification.QUANTITY);}
             else{quantity=count;pending.remove(Clarification.QUANTITY);}
         }
-        boolean perPerson=Pattern.compile("moi (?:nguoi|sim)|per (?:person|sim|esim)|each person|每人|每张|每張|1인당|일인당").matcher(text).find();
+        boolean perPerson=Pattern.compile("moi (?:nguoi|sim)|per (?:person|sim|esim)|each person|每人|每张|每張|1인당|일인당|(?:1|一)(?:人|枚)(?:あたり|当たり|につき)").matcher(text).find();
         if(perPerson){group=false;pending.remove(Clarification.BUDGET_SCOPE);}
-        else if(Pattern.compile("ca nhom|tong ngan sach|tong cong.*vnd|(?:total|group).{0,20}budget|budget.{0,20}(?:total|group)|总预算|總預算|전체.{0,10}예산|총\\s*예산").matcher(text).find()){group=true;pending.remove(Clarification.BUDGET_SCOPE);}
+        else if(Pattern.compile("ca nhom|tong ngan sach|tong cong.*vnd|(?:total|group).{0,20}budget|budget.{0,20}(?:total|group)|总预算|總預算|전체.{0,10}예산|총\\s*예산|(?:グループ|全員|全体|合計).{0,12}予算|予算.{0,12}(?:グループ|全員|全体|合計)|(?:人|名|枚).{0,8}合計").matcher(text).find()){group=true;pending.remove(Clarification.BUDGET_SCOPE);}
         else if(quantity!=null&&quantity>1&&hasBudget&&people.reset().find())pending.add(Clarification.BUDGET_SCOPE);
         if(group&&quantity==null)pending.add(Clarification.QUANTITY);
         return new ProductSalesRequirements(topup,networks,quantity,group,pending,old.legs);

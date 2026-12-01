@@ -90,7 +90,8 @@ class SalesAdviceIntegrationTest {
         new String[]{"Tư vấn eSIM Mỹ 30 ngày không quá 200000 VND","Không cần 10GB đâu","Chính xác 3GB tổng dung lượng","So sánh hai gói đầu cho tôi","DASH-US-10GB-30D giá bao nhiêu?","Tư vấn eSIM Nhật Bản 7 ngày","Đổi sang Paris, vẫn 7 ngày","Pháp","Tư vấn eSIM Mỹ 30 ngày chỉ chọn gói có thể nạp thêm dung lượng"},
         new String[]{"Recommend USA eSIM 30 days for no more than 200000 VND","I don't need 10GB","Exactly 3GB total","Compare the first two options","Price for DASH-US-10GB-30D?","Recommend Japan eSIM 7 days","Change to Paris, still 7 days","France","Recommend USA eSIM 30 days with top-up support"},
         new String[]{"推荐美国eSIM30天，不超过200000 VND","不需要10GB","正好3GB总流量","比较前两款套餐","DASH-US-10GB-30D价格是多少？","推荐日本eSIM7天","改去巴黎，还是7天","法国","推荐美国eSIM30天，可充值"},
-        new String[]{"미국 eSIM 30일 200000 VND 이하로 추천해 주세요.","10GB는 필요 없어요","정확히 3GB 총 데이터","첫 두 상품을 비교해 주세요.","DASH-US-10GB-30D 가격이 얼마인가요?","일본 eSIM 7일 추천해 주세요.","목적지를 파리로 변경하고 7일로 할게요.","프랑스","미국 eSIM 30일 추가 충전 가능한 상품 추천"});}
+        new String[]{"미국 eSIM 30일 200000 VND 이하로 추천해 주세요.","10GB는 필요 없어요","정확히 3GB 총 데이터","첫 두 상품을 비교해 주세요.","DASH-US-10GB-30D 가격이 얼마인가요?","일본 eSIM 7일 추천해 주세요.","목적지를 파리로 변경하고 7일로 할게요.","프랑스","미국 eSIM 30일 추가 충전 가능한 상품 추천"},
+        new String[]{"アメリカeSIM30日、予算20万VND以内でおすすめしてください。","10GBはいらないです。","ちょうど3GB合計でお願いします。","最初の二つのプランを比較してください。","DASH-US-10GB-30Dの価格を教えてください。","日本eSIM7日をおすすめしてください。","行き先をパリに変更します。7日です。","フランス","アメリカeSIM30日、追加チャージ可能な商品をおすすめしてください。"});}
     static java.util.stream.Stream<Arguments> languageScripts(){return scripts().stream().map(q->Arguments.of((Object)q));}
     @ParameterizedTest @MethodSource("languageScripts")
     void salesAdviceHasTheSameMeaningOnChatPreviewAndPublicRuntime(String[] questions)throws Exception {

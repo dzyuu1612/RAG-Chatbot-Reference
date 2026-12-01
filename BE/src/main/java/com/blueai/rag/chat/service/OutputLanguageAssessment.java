@@ -41,12 +41,13 @@ public final class OutputLanguageAssessment {
     public static Result assess(String text, ReplyLanguagePolicy.State language, List<String> authorizedTerms) {
         if (text == null || text.isBlank() || language == null) return Result.UNCERTAIN;
         String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(text, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
-        if (prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
+        boolean kana = prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
             case HIRAGANA, KATAKANA -> true;
             default -> false;
-        })) return Result.MISMATCH;
+        });
+        if (kana && !"ja-JP".equals(language.code())) return Result.MISMATCH;
 
-        boolean matched = false;
+        boolean matched = kana;
         boolean uncertain = false;
         if (prose.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL)) {
             if (!"ko-KR".equals(language.code())) return Result.MISMATCH;
@@ -83,6 +84,18 @@ public final class OutputLanguageAssessment {
         var han = HAN_PROSE.matcher(prose);
         while (han.find()) {
             String sample = han.group();
+            // Kanji inside Japanese prose is not independently Chinese prose. Assess the
+            // whole CJK run so that a separate Chinese sentence still fails validation.
+            if ("ja-JP".equals(language.code()) && kana) {
+                int start=han.start(), end=han.end();
+                while(start>0 && isJapaneseText(prose.charAt(start-1))) start--;
+                while(end<prose.length() && isJapaneseText(prose.charAt(end))) end++;
+                String run=prose.substring(start,end);
+                if(run.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
+                        || Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA)) continue;
+                // Standalone Kanji headings/names are ambiguous, not proven foreign prose.
+                if(sample.length()<5) continue;
+            }
             String detected = SHORT_CHINESE.contains(sample) ? "zh-CN"
                     : sample.length() >= 2 ? LocalLanguageDetector.detect(sample) : null;
             if (detected == null) uncertain = true;
@@ -90,6 +103,13 @@ public final class OutputLanguageAssessment {
             else matched = true;
         }
         return matched && !uncertain ? Result.MATCH : Result.UNCERTAIN;
+    }
+
+    private static boolean isJapaneseText(char value) {
+        return switch(Character.UnicodeScript.of(value)) {
+            case HAN, HIRAGANA, KATAKANA -> true;
+            default -> value=='ー' || value=='々';
+        };
     }
 
     private static String normalize(String text) {

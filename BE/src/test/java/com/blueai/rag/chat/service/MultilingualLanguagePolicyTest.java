@@ -38,7 +38,7 @@ class MultilingualLanguagePolicyTest {
     @ParameterizedTest
     @ValueSource(strings = {"東京でeSIMを使う方法を教えてください", "日本語で回答してください"})
     void otherAsianLanguagesAreNotForcedIntoChinese(String message) {
-        assertThat(ReplyLanguagePolicy.detect(message)).isNull();
+        assertThat(ReplyLanguagePolicy.detect(message)).isEqualTo("ja-JP");
     }
 
     @ParameterizedTest

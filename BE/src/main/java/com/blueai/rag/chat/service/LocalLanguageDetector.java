@@ -23,6 +23,7 @@ final class LocalLanguageDetector {
             case ENGLISH -> "en";
             case CHINESE -> "zh-CN";
             case KOREAN -> ReplyLanguages.koreanEnabled() ? "ko-KR" : null;
+            case JAPANESE -> ReplyLanguages.japaneseEnabled() ? "ja-JP" : null;
             default -> null;
         };
     }

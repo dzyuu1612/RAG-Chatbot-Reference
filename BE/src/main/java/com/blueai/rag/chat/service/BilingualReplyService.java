@@ -128,6 +128,30 @@ public class BilingualReplyService {
             Map.entry("Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.", "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.")
     );
     private static final Map<String, String> KOREAN_ERRORS = koreanErrors();
+    private static final Map<String, String> BUILTIN_KEYS = Map.of(
+            "Xin chào! Bạn muốn tra cứu thông tin gì?", "greetingLookup",
+            "Xin chào! Mình có thể giúp gì cho bạn?", "greeting",
+            "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?", "cancelled",
+            "Mình chưa hiểu yêu cầu này. Bạn thử diễn đạt theo cách khác nhé.", "rephrase",
+            "Không có nhánh hội thoại phù hợp để tiếp tục.", "details",
+            "Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.", "insufficient");
+
+    private static String japanese(String key) {
+        return java.util.ResourceBundle.getBundle("com.blueai.rag.chat.messages", Locale.JAPANESE,
+                java.util.ResourceBundle.Control.getNoFallbackControl(java.util.ResourceBundle.Control.FORMAT_DEFAULT)).getString(key);
+    }
+
+    private static String japaneseError(String code) {
+        return japanese(switch (code == null ? "" : code) {
+            case "AI_TOKEN_QUOTA_EXHAUSTED" -> "quota";
+            case "AI_PROJECT_RATE_LIMITED", "AI_PROVIDER_RATE_LIMITED" -> "providerLimit";
+            case "WIDGET_RATE_LIMITED", "RAG_RATE_LIMITED" -> "spam";
+            case "AI_REQUEST_TOO_LARGE" -> "tooLarge";
+            case "SESSION_TURN_LIMIT" -> "turnLimit";
+            case "REPLY_TRANSLATION_FAILED", "LLM_RESPONSE_LANGUAGE_MISMATCH" -> "translationFailed";
+            default -> code != null && code.startsWith("PRODUCT_") ? "catalogueUnavailable" : "unavailable";
+        });
+    }
 
     private static Map<String, String> koreanErrors() {
         Map<String, String> errors = new TreeMap<>();
@@ -154,8 +178,8 @@ public class BilingualReplyService {
                     + "|[$€£¥₩₫]|\\d+(?:[.,:/-]\\d+)*");
     private static final Pattern QUANTITY = Pattern.compile(
             "(?<![a-zA-Z0-9_.,])(\\d+(?:[.,]\\d+)?)\\s*(?:"
-                    + "(ngày|ngay|days?|giờ|gio|hours?|tuần|tuan|weeks?|tháng|thang|months?|GB|MB|TB|Mbps|kbps)(?![\\p{L}&&[^\\p{IsHan}\\p{IsHangul}]]|_)"
-                    + "|(天|小时|周|个月|일(?!본)|시간|주|개월|달))",
+                    + "(ngày|ngay|days?|giờ|gio|hours?|tuần|tuan|weeks?|tháng|thang|months?|GB|MB|TB|Mbps|kbps)(?![\\p{L}&&[^\\p{IsHan}\\p{IsHangul}\\p{IsHiragana}\\p{IsKatakana}]]|_)"
+                    + "|(天|小时|周|个月|일(?!본)|시간|주|개월|달|日間|日(?!本)|時間|週間|か月|ヶ月|カ月))",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private final RagCompletionClient completion;
     private final ObjectMapper mapper;
@@ -176,6 +200,7 @@ public class BilingualReplyService {
     }
 
     public static String localizedError(String code, String original, String languageCode) {
+        if ("ja-JP".equals(ReplyLanguages.canonical(languageCode))) return japaneseError(code);
         if ("en".equals(languageCode)) return englishError(code, original);
         if ("zh-CN".equals(languageCode)) return CHINESE_ERRORS.getOrDefault(code, original);
         if ("ko-KR".equals(ReplyLanguages.canonical(languageCode))) return KOREAN_ERRORS.getOrDefault(code,
@@ -196,10 +221,12 @@ public class BilingualReplyService {
         if ("en".equals(language.code()) && ENGLISH.containsKey(text)) return ENGLISH.get(text);
         if ("zh-CN".equals(language.code()) && CHINESE.containsKey(text)) return CHINESE.get(text);
         if ("ko-KR".equals(language.code()) && KOREAN.containsKey(text)) return KOREAN.get(text);
+        if ("ja-JP".equals(language.code()) && BUILTIN_KEYS.containsKey(text)) return japanese(BUILTIN_KEYS.get(text));
         boolean chinese = "zh-CN".equals(language.code());
         boolean korean = "ko-KR".equals(language.code());
+        boolean japanese = "ja-JP".equals(language.code());
         String sourceProse = withoutEntityValues(text, variables);
-        if (korean) {
+        if (korean || japanese) {
             if (OutputLanguageAssessment.assess(sourceProse, language, languageTerms(sourceProse)) == OutputLanguageAssessment.Result.MATCH
                     || !PROTECTED.matcher(sourceProse).replaceAll(" ").matches("(?s).*\\p{L}.*")) return text;
         } else if (chinese) {
@@ -213,6 +240,7 @@ public class BilingualReplyService {
             case "en" -> "This request needs help from a support agent. Please contact support to continue in English.";
             case "zh-CN" -> "此请求需要人工客服协助，请联系客服以继续使用简体中文沟通。";
             case "ko-KR" -> "이 요청은 상담원의 도움이 필요합니다. 한국어 상담을 계속하려면 고객센터에 문의해 주세요.";
+            case "ja-JP" -> japanese("handoff");
             default -> "Yêu cầu này cần nhân viên hỗ trợ. Bạn vui lòng liên hệ hỗ trợ để tiếp tục bằng tiếng Việt.";
         };
         try {
@@ -223,6 +251,7 @@ public class BilingualReplyService {
                             + "Preserve names, identifiers, URLs, APNs, code, every number, currencies and units of quantity. "
                             + ("zh-CN".equals(language.code()) ? "Use Simplified Chinese characters. Translate time units into Chinese without changing their quantities or meaning. " : "")
                             + (korean ? "Use polite Korean. Translate time units into Korean while retaining their quantities, allocation basis and conditions. " : "")
+                            + (japanese ? "Use polite Japanese. Translate time units accurately into Japanese. Never change the customer's country, currency, location or the source's geographical conditions based on the reply language. " : "")
                             + "Preserve formatting and the meaning of conditions, negation and uncertainty. "
                             + "Do not claim a tool ran or an action completed beyond what the source says."),
                     new LlmChatMessage("user", mapper.writeValueAsString(Map.of("text", text)))
@@ -245,7 +274,7 @@ public class BilingualReplyService {
                     || variables.values().stream().filter(value -> value != null && !value.isBlank()).distinct()
                             .anyMatch(value -> occurrences(text, value) != occurrences(translated, value))
                     || (chinese ? !ReplyLanguagePolicy.isChineseAnswer(translatedProse)
-                            : korean ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
+                            : korean || japanese ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
                             : detected != null && !language.code().equals(detected))) throw failed(language);
             return translated;
         } catch (JsonProcessingException exception) {
@@ -258,6 +287,7 @@ public class BilingualReplyService {
         List<DialogNodeInput> nodes = snapshot.dialogNodes().stream().map(node -> {
             var translated = node.replyTranslations().get(language.code());
             if (translated == null && "ko-KR".equals(language.code())) translated = node.replyTranslations().get("ko");
+            if (translated == null && "ja-JP".equals(language.code())) translated = node.replyTranslations().get("ja");
             if (translated == null) return node;
             return new DialogNodeInput(
                 node.name(), node.type(), node.parentNode(), node.matchIntent(), node.matchEntityName(), node.matchEntityValue(),
@@ -307,10 +337,10 @@ public class BilingualReplyService {
         while (matcher.find()) {
             String matchedUnit = matcher.group(2) == null ? matcher.group(3) : matcher.group(2);
             String unit = switch (matchedUnit.toLowerCase(Locale.ROOT)) {
-                case "ngày", "ngay", "day", "days", "天", "일" -> "day";
-                case "giờ", "gio", "hour", "hours", "小时", "시간" -> "hour";
-                case "tuần", "tuan", "week", "weeks", "周", "주" -> "week";
-                case "tháng", "thang", "month", "months", "个月", "개월", "달" -> "month";
+                case "ngày", "ngay", "day", "days", "天", "일", "日", "日間" -> "day";
+                case "giờ", "gio", "hour", "hours", "小时", "시간", "時間" -> "hour";
+                case "tuần", "tuan", "week", "weeks", "周", "주", "週間" -> "week";
+                case "tháng", "thang", "month", "months", "个月", "개월", "달", "か月", "ヶ月", "カ月" -> "month";
                 default -> matchedUnit.toLowerCase(Locale.ROOT);
             };
             values.merge("quantity:" + matcher.group(1) + ":" + unit, 1, Integer::sum);
@@ -323,6 +353,7 @@ public class BilingualReplyService {
             case "en" -> "I could not safely translate this reply. Please try again or contact support.";
             case "zh-CN" -> CHINESE_ERRORS.get("REPLY_TRANSLATION_FAILED");
             case "ko-KR" -> KOREAN_ERRORS.get("REPLY_TRANSLATION_FAILED");
+            case "ja-JP" -> japanese("translationFailed");
             default -> "Mình chưa thể dịch chính xác câu trả lời này. Bạn vui lòng thử lại hoặc liên hệ hỗ trợ.";
         });
     }

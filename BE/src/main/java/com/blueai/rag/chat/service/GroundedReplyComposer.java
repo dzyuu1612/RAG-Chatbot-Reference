@@ -58,7 +58,11 @@ public class GroundedReplyComposer {
         String candidate = completion.complete(messages);
         if (candidate == null || candidate.isBlank() || candidate.length() > MAX_TEXT_LENGTH
                 || candidate.contains(MARKER_PREFIX)) return safeFallback(language);
+        if (NetworkControlAdvice.conflatesControls(candidate)) return clarifyNetworkControls(language);
         List<String> names = authorizedTerms(evidence);
+        candidate=UiTerminology.normalize(candidate,language,names);
+        if(candidate.length()>MAX_TEXT_LENGTH)return safeFallback(language);
+        if(NetworkControlAdvice.conflatesControls(candidate))return clarifyNetworkControls(language);
         var assessment = OutputLanguageAssessment.assess(candidate, language, names);
         if (assessment != OutputLanguageAssessment.Result.MISMATCH) {
             return Reply.answered(candidate);
@@ -117,9 +121,12 @@ public class GroundedReplyComposer {
             if (unprotected.contains(MARKER_PREFIX) || protect.matcher(unprotected).find())
                 return safeFallback(language);
             for (int index = 0; index < values.size(); index++) translated = translated.replace(prefix + index + "__", values.get(index));
+            if(NetworkControlAdvice.conflatesControls(translated))return clarifyNetworkControls(language);
+            translated=UiTerminology.normalize(translated,language,names);
             if (translated.contains(MARKER_PREFIX) || translated.length() > MAX_TEXT_LENGTH
                     || OutputLanguageAssessment.assess(translated, language, names) != OutputLanguageAssessment.Result.MATCH)
                 return safeFallback(language);
+            if (NetworkControlAdvice.conflatesControls(translated)) return clarifyNetworkControls(language);
             return new Reply(translated, AnswerStatus.ANSWERED, true);
         } catch (ApiException error) {
             if (error.getStatus() == org.springframework.http.HttpStatus.TOO_MANY_REQUESTS
@@ -146,6 +153,7 @@ public class GroundedReplyComposer {
 
     public static Reply safeFallback(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
             case "ko-KR" -> "현재 신뢰할 수 있는 답변을 준비하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.";
             case "zh-CN" -> "暂时无法可靠地生成此回答，请稍后重试或联系人工客服。";
             case "en" -> "I could not reliably prepare this response. Please try again later or contact support.";
@@ -155,11 +163,22 @@ public class GroundedReplyComposer {
 
     public static Reply insufficient(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
             case "ko-KR" -> "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.";
             case "zh-CN" -> "知识库中暂时没有足够的可靠信息来准确回答，请提供更多详细信息。";
             case "en" -> "I do not have enough verified information to answer confidently. Could you provide more details?";
             default -> "Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.";
         }, AnswerStatus.INSUFFICIENT_EVIDENCE, false);
+    }
+
+    private static Reply clarifyNetworkControls(ReplyLanguagePolicy.State language) {
+        return new Reply(switch(language.code()) {
+            case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
+            case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";
+            case "zh-CN" -> "为核实正确的设置选项，请提供手机型号和操作系统版本。连接设置也请向客服确认。";
+            case "en" -> "Please tell me your phone model and operating-system version so the correct settings can be checked. Please also confirm the connection settings with support.";
+            default -> "Bạn cho biết mẫu máy và phiên bản hệ điều hành để xác nhận đúng mục cài đặt nhé. Bạn cũng có thể liên hệ nhân viên hỗ trợ để kiểm tra thiết lập kết nối.";
+        },AnswerStatus.NEEDS_DETAILS,false);
     }
 
     static List<String> authorizedTerms(List<RagSourceResponse> sources) {

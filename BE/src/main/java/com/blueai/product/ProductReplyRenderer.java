@@ -14,7 +14,7 @@ final class ProductReplyRenderer {
     }
     static Optional<String> reply(ProductAdvisor.Grounding grounding, ReplyLanguagePolicy.State state) {
         String code = state == null ? "vi" : state.code().toLowerCase(Locale.ROOT);
-        String language = code.startsWith("zh") ? "zh" : code.startsWith("en") ? "en" : code.startsWith("ko") ? "ko" : "vi";
+        String language = ProductLabels.locale(code).getLanguage();
         return switch (grounding.status()) {
             case NONE -> Optional.empty();
             case UNAVAILABLE -> Optional.of(tr(language, "reply.unavailable"));

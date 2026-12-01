@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 final class DialogMessagePolicy {
     private static final Pattern GREETING_ONLY = Pattern.compile(
             "(?:(?:xin )?chao(?: ban|anh|chi|em|moi nguoi)?|hello|hi|hey|good morning|good afternoon|good evening)"
-                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까");
+                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
                     + "|(?:^| )co .+ khong(?: |$)|(?:^| )duoc khong(?: |$)"
@@ -31,7 +31,10 @@ final class DialogMessagePolicy {
         long hangul=normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL).count();
         boolean koreanRequest=hangul>=4&&!isGreetingOnly(normalized)
                 && Pattern.compile("어떻게|왜|무엇|얼마|언제|어디|설치|활성화|환불|연결.*안|신호|추천|구매|알려\\s*주|도와\\s*주").matcher(normalized).find();
-        return chineseRequest || koreanRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
+        boolean japaneseRequest=normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
+                ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA) && !isGreetingOnly(normalized)
+                &&Pattern.compile("どう|なぜ|何|いつ|どこ|教えて|ください|インストール|使えない|圏外|おすすめ|購入|返金").matcher(normalized).find();
+        return chineseRequest || koreanRequest || japaneseRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
                 || (words >= 4 && !hasRecognizedEntity && REQUEST_CUE.matcher(normalized).find());
     }
 }
