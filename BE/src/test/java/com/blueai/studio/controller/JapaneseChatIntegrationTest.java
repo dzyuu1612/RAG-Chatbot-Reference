@@ -192,4 +192,48 @@ class JapaneseChatIntegrationTest {
         var response=mvc.perform(post("/api/v1/ai/tasks/chat").header("Authorization","Bearer "+key).contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body)))
                 .andExpect(status().isOk()).andReturn().getResponse();return mapper.readTree(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
     }
+    @Test void dialogTranslationFailureSavesSafeFallbackPreservesWaitingStepAndPropagates429()throws Exception {
+        var config=studio.create(owner.getId(),new CreateBotRequest("Dialog Fallback QA "+UUID.randomUUID(),"Controlled QA","vi-VN","Asia/Ho_Chi_Minh",true,BotCreationTemplate.RAG_DIALOG_DEMO));
+        var b=config.bot();
+        List<IntentInput> intents=List.of(new IntentInput("plan","",List.of("プランの相談","旅行商品の相談")));
+        List<EntityInput> entities=List.of(new EntityInput("country","",List.of(new EntityValueInput("Japan",List.of("日本")))));
+        List<DialogNodeInput> nodes=List.of(
+                node("welcome",DialogNodeType.WELCOME,null,null,"Xin chào! Mình có thể giúp gì cho bạn?",new DialogReplyInput(GREETING,null,null),0),
+                new DialogNodeInput("plan",DialogNodeType.ROUTE,null,"plan",null,null,"country","Gói {{country}} có 10 GB.","Bạn đi nước nào?",DialogNextStep.WAIT_FOR_REPLY,null,"Vui lòng cho biết quốc gia.",2,DialogContextReusePolicy.NONE,null,null,null,Map.of()),
+                node("fallback",DialogNodeType.FALLBACK,null,null,"Mình chưa hiểu yêu cầu này.",new DialogReplyInput("ご依頼をもう一度教えてください。",null,null),100));
+        var saved=studio.save(owner.getId(),b.id(),new SaveConfigurationRequest(b.draftRevision(),b.name(),b.description(),b.locale(),b.timezone(),true,"",intents,entities,nodes,config.customization(),true,List.of()));
+        var s=session(saved);
+        doReturn("not-valid-json").when(completion).complete(anyList());
+        var first=message(s,"プランの相談","step1").result();
+        assertThat(first.answerStatus()).isEqualTo(com.blueai.rag.conversation.model.AnswerStatus.SAFE_FALLBACK);
+        assertThat(first.fallback()).isTrue();
+        assertThat(first.message()).isEqualTo(GroundedReplyComposer.safeFallback(new ReplyLanguagePolicy.State("ja-JP",false)).text());
+        assertThat(state(s.sessionId()).path("dialogContext").path("pendingEntity").asText()).isEqualTo("country");
+        assertThat(state(s.sessionId()).path("dialogContext").path("waitingNode").asText()).isEqualTo("plan");
+
+        doReturn("{\"translation\":\"Japanプランは10 GBです。\"}").when(completion).complete(anyList());
+        var second=message(s,"日本","step2").result();
+        assertThat(second.answerStatus()).isEqualTo(com.blueai.rag.conversation.model.AnswerStatus.ANSWERED);
+        assertThat(second.message()).contains("Japan","10 GB");
+
+        studio.activate(owner.getId(),b.id());
+        var conversationId=mapper.readTree(mvc.perform(post("/api/v1/conversations").with(jwt().jwt(j->j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Dialog QA\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        doReturn("not-valid-json").when(completion).complete(anyList());
+        mvc.perform(post("/api/v1/conversations/"+conversationId+"/ask").with(jwt().jwt(j->j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"プランの相談\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assistantMessage.answerStatus").value("SAFE_FALLBACK"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/v1/conversations/"+conversationId+"/messages")
+                .with(jwt().jwt(j->j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].answerStatus").value("SAFE_FALLBACK"));
+
+        doThrow(new com.blueai.auth.exception.ApiException(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS,"AI_PROVIDER_RATE_LIMITED","Rate limited",60L)).when(completion).complete(anyList());
+        mvc.perform(post("/api/v1/conversations/"+conversationId+"/ask").with(jwt().jwt(j->j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"プランの相談\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Retry-After","60"));
+    }
 }

@@ -91,4 +91,15 @@ class PlatformMenuLanguageTest {
         String result=UiTerminology.normalize(text,ja,List.of());
         assertThat(result).contains("設定:","モバイル通信/「この回線をオンにする」","SKU-Settings-01","Cellular.Data","https://help.example/Settings","変更しない").doesNotContain("Cài đặt","Đường dây này");
     }
+    @Test void englishDataAliasesUseEnglishSourceAndDuplicateParentheticalsAreStripped() {
+        var vi=new ReplyLanguagePolicy.State("vi",false);
+        assertThat(UiTerminology.normalize("Bạn mở Cellular Data và Cellular Data Options.",vi,List.of()))
+                .isEqualTo("Bạn mở Dữ liệu di động và Tùy chọn dữ liệu di động.");
+        assertThat(UiTerminology.normalize("Bạn mở Mobile Data và Mobile Data Options.",vi,List.of()))
+                .isEqualTo("Bạn mở Dữ liệu di động và Tùy chọn dữ liệu di động.");
+        assertThat(UiTerminology.normalize("Cài đặt (Settings)を開いてください。",ja,List.of()))
+                .isEqualTo("設定を開いてください。");
+        assertThat(UiTerminology.normalize("設定 (設定)と設定（Cài đặt）を確認してください。",ja,List.of()))
+                .isEqualTo("設定と設定を確認してください。");
+    }
 }

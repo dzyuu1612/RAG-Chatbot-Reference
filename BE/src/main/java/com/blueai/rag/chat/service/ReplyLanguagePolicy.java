@@ -53,6 +53,17 @@ public final class ReplyLanguagePolicy {
             "cai", "dat", "huong", "dan", "dung", "goi", "mang", "may", "loi", "hoan", "tien", "gia",
             "sao", "nao", "nhu", "the", "voi", "cho", "cua", "mot", "xin", "cam", "on", "them", "ve",
             "bao", "nhieu", "han", "ngay", "luong", "ket", "noi", "bat", "du", "lich");
+    private static final Set<String> CHINESE_NEUTRAL_SLOTS = Set.of(
+            "日本", "東京", "东京", "越南", "韩国", "韓國", "美国", "美國", "泰国", "泰國",
+            "中国", "中國", "欧洲", "歐洲", "台北", "北京", "上海", "广州", "首尔", "首爾",
+            "河内", "胡志明", "大阪", "京都"
+    );
+    private static final Pattern CHINESE_SHORT_QUERY = Pattern.compile(
+            ".*(?:多少|怎么|怎样|如何|什么|哪个|哪里|哪些|几天|几张|吗|呢|价格|费用|退款|安装|激活|购买|怎么买|套餐|流量|信号|漫游|客服|钱).*");
+    private static final Set<String> ENGLISH_DEVICE_QUERY_TERMS = Set.of(
+            "coverage", "compatibility", "compatible", "cost", "buy", "purchase",
+            "roaming", "hotspot", "speed", "carrier", "available", "works"
+    );
     private static final Set<String> NEUTRAL = Set.of("ok", "okay", "yes", "no", "yep", "nope", "confirm", "cancel",
             "好的", "好", "是", "不是", "谢谢", "謝謝", "确认", "確認", "取消", "可以", "不可以",
             "네", "예", "아니요", "아니오", "감사합니다", "고마워요", "확인", "취소", "알겠습니다", "좋아요",
@@ -167,8 +178,10 @@ public final class ReplyLanguagePolicy {
             else {
                 if (!ReplyLanguages.chineseEnabled()) return null;
                 if (Set.of("你好", "您好", "早上好").contains(normalized)) return "zh-CN";
-                // A short place name or slot is not sufficient evidence of language.
-                if (han < 4) return null;
+                if (CHINESE_NEUTRAL_SLOTS.contains(normalized) || normalized.matches("\\d+\\s*(?:天|日|月|年|人|张|張|个|個)")) return null;
+                if (han < 4) {
+                    return han >= 2 && CHINESE_SHORT_QUERY.matcher(normalized).matches() ? "zh-CN" : null;
+                }
                 String detected = LocalLanguageDetector.detect(sample);
                 return "ja-JP".equals(detected) ? null : detected;
             }
@@ -181,6 +194,8 @@ public final class ReplyLanguagePolicy {
         if (accents && vietnamese > 0) return "vi";
         if (english >= 2 && english > vietnamese) return "en";
         if (vietnamese == 0 && tokens.stream().anyMatch(Set.of("install", "setup", "activate", "refund", "help")::contains)) return "en";
+        if (vietnamese == 0 && !accents && tokens.stream().anyMatch(Set.of("esim", "iphone")::contains)
+                && (english >= 1 || tokens.stream().anyMatch(ENGLISH_DEVICE_QUERY_TERMS::contains))) return "en";
         if (vietnamese >= 2 && vietnamese >= english) return "vi";
         if (Set.of("hi", "hello", "hey", "thanks").contains(normalized)) return "en";
         if (Set.of("chao", "cam on").contains(normalized)) return "vi";

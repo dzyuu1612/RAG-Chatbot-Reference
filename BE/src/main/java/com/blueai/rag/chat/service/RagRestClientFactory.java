@@ -10,7 +10,7 @@ import java.time.Duration;
 public class RagRestClientFactory {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
-    private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(35);
 
     public RestClient.Builder create() {
         // Keep RAG traffic on HttpURLConnection. Spring may otherwise auto-select

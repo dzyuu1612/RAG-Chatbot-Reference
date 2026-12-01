@@ -58,6 +58,53 @@ def _select_diverse(
     return selected
 
 
+def _collect_visible_matches(
+    results: list[tuple[object, float]],
+    user_id: str,
+    allowed_document_ids: list[str] | None,
+    minimum_relevance: float,
+) -> list[RetrievalMatch]:
+    visible: list[RetrievalMatch] = []
+    seen_chunks: set[str] = set()
+    for index, (document, distance) in enumerate(results):
+        metadata = document.metadata
+        source_type = str(metadata.get("source_type") or "UNKNOWN")
+        if source_type == "USER_DOCUMENT" and metadata.get("owner_id") != user_id:
+            continue
+        document_id = str(
+            metadata.get("document_id") or metadata.get("source") or "unknown"
+        )
+        if (
+            allowed_document_ids is not None
+            and document_id not in allowed_document_ids
+        ):
+            continue
+        relevance = _relevance_from_distance(distance)
+        if relevance < minimum_relevance:
+            continue
+        fingerprint = _content_fingerprint(document.page_content)
+        if fingerprint in seen_chunks:
+            continue
+        seen_chunks.add(fingerprint)
+        chunk_id = str(metadata.get("record_id") or f"{document_id}:{index}")
+        visible.append(
+            RetrievalMatch(
+                documentId=document_id,
+                chunkId=chunk_id,
+                content=document.page_content,
+                score=relevance,
+                filename=str(
+                    metadata.get("filename")
+                    or metadata.get("citation_label")
+                    or document_id
+                ),
+                sourceType=source_type,
+                approvalStatus=str(metadata.get("approval_status") or "UNKNOWN"),
+            )
+        )
+    return visible
+
+
 class RetrievalService:
     def __init__(self, repository: FaissRepository) -> None:
         self.repository = repository
@@ -84,55 +131,44 @@ class RetrievalService:
 
         with self.repository._lock:
             store = self.repository._get_vectorstore()
+            index = getattr(store, "index", None)
+            ntotal = getattr(index, "ntotal", None)
+            if ntotal == 0:
+                return []
+
             # For machine tasks the caller's document allowlist must be applied
             # before top-k selection; otherwise unauthorized neighbors can fill
             # the candidate window. Search the indexed vectors and filter below.
-            if allowed_document_ids is not None and store.index.ntotal > 100_000:
-                raise RuntimeError(
-                    "Integration retrieval index exceeds the 100,000-vector allowlist scan limit."
+            if allowed_document_ids is not None:
+                if ntotal is not None and ntotal > 100_000:
+                    raise RuntimeError(
+                        "Integration retrieval index exceeds the 100,000-vector allowlist scan limit."
+                    )
+                search_k = ntotal if ntotal is not None else candidates
+                results = store.similarity_search_with_score(
+                    normalized_query, k=search_k
                 )
-            search_k = (
-                store.index.ntotal if allowed_document_ids is not None else candidates
-            )
-            results = store.similarity_search_with_score(normalized_query, k=search_k)
+                visible = _collect_visible_matches(
+                    results, user_id, allowed_document_ids, minimum_relevance
+                )
+                return _select_diverse(visible, limit, per_document_limit)
 
-        visible: list[RetrievalMatch] = []
-        seen_chunks: set[str] = set()
-        for index, (document, distance) in enumerate(results):
-            metadata = document.metadata
-            source_type = str(metadata.get("source_type") or "UNKNOWN")
-            if source_type == "USER_DOCUMENT" and metadata.get("owner_id") != user_id:
-                continue
-            document_id = str(
-                metadata.get("document_id") or metadata.get("source") or "unknown"
-            )
-            if (
-                allowed_document_ids is not None
-                and document_id not in allowed_document_ids
-            ):
-                continue
-            relevance = _relevance_from_distance(distance)
-            if relevance < minimum_relevance:
-                continue
-            fingerprint = _content_fingerprint(document.page_content)
-            if fingerprint in seen_chunks:
-                continue
-            seen_chunks.add(fingerprint)
-            chunk_id = str(metadata.get("record_id") or f"{document_id}:{index}")
-            visible.append(
-                RetrievalMatch(
-                    documentId=document_id,
-                    chunkId=chunk_id,
-                    content=document.page_content,
-                    score=relevance,
-                    filename=str(
-                        metadata.get("filename")
-                        or metadata.get("citation_label")
-                        or document_id
-                    ),
-                    sourceType=source_type,
-                    approvalStatus=str(metadata.get("approval_status") or "UNKNOWN"),
+            search_k = min(candidates, ntotal) if ntotal is not None else candidates
+            max_scan = min(ntotal, 100_000) if ntotal is not None else None
+            while True:
+                results = store.similarity_search_with_score(
+                    normalized_query, k=search_k
                 )
-            )
+                visible = _collect_visible_matches(
+                    results, user_id, None, minimum_relevance
+                )
+                if (
+                    len(visible) >= limit
+                    or max_scan is None
+                    or search_k >= max_scan
+                    or len(results) < search_k
+                ):
+                    break
+                search_k = min(max_scan, search_k * 4)
 
         return _select_diverse(visible, limit, per_document_limit)
