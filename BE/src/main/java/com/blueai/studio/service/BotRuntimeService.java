@@ -23,9 +23,12 @@ import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -36,6 +39,7 @@ import java.util.UUID;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.function.Supplier;
 
 @Service
 public class BotRuntimeService {
@@ -53,6 +57,7 @@ public class BotRuntimeService {
     private final ObjectMapper objectMapper;
     private final RagChatService ragChatService;
     private final BilingualReplyService bilingualReplies;
+    private final TransactionTemplate transactionTemplate;
 
     public BotRuntimeService(
             BotRepository botRepository,
@@ -69,6 +74,41 @@ public class BotRuntimeService {
             RagChatService ragChatService,
             BilingualReplyService bilingualReplies
     ) {
+        this(
+                botRepository,
+                releaseRepository,
+                sessionRepository,
+                turnRepository,
+                dialogRuntimeService,
+                rateLimiter,
+                contextStore,
+                requestCoordinator,
+                protectionProperties,
+                protectionMetrics,
+                objectMapper,
+                ragChatService,
+                bilingualReplies,
+                null
+        );
+    }
+
+    @Autowired
+    public BotRuntimeService(
+            BotRepository botRepository,
+            BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository,
+            BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService,
+            WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore,
+            WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties,
+            WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper,
+            RagChatService ragChatService,
+            BilingualReplyService bilingualReplies,
+            PlatformTransactionManager transactionManager
+    ) {
         this.botRepository = botRepository;
         this.releaseRepository = releaseRepository;
         this.sessionRepository = sessionRepository;
@@ -82,6 +122,7 @@ public class BotRuntimeService {
         this.objectMapper = objectMapper;
         this.ragChatService = ragChatService;
         this.bilingualReplies = bilingualReplies;
+        this.transactionTemplate = transactionManager == null ? null : new TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -126,7 +167,6 @@ public class BotRuntimeService {
         );
     }
 
-    @Transactional
     public RuntimeMessageResponse message(
             String sessionId,
             String accessToken,
@@ -136,7 +176,6 @@ public class BotRuntimeService {
         return messageInternal(sessionId, accessToken, request, clientAddress, true);
     }
 
-    @Transactional
     public RuntimeMessageResponse integrationMessage(String sessionId, String accessToken, RuntimeMessageRequest request) {
         return messageInternal(sessionId, accessToken, request, "integration", false);
     }
@@ -240,7 +279,13 @@ public class BotRuntimeService {
             // Persist the fresh requestId too. Redis is deliberately ephemeral;
             // this keeps an uncertain network retry idempotent after its cache
             // entry has expired without treating the replay as a new AI turn.
-            turnRepository.saveAndFlush(new BotTurn(session, request.requestId(), digest, writeJson(replayed)));
+            String replayedJson = writeJson(replayed);
+            inWriteTransaction(() -> {
+                BotSession managedSession = sessionRepository.findById(sessionId)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+                turnRepository.saveAndFlush(new BotTurn(managedSession, request.requestId(), digest, replayedJson));
+                return replayed;
+            });
             return replayed;
         }
         }
@@ -281,51 +326,103 @@ public class BotRuntimeService {
                 );
             }
 
-            BotRelease release = requireRelease(session.getBot(), session.getReleaseId());
-            BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
-            WidgetState state = readWidgetState(session.getStateJson());
-            ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(trimmedMessage,
-                    state.dialogContext() == null ? null : state.dialogContext().languageState(), state.history());
-            var product=ragChatService.productForWidgetTurn(snapshot,trimmedMessage,state.history(),language,
-                    state.dialogContext()==null?null:state.dialogContext().productState());
-            RuntimeResponse result;
-            if(product!=null) {
-                var reply=product.reply();
-                result=new RuntimeResponse(reply.text(),null,Map.of(),"BlueAI Core",
-                        new PreviewContext(null,null,null,Map.of()).withLanguage(language).withProductState(product.productState()),reply.fallback())
-                        .withAnswerStatus(reply.status());
-            } else {
-                result = dialogRuntimeService.evaluate(bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
-                boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
-                if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
-                    var turn=ragChatService.answerForWidgetTurn(snapshot,trimmedMessage,state.history(),language,state.dialogContext()==null?null:state.dialogContext().productState());
-                    var reply=turn.reply();
-                    result = new RuntimeResponse(reply.text(), null, Map.of(), "BlueAI Core", result.context().withLanguage(language).withProductState(turn.productState()), reply.fallback())
+            TurnOutcome outcome = inWriteTransaction(() -> {
+                BotTurn lockedTurn = turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId()).orElse(null);
+                if (lockedTurn != null) {
+                    if (!MessageDigest.isEqual(
+                            lockedTurn.getRequestDigest().getBytes(StandardCharsets.US_ASCII),
+                            digest.getBytes(StandardCharsets.US_ASCII)
+                    )) {
+                        protectionMetrics.record(
+                                WidgetProtectionMetrics.Event.IDEMPOTENCY_CONFLICT,
+                                WidgetProtectionMetrics.Scope.MESSAGE
+                        );
+                        throw new ApiException(
+                                HttpStatus.CONFLICT,
+                                "IDEMPOTENCY_CONFLICT",
+                                "requestId has already been used with different content."
+                        );
+                    }
+                    protectionMetrics.record(
+                            WidgetProtectionMetrics.Event.IDEMPOTENCY_REPLAY,
+                            WidgetProtectionMetrics.Scope.MESSAGE
+                    );
+                    return new TurnOutcome(readJson(lockedTurn.getResponseJson(), RuntimeMessageResponse.class), null, false);
+                }
+
+                BotSession managedSession = sessionRepository.findById(sessionId)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+                if (managedSession.getTurnCount() >= protectionProperties.getMaxMessagesPerSession()) {
+                    protectionMetrics.record(
+                            WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
+                            WidgetProtectionMetrics.Scope.MESSAGE
+                    );
+                    throw new ApiException(
+                            HttpStatus.TOO_MANY_REQUESTS,
+                            "SESSION_TURN_LIMIT",
+                            "Phiên chatbot đã đạt giới hạn lượt hội thoại. Hãy bắt đầu phiên mới."
+                    );
+                }
+
+                BotRelease release = requireRelease(managedSession.getBot(), managedSession.getReleaseId());
+                BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
+                WidgetState state = readWidgetState(managedSession.getStateJson());
+                ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(trimmedMessage,
+                        state.dialogContext() == null ? null : state.dialogContext().languageState(), state.history());
+                var product=ragChatService.productForWidgetTurn(snapshot,trimmedMessage,state.history(),language,
+                        state.dialogContext()==null?null:state.dialogContext().productState());
+                RuntimeResponse result;
+                if(product!=null) {
+                    var reply=product.reply();
+                    result=new RuntimeResponse(reply.text(),null,Map.of(),"BlueAI Core",
+                            new PreviewContext(null,null,null,Map.of()).withLanguage(language).withProductState(product.productState()),reply.fallback())
                             .withAnswerStatus(reply.status());
                 } else {
-                    result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
+                    result = dialogRuntimeService.evaluate(bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
+                    boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
+                    if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+                        var turn=ragChatService.answerForWidgetTurn(snapshot,trimmedMessage,state.history(),language,state.dialogContext()==null?null:state.dialogContext().productState());
+                        var reply=turn.reply();
+                        result = new RuntimeResponse(reply.text(), null, Map.of(), "BlueAI Core", result.context().withLanguage(language).withProductState(turn.productState()), reply.fallback())
+                                .withAnswerStatus(reply.status());
+                    } else {
+                        result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
+                    }
                 }
-            }
-            RuntimeMessageResponse response = new RuntimeMessageResponse(
-                    request.requestId(),
-                    session.getId(),
-                    release.getId(),
-                    release.getRevision(),
-                    PublicRuntimeOutput.from(result)
-            );
+                RuntimeMessageResponse response = new RuntimeMessageResponse(
+                        request.requestId(),
+                        managedSession.getId(),
+                        release.getId(),
+                        release.getRevision(),
+                        PublicRuntimeOutput.from(result)
+                );
 
-            String responseJson = writeJson(response);
-            List<LlmChatMessage> history = new ArrayList<>(state.history());
-            history.add(new LlmChatMessage("user", trimmedMessage));
-            history.add(new LlmChatMessage("assistant", result.message()));
-            history = history.subList(Math.max(0, history.size() - 12), history.size());
-            session.updateState(writeJson(new WidgetState(result.context(), history)));
-            session.incrementTurnCount();
-            sessionRepository.saveAndFlush(session);
-            turnRepository.saveAndFlush(new BotTurn(session, request.requestId(), digest, responseJson));
-            contextStore.recordResponse(sessionId, digest, responseJson, trimmedMessage);
-            return response;
+                String responseJson = writeJson(response);
+                List<LlmChatMessage> updatedHistory = new ArrayList<>(state.history());
+                updatedHistory.add(new LlmChatMessage("user", trimmedMessage));
+                updatedHistory.add(new LlmChatMessage("assistant", result.message()));
+                List<LlmChatMessage> boundedHistory = updatedHistory.subList(Math.max(0, updatedHistory.size() - 12), updatedHistory.size());
+                managedSession.updateState(writeJson(new WidgetState(result.context(), boundedHistory)));
+                managedSession.incrementTurnCount();
+                sessionRepository.saveAndFlush(managedSession);
+                turnRepository.saveAndFlush(new BotTurn(managedSession, request.requestId(), digest, responseJson));
+                return new TurnOutcome(response, responseJson, true);
+            });
+
+            if (outcome.recordContext()) {
+                contextStore.recordResponse(sessionId, digest, outcome.responseJson(), trimmedMessage);
+            }
+            return outcome.response();
         }
+    }
+
+    private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
+
+    private <T> T inWriteTransaction(Supplier<T> action) {
+        if (transactionTemplate == null) {
+            return action.get();
+        }
+        return transactionTemplate.execute(status -> action.get());
     }
 
     private record WidgetState(PreviewContext dialogContext, List<LlmChatMessage> history) {

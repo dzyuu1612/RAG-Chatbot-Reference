@@ -22,6 +22,7 @@ import org.apache.hc.core5.util.Timeout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
@@ -52,10 +53,20 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
     private final ObjectMapper mapper;
     private final CloseableHttpClient httpClient;
     private final GeminiUsageService usageService;
+    private final String workerApiKey;
+    private final URI trustedWorkerOrigin;
 
     public ConfiguredAiProviders(
             RagChatProperties config, ObjectMapper mapper, AiTaskProperties ignored) {
         this(config, mapper, ignored, null);
+    }
+
+    public ConfiguredAiProviders(
+            RagChatProperties config,
+            ObjectMapper mapper,
+            AiTaskProperties ignored,
+            GeminiUsageService usageService) {
+        this(config, mapper, ignored, usageService, "", URI.create("http://127.0.0.1:8000"));
     }
 
     @Autowired
@@ -63,10 +74,14 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
             RagChatProperties config,
             ObjectMapper mapper,
             AiTaskProperties ignored,
-            GeminiUsageService usageService) {
+            GeminiUsageService usageService,
+            @Value("${app.worker.api-key:}") String workerApiKey,
+            @Value("${app.rag.worker-origin:http://127.0.0.1:8000}") URI trustedWorkerOrigin) {
         this.config = config;
         this.mapper = mapper;
         this.usageService = usageService;
+        this.workerApiKey = workerApiKey == null ? "" : workerApiKey;
+        this.trustedWorkerOrigin = trustedWorkerOrigin;
         PoolingHttpClientConnectionManager manager =
                 PoolingHttpClientConnectionManagerBuilder.create()
                         .setMaxConnTotal(32)
@@ -200,9 +215,13 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
         try {
             long remainingMillis = Duration.between(Instant.now(), deadline).toMillis();
             if (remainingMillis <= 0) throw deadlineExceeded();
-            request = new HttpPost(URI.create(base + path));
+            URI target = URI.create(base + path);
+            request = new HttpPost(target);
             request.setHeader("Content-Type", ContentType.APPLICATION_JSON.getMimeType());
             if (apiKey != null) request.setHeader("Authorization", "Bearer " + apiKey);
+            if (!workerApiKey.isBlank() && isWorkerOrigin(target)) {
+                request.setHeader("X-Worker-Api-Key", workerApiKey);
+            }
             request.setEntity(
                     new ByteArrayEntity(
                             mapper.writeValueAsBytes(payload), ContentType.APPLICATION_JSON));
@@ -262,6 +281,21 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
             if (request != null) request.cancel();
             UPSTREAM_SLOTS.release();
         }
+    }
+
+    private boolean isWorkerOrigin(URI target) {
+        if (target == null || trustedWorkerOrigin == null) return false;
+        String scheme = target.getScheme();
+        return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                && scheme.equalsIgnoreCase(trustedWorkerOrigin.getScheme())
+                && target.getUserInfo() == null && trustedWorkerOrigin.getUserInfo() == null
+                && target.getHost() != null && target.getHost().equalsIgnoreCase(trustedWorkerOrigin.getHost())
+                && effectivePort(target) == effectivePort(trustedWorkerOrigin);
+    }
+
+    private int effectivePort(URI uri) {
+        if (uri.getPort() != -1) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private boolean nonBlank(JsonNode value, int max) {
