@@ -43,7 +43,9 @@ class ProductAdvisorTest {
         assertThat(result.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
         assertThat(result.details()).contains(ProductAdvisor.Detail.COUNTRY,ProductAdvisor.Detail.CALENDAR_MONTH);
         assertThat(result.deterministicReply(new ReplyLanguagePolicy.State("zh-CN",false)).orElseThrow())
-                .contains("国家","30天","31天").doesNotContain("BLU-ESIM", "没有套餐");
+                .contains("国家").doesNotContain("BLU-ESIM", "没有套餐");
+        var destination=advisor.grounding("日本",List.of(new LlmChatMessage("user","贵公司提供哪些 eSIM 套餐？是否有适合长达一个月的旅行的 eSIM 套餐？")));
+        assertThat(destination.deterministicReply(new ReplyLanguagePolicy.State("zh-CN",false)).orElseThrow()).contains("30天","31天");
         assertThat(result.sources()).isEmpty();
     }
 
@@ -74,7 +76,7 @@ class ProductAdvisorTest {
         var result = advisor.grounding("Recommend Japan eSIM 2 weeks or 7 days",List.of());
         assertThat(result.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
         assertThat(result.details()).contains(ProductAdvisor.Detail.MULTIPLE_DURATIONS);
-        verify(catalog).adviceSnapshot(Set.of("JP"),null,null,null);
+        verify(catalog,never()).adviceSnapshot(anySet(),any(),any(),any());
     }
 
     @Test void allDestinationsAreRequiredAndPreviousUserDestinationCanCarryARealProductFollowup() {
@@ -141,9 +143,9 @@ class ProductAdvisorTest {
     @Test void unknownFactsAreNotRenderedAsZeroOrInventedUnitsAndResponsesAreCapped() {
         List<ProductFacts> products = new ArrayList<>();
         for (int i=0;i<8;i++) products.add(plan("SKU-"+i,"Plan "+i,null,null,null));
-        when(catalog.adviceSnapshot(anySet(),any(),any(),any())).thenReturn(
+        when(catalog.browseSnapshot(anySet(),any(),any(),any(),any(),anyInt())).thenReturn(
                 new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,products));
-        var result = advisor.grounding("List eSIM plans for Japan",List.of());
+        var result = advisor.grounding("Show all eSIM plans for Japan",List.of());
         assertThat(result.facts()).hasSize(6);
         String reply = result.deterministicReply(new ReplyLanguagePolicy.State("en",false)).orElseThrow();
         assertThat(reply).contains("amount and currency not verified","amount and unit not verified","validity: not verified")
@@ -153,12 +155,12 @@ class ProductAdvisorTest {
     @Test void unconfiguredAndStaleSourcesGetSafeLocalizedStatusesAndPublicAdviceIsOptIn() {
         when(catalog.adviceSnapshot(anySet(),any(),any(),any())).thenReturn(
                 new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.UNAVAILABLE,List.of()));
-        var unavailable = advisor.grounding("List eSIM plans for Japan",List.of());
+        var unavailable = advisor.grounding("List eSIM plans for Japan 7 days",List.of());
         assertThat(unavailable.status()).isEqualTo(ProductAdvisor.Status.UNAVAILABLE);
         assertThat(unavailable.deterministicReply(new ReplyLanguagePolicy.State("zh-CN",false)).orElseThrow()).contains("并不代表没有套餐");
         when(catalog.adviceSnapshot(anySet(),any(),any(),any())).thenReturn(
                 new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.STALE,List.of()));
-        var stale = advisor.grounding("List eSIM plans for Japan",List.of());
+        var stale = advisor.grounding("List eSIM plans for Japan 7 days",List.of());
         assertThat(stale.status()).isEqualTo(ProductAdvisor.Status.STALE);
         assertThat(stale.deterministicReply(new ReplyLanguagePolicy.State("en",false)).orElseThrow()).contains("out of date");
         clearInvocations(catalog);
