@@ -46,7 +46,11 @@ final class ProductReplyRenderer {
             return tr(language,"reply.itinerary",total);
         }
         if(details.contains(ProductAdvisor.Detail.ALTERNATIVES))return tr(language,"reply.alternatives");
-        if(details.contains(ProductAdvisor.Detail.CAPABILITIES))return tr(language,"reply.capabilities");
+        if(details.contains(ProductAdvisor.Detail.TOPUP_UNCONFIRMED))return tr(language,"reply.topUpUnconfirmed");
+        if(details.contains(ProductAdvisor.Detail.CAPABILITIES)) {
+            String reply=tr(language,"reply.capabilities");
+            return details.contains(ProductAdvisor.Detail.BUDGET_CURRENCY)?reply+" "+tr(language,"reply.budget"):reply;
+        }
         if(details.contains(ProductAdvisor.Detail.QUANTITY))return tr(language,"reply.quantity");
         if(details.contains(ProductAdvisor.Detail.BUDGET_SCOPE))return tr(language,"reply.budgetScope");
         if(details.contains(ProductAdvisor.Detail.SELECTION))return tr(language, "reply.selection");
@@ -72,7 +76,6 @@ final class ProductReplyRenderer {
         if(details.contains(ProductAdvisor.Detail.RETURN_DATE))prompts.add(tr(language, "reply.returnDate"));
         if(details.contains(ProductAdvisor.Detail.DEPARTURE_DATE))prompts.add(tr(language, "reply.departureDate"));
         if(details.contains(ProductAdvisor.Detail.DATA_REQUIREMENT))prompts.add(tr(language, "reply.dataRequirement"));
-        if (details.contains(ProductAdvisor.Detail.COUNTRY)) prompts.add(tr(language, "reply.country"));
         if (details.contains(ProductAdvisor.Detail.CALENDAR_MONTH)) prompts.add(tr(language, "reply.month"));
         else if (details.contains(ProductAdvisor.Detail.DAYS) || details.contains(ProductAdvisor.Detail.MULTIPLE_DURATIONS))
             prompts.add(tr(language, "reply.days"));

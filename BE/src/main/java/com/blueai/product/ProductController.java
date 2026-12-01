@@ -33,9 +33,10 @@ public class ProductController {
             @RequestParam(required=false) @Pattern(regexp="[A-Za-z]{2}|!GL|!RG") String country,
             @RequestParam(required=false) @Min(1) @Max(3650) Integer days,
             @RequestParam(required=false) @DecimalMin("0") BigDecimal budget,
+            @RequestParam(required=false) @Pattern(regexp="[A-Za-z]{3}") String currency,
             @RequestParam(defaultValue="0") @Min(0) @Max(100000) int page,
             @RequestParam(defaultValue="20") @Min(1) @Max(100) int size) {
-        return catalog.search(query,country,days,budget,page,size,isAdmin(jwt));
+        return catalog.search(query,country,days,budget,currency,page,size,isAdmin(jwt));
     }
     @GetMapping("/summary") public ProductCatalogService.Summary summary() { return catalog.summary(); }
     @GetMapping("/{sku}") public JsonNode detail(@AuthenticationPrincipal Jwt jwt,@PathVariable String sku) { return catalog.detail(sku,isAdmin(jwt)); }

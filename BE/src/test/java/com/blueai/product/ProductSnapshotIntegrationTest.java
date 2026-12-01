@@ -181,4 +181,40 @@ class ProductSnapshotIntegrationTest {
         assertThat(catalog.adviceSnapshot(Set.of("US"),31,null,"MISSING").shorterPlans()).isEmpty();
         assertThat(catalog.adviceSnapshot(Set.of("US"),30,null,null).shorterPlans()).isEmpty();
     }
+    @Test void searchSupportsJapaneseKoreanCountryNamesAndNonVndBudgetsAndRelaxedSpeed() {
+        var jp=plan("JP-LTE","JP",7,"19.50","USD");
+        ((ObjectNode)jp.get("extraData")).put("speed","4G LTE").put("supportTopUpType",2);
+        var jp5g=plan("JP-5G","JP",7,"25.00","USD");
+        ((ObjectNode)jp5g.get("extraData")).put("speed","4G, 5G").put("supportTopUpType",2);
+        sync(jp,jp5g);
+        assertThat(catalog.search("日本",null,null,null,0,20,false).items()).hasSize(2);
+        assertThat(catalog.search("일본",null,null,null,0,20,false).items()).hasSize(2);
+        assertThat(catalog.search("","JP",7,new BigDecimal("20"),0,20,false).items())
+                .extracting(n->n.path("sku").asText()).containsExactly("JP-LTE");
+        var fact5g=catalog.adviceSnapshot(Set.of("JP"),7,null,null,null,
+                new ProductSalesRequirements(null,Set.of("5G"),null,false,Set.of(),List.of())).facts();
+        assertThat(fact5g).extracting(ProductFacts::sku).containsExactly("JP-5G");
+        assertThat(fact5g.getFirst().conditions().topUpSupported()).isNull();
+        var advisor=new ProductAdvisor(catalog,mapper);
+        var topUp=advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày có thể nạp thêm dung lượng",List.of());
+        assertThat(topUp.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(topUp.details()).contains(ProductAdvisor.Detail.TOPUP_UNCONFIRMED);
+        assertThat(topUp.deterministicReply(new com.blueai.rag.chat.service.ReplyLanguagePolicy.State("vi",false)).orElseThrow())
+                .contains("Chưa xác nhận được gói này có hỗ trợ nạp thêm hay không.");
+    }
+    @Test void eligibleScanFinds5GPlanBeyondFirst1024CheapestRows() {
+        List<JsonNode> incoming=new ArrayList<>();
+        for(int i=0;i<1100;i++) {
+            var cheap=plan(String.format("JP-4G-%04d",i),"JP",7,"1","VND");
+            ((ObjectNode)cheap.get("extraData")).put("speed","4G");
+            incoming.add(cheap);
+        }
+        var target=plan("JP-5G-TARGET","JP",7,"999999","VND");
+        ((ObjectNode)target.get("extraData")).put("speed","4G / 5G");
+        incoming.add(target);
+        sync(incoming.toArray(JsonNode[]::new));
+        var found=catalog.adviceSnapshot(Set.of("JP"),7,null,null,null,
+                new ProductSalesRequirements(null,Set.of("5G"),null,false,Set.of(),List.of())).facts();
+        assertThat(found).extracting(ProductFacts::sku).containsExactly("JP-5G-TARGET");
+    }
 }

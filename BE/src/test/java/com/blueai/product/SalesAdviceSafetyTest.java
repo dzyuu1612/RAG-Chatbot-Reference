@@ -184,4 +184,38 @@ class SalesAdviceSafetyTest {
         assertThat(g.details()).contains(ProductAdvisor.Detail.SHORTER_VALIDITY);
         assertThat(g.deterministicReply(new ReplyLanguagePolicy.State("vi",false)).orElseThrow()).contains("4 eSIM","cả nhóm 300.000 VND","không đủ");
     }
+    @ParameterizedTest @ValueSource(strings={"200.000đ","200000đ","200kđ","200.000 đồng"})
+    void vietnameseDongSymbolAndWordArePreservedBeforeNormalization(String budget)throws Exception {
+        var g=turn("Tư vấn eSIM Mỹ 30 ngày dưới "+budget);
+        assertThat(g.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(g.continuation().budgetAmount()).isEqualTo("200000");
+        assertThat(g.continuation().budgetCurrency()).isEqualTo("VND");
+        assertThat(appliedBudget.amount()).isEqualByComparingTo("200000");
+    }
+    @Test void bareDongCurrencyClarificationCompletesPendingBudgetWithoutResettingTrip()throws Exception {
+        assertThat(turn("Tư vấn eSIM Mỹ 30 ngày dưới 200000").details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        var resolved=turn("đồng");
+        assertThat(resolved.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(resolved.continuation().budgetCurrency()).isEqualTo("VND");
+        assertThat(resolved.request().countries()).containsExactly("US");
+    }
+    @ParameterizedTest @CsvSource(delimiter='|',value={
+            "vi|Tư vấn eSIM Mỹ 30 ngày có hỗ trợ nạp thêm dung lượng|Chưa xác nhận được gói này có hỗ trợ nạp thêm hay không.",
+            "en|Recommend USA eSIM 30 days with top-up support|not been confirmed",
+            "zh-CN|推荐美国eSIM30天，可充值|尚未确认",
+            "ko-KR|미국 eSIM 30일 추가 충전 가능한 상품 추천|확인되지 않았습니다",
+            "ja-JP|アメリカeSIM30日、追加チャージ可能な商品をおすすめしてください。|未確認"})
+    void unconfirmedTopUpExplainsClearlyInsteadOfNoMatchesAndAllowsRemovingRequirement(String lang,String q,String expected)throws Exception {
+        plans=List.of(fact("US-UNCONFIRMED",Set.of("US"),30,5,163000,"5G",null),fact("US-SMALL",Set.of("US"),30,3,121000,"4G",false));
+        var g=turn(q);
+        assertThat(g.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(g.details()).contains(ProductAdvisor.Detail.TOPUP_UNCONFIRMED);
+        assertThat(g.facts()).isEmpty();
+        assertThat(g.deterministicReply(new ReplyLanguagePolicy.State(lang,false)).orElseThrow()).contains(expected);
+    }
+    @Test void capabilitiesPromptDoesNotHidePendingBudgetCurrencyReminder()throws Exception {
+        var g=turn("Tư vấn eSIM Mỹ 30 ngày có hotspot, ngân sách 200");
+        assertThat(g.details()).contains(ProductAdvisor.Detail.CAPABILITIES,ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(g.deterministicReply(new ReplyLanguagePolicy.State("vi",false)).orElseThrow()).contains("hotspot","ngân sách");
+    }
 }

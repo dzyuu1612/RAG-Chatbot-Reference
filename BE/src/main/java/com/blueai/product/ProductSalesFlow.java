@@ -26,16 +26,32 @@ public record ProductSalesFlow(Mode mode, Slot awaiting,
     static boolean next(String text){return Pattern.compile("^(?:xem )?(?:tiep|tiep theo|trang tiep|xem them)|^(?:next(?: page)?|show more|more plans|more packages)|^(?:下一页|下一頁|更多套餐|继续|繼續)|^(?:다음|더 보기)|^(?:次のページ|次へ|もっと見せ|続きを)").matcher(text).find();}
     static boolean availability(String text){return Pattern.compile("(?:co|ban).*(?:esim|e-sim|sim).*(?:khong|ko)[ ?.!]*$|(?:do you|can i).*(?:have|offer|sell|support|get)|(?:有没有|有沒有|是否).*(?:esim|套餐)|(?:esim|요금제).*(?:있나요|있어요|지원하나요)|(?:esim|プラン).*(?:ありますか|扱っていますか|対応していますか)").matcher(text).find();}
     static boolean wantsAdvice(String text){return Pattern.compile("\\b(?:need|want|looking for|mua)\\b|\\b(?:can|muon) (?:dung|tim)\\b|需要|想买|想買|필요|사고|구입|欲しい|ほしい|探しています").matcher(text).find();}
+    private static final Pattern DESTINATION_WORD=Pattern.compile("(?<![a-z])(?:nuoc|quoc gia|country|countries|destination|diem den|noi den)(?![a-z])|国家|國家|국가|목적지|여행지|国|行き先|渡航先|目的地");
+    private static final Pattern YES=Pattern.compile("^(?:"
+            +"(?:dung(?: roi)?|vang|da|phai|dong y|xac nhan|chinh xac|duoc(?: roi)?|u|yes|yeah|yep|ok|okay|sure|confirm|correct|that'?s right)(?=$|[ ,!?;。、，]|\\.(?!\\w))"
+            +"|(?:对|對|行|네|예)(?=$|[ ,.!?;。、，])"
+            +"|(?:好的|是的|可以|没问题|沒問題|确认|確認|맞아요|맞습니다|오케이|동의(?:합니다|해요)?|はい|そうです|その通り|オッケー)(?=$|[ ,.!?;。、，0-9]|です|しました|ですね|お願いします|よ)"
+            +").*$");
+    private static final Pattern ACKNOWLEDGEMENT=Pattern.compile("^(?:"
+            +"(?:cam on(?: ban| nhieu| ad| shop)?|thank(?:s| you)(?: very much| so much)?|tot roi|on roi|tuyet|khong co gi|no problem|got it|understood)(?=$|[ ,!?;。、，]|\\.(?!\\w))"
+            +"|(?:谢谢|謝謝|不客气|不客氣|明白|知道了|好的|没关系|沒關係)(?=$|[ ,.!?;。、，])"
+            +"|(?:감사합니다|고마워요|고맙습니다|알겠습니다|좋아요|네|예)(?=$|[ ,.!?;。、，])"
+            +"|(?:ありがとう(?:ございます)?|わかりました|了解(?:です)?|承知しました)(?=$|[ ,.!?;。、，])"
+            +").*$");
     static boolean quantityChange(String text){
-        String value=ProductQuantities.normalize(text).strip();
-        String quantity="[0-9]+(?:[.,][0-9]+)?\\s*(?:days?|weeks?|ngay|tuan|日(?:間)?|週間|일|주|天|周|gb|mb|vnd|usd|eur|jpy|krw)";
-        return value.matches("(?:please )?(?:change|switch|instead) to "+quantity+"(?: please)?[.!。 ]*")
-                ||value.matches("(?:doi|chuyen) sang "+quantity+"(?: nhe| a)?[.!。 ]*")
-                ||value.matches("(?:改到|换到|換到)\\s*"+quantity+"[.!。 ]*")
-                ||value.matches(quantity+"(?:に|へ)変更(?:します|してください|して)?[.!。 ]*");
+        String preserved=text.replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd");
+        String value=ProductQuantities.normalize(JapaneseSalesInput.money(preserved)).strip();
+        if(DESTINATION_WORD.matcher(value).find())return false;
+        String qty="(?:[0-9]+(?:[.,][0-9]+)*\\s*(?:days?|weeks?|months?|ngay|tuan|thang|日(?:間)?|週間|週|か月|ヶ月|カ月|月|일|주(?:일)?|달|개월|天|周|星期|(?:个|個)?月|gb|mb|tb|k\\b|nghin|ngan|trieu|million|vnd|usd|eur|jpy|krw|dong|dollars?|円|ドン|ドル|원)|(?:vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)\\s*[0-9]+(?:[.,][0-9]+)*|unlimited\\s*(?:data|internet)|khong gioi han(?:\\s*(?:data|du lieu|dung luong|ngan sach))?|无限流量|無限流量|不限流量|무제한|無制限)";
+        return Pattern.compile("\\b(?:change|switch)(?:\\s+(?:it|this|that|my|the)?\\s*(?:esim|plan|package|option|duration|validity|days?|trip|budget|data))?\\s+(?:to|for)\\s+(?:a\\s+|the\\s+)?"+qty).matcher(value).find()
+                ||Pattern.compile("\\b(?:doi|chuyen|sua|thay doi)(?:\\s+(?:lai|giup|cho))?(?:\\s+(?:goi|loai|muc|thoi han|so ngay|ngan sach|dung luong))?\\s*(?:sang|thanh)\\s+(?:(?:goi|loai|muc|ngan sach|dung luong)\\s+)?"+qty).matcher(value).find()
+                ||Pattern.compile("(?:改|换|換)(?:到|成|为|為)\\s*"+qty).matcher(value).find()
+                ||Pattern.compile(qty+"\\s*(?:に|へ)?(?:の)?変更").matcher(value).find()
+                ||Pattern.compile(qty+"\\s*(?:으)?로\\s*(?:변경|바꾸|바꿔)").matcher(value).find();
     }
-    static boolean yes(String text){return Pattern.compile("^(?:dung(?: roi)?|vang|da|phai|yes|yeah|correct|that.s right|好的|是的|对|對|네|예|맞아요|はい|そうです|その通り)(?:[ ,.!。].*)?$").matcher(text).matches();}
+    static boolean yes(String text){return YES.matcher(text).matches();}
     static boolean no(String text){return text.matches("(?:khong(?: phai)?|no|nope|不对|不對|不是|아니요|아니에요|いいえ|違います)[.!。 ]*");}
+    static boolean acknowledgement(String text){return yes(text)||no(text)||ACKNOWLEDGEMENT.matcher(text).matches();}
     static String taiwanCandidate(String text,boolean active){
         if((active||text.matches(".*(?:di |mua |esim|du lich).*"))
                 &&Pattern.compile("(?<![a-z])dai(?![a-z])").matcher(text).find()

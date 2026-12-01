@@ -28,7 +28,8 @@ final class ProductPublicProjection {
             else if (value.isNumber()) extra.set(field, value.deepCopy());
         }
         String speed = text(rawExtra.path("speed"));
-        if (speed != null && speed.matches("[2-5]G(?:/[2-5]G)*")) extra.put("speed",speed);
+        if (speed != null && speed.matches("(?i)\\s*(?:(?:LTE\\s+)?[2-5]G(?:\\s*[- ]?LTE)?)(?:\\s*[,/|\\s-]\\s*(?:(?:LTE\\s+)?[2-5]G(?:\\s*[- ]?LTE)?))*\\s*"))
+            extra.put("speed", speed.strip());
         if (rawExtra.path("duration").isIntegralNumber() && rawExtra.path("duration").canConvertToInt()
                 && rawExtra.path("duration").intValue() > 0 && rawExtra.path("duration").intValue() <= 3650)
             extra.put("duration", rawExtra.path("duration").intValue());

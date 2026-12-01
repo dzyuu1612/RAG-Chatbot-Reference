@@ -129,4 +129,85 @@ class ProductSalesQualificationTest {
         assertThat(turn("Write a poem about winter").status()).isEqualTo(ProductAdvisor.Status.NONE);
         assertThat(turn("7").status()).isEqualTo(ProductAdvisor.Status.NONE);
     }
+    @ParameterizedTest @ValueSource(strings={"ok","okay","đồng ý","xác nhận","chính xác","được","được rồi","ừ","yep","sure","confirm","可以","行","没问题","確認","オッケー","오케이","맞습니다","동의"})
+    void expandedConfirmationsConfirmTaiwanAndPreserveTripContext(String confirmation)throws Exception {
+        turn("Tôi muốn mua eSIM");turn("đi Đài");
+        var confirmed=turn(confirmation);
+        assertThat(confirmed.details()).contains(ProductAdvisor.Detail.DAYS).doesNotContain(ProductAdvisor.Detail.CONFIRM_COUNTRY);
+        assertThat(confirmed.request().countries()).containsExactly("TW");
+        assertThat(turn("7").status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        var ack=turn(confirmation);
+        assertThat(ack.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(state).isNotNull();
+        assertThat(state.countries()).containsExactly("TW");
+        assertThat(state.displayedSkus()).hasSize(3);
+    }
+    @ParameterizedTest @ValueSource(strings={"u.s.","行程共7天","예산 200000","네덜란드"})
+    void nonYesWordsNeverFalseMatchConfirmation(String input) {
+        assertThat(ProductSalesFlow.yes(ProductCatalogService.normalize(input))).isFalse();
+    }
+    @ParameterizedTest @ValueSource(strings={"Tôi muốn đổi sang 10 ngày giúp mình","Switch to 10 days for Taiwan","10日間に変更したいです","10일로 변경해 주세요"})
+    void naturalDurationRevisionPreservesCountry(String revision)throws Exception {
+        turn("Tư vấn eSIM Đài Loan 7 ngày");
+        var answer=turn(revision);
+        assertThat(answer.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(answer.request().countries()).containsExactly("TW");
+        assertThat(answer.request().days()).isEqualTo(10);
+        assertThat(answer.details()).doesNotContain(ProductAdvisor.Detail.DESTINATION_CHANGE);
+    }
+    @Test void switchingToOneMonthPreservesCountryAndAsksCalendarMonth()throws Exception {
+        turn("Tư vấn eSIM Đài Loan 7 ngày");
+        var month=turn("Đổi sang 1 tháng");
+        assertThat(month.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(month.details()).contains(ProductAdvisor.Detail.CALENDAR_MONTH).doesNotContain(ProductAdvisor.Detail.DESTINATION_CHANGE);
+        assertThat(month.request().countries()).containsExactly("TW");
+    }
+    @ParameterizedTest @CsvSource(delimiter='|',value={
+            "Nhật|JP","Hàn|KR","Thái|TH","Trung|CN","Sing|SG","UK|GB","Úc|AU","Mỹ|US","my|US","nhat|JP","han|KR","thai|TH","trung|CN","sing|SG","uk|GB","uc|AU"})
+    void shorthandCountriesResolveInCountrySlotAndSalesContext(String input,String expectedCode)throws Exception {
+        turn("Tôi muốn mua eSIM");
+        var countryTurn=turn(input);
+        assertThat(countryTurn.request().countries()).containsExactly(expectedCode);
+        assertThat(countryTurn.details()).contains(ProductAdvisor.Detail.DAYS);
+        state=null;
+        var singleTurn=turn("Tư vấn eSIM "+input+" 7 ngày");
+        assertThat(singleTurn.request().countries()).containsExactly(expectedCode);
+        assertThat(singleTurn.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+    }
+    @ParameterizedTest @ValueSource(strings={"gói rẻ nhất","thời hạn 7 ngày","thái độ phục vụ","trung tâm hỗ trợ","mỹ phẩm","ức chế","Recommend my eSIM 30 days","I like to sing"})
+    void falseMatchTrapsNeverResolveAsShorthandCountries(String text)throws Exception {
+        turn("Tư vấn eSIM Đài Loan 7 ngày");
+        var result=advisor.grounding(text,List.of(),false,null);
+        assertThat(result.request().countries()).isEmpty();
+    }
+    @ParameterizedTest @ValueSource(strings={
+            "ORDER ID IN IT NO TO TV OR AS AT BY DO IS ME MY SO",
+            "How many GB do I need for my eSIM?",
+            "tổng GB mỗi ngày là bao nhiêu?"})
+    void commonUppercaseWordsAndStandaloneGbNeverMatchIsoCountries(String text) {
+        var result=advisor.grounding("Tư vấn eSIM "+text,List.of(),false,null);
+        assertThat(result.request().countries()).isEmpty();
+    }
+    @Test void nfkcAndDiacriticsDoNotShiftNegationOffsetsAndCountryContextAllowsGb() {
+        var nfkc=advisor.grounding("ａｂｃｄｅｆｇ、日本ではなくUS eSIM 7 days",List.of());
+        assertThat(nfkc.request().countries()).containsExactly("US");
+        var gb=advisor.grounding("Recommend eSIM for GB 7 days",List.of());
+        assertThat(gb.request().countries()).containsExactly("GB");
+    }
+    @Test void ordinalSelectionPreservesDisplayedListAndSupportsNaturalVietnameseOrdinals()throws Exception {
+        when(catalog.adviceSnapshot(anySet(),any(),any(),eq("TW-1"))).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(plan(1))));
+        when(catalog.adviceSnapshot(anySet(),any(),any(),eq("TW-2"))).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(plan(2))));
+        var list=turn("Tư vấn eSIM Đài Loan 7 ngày");
+        assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("TW-1","TW-2","TW-3");
+        var second=turn("cái thứ hai");
+        assertThat(second.facts()).extracting(ProductFacts::sku).containsExactly("TW-2");
+        assertThat(state.displayedSkus()).containsExactly("TW-1","TW-2","TW-3");
+        assertThat(turn("xem lại gói thứ nhất").facts()).extracting(ProductFacts::sku).containsExactly("TW-1");
+        assertThat(turn("gói đầu").facts()).extracting(ProductFacts::sku).containsExactly("TW-1");
+        assertThat(turn("gói đầu tiên").facts()).extracting(ProductFacts::sku).containsExactly("TW-1");
+        assertThat(turn("số 2").facts()).extracting(ProductFacts::sku).containsExactly("TW-2");
+        when(catalog.comparisonSnapshot(List.of("TW-1","TW-2"))).thenReturn(
+                new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(plan(1),plan(2))));
+        assertThat(turn("so sánh hai gói đầu").facts()).extracting(ProductFacts::sku).containsExactly("TW-1","TW-2");
+    }
 }
