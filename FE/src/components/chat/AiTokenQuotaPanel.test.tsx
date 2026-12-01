@@ -33,4 +33,13 @@ describe('AI token quota', () => {
     expect(html).toContain('Dialog vẫn sử dụng được');
     expect(html).not.toContain('width:120%');
   });
+  it('does not show exhausted or warning states when limit is zero', () => {
+    const zeroWindow: TokenWindow = { limit: 0, used: 0, reserved: 0, uncertain: 0, remaining: 0, resetsAt: null, resetAfterSeconds: 0 };
+    const html = renderToStaticMarkup(<AiTokenQuotaPanel quota={{ enabled: true, serverTime: '', fiveHour: zeroWindow, weekly: zeroWindow }} />);
+    expect(html).toContain('Đã dùng 0%');
+    expect(html).not.toContain('Sắp hết hạn mức');
+    expect(html).not.toContain('Đã dùng hết phần khả dụng');
+    expect(html).not.toContain('Phần khả dụng đang được giữ trước');
+    expect(html).not.toContain('Hạn mức AI đã hết');
+  });
 });

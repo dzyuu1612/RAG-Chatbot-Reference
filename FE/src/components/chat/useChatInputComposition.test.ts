@@ -1,5 +1,8 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { shouldSubmitChatOnEnter } from './useChatInputComposition';
+import { shouldSubmitChatOnEnter, useChatInputComposition } from './useChatInputComposition';
 
 describe('chat Enter semantics', () => {
   it.each([
@@ -44,5 +47,36 @@ describe('chat Enter semantics', () => {
     const preventDefault = vi.fn();
     expect(shouldSubmitChatOnEnter({ key: 'Enter', shiftKey: true, currentTarget: { tagName: 'INPUT' }, preventDefault })).toBe(false);
     expect(preventDefault).toHaveBeenCalledOnce();
+  });
+
+  it('guards Enter immediately after compositionend for Safari/WebKit and allows after timing window', async () => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    let api!: ReturnType<typeof useChatInputComposition>;
+    function Probe() {
+      api = useChatInputComposition();
+      return null;
+    }
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      api.onCompositionStart();
+      api.onCompositionEnd();
+      const immediatePrevent = vi.fn();
+      expect(api.shouldSubmitOnEnter({ key: 'Enter', preventDefault: immediatePrevent })).toBe(false);
+      expect(immediatePrevent).toHaveBeenCalledOnce();
+
+      vi.advanceTimersByTime(60);
+      const afterPrevent = vi.fn();
+      expect(api.shouldSubmitOnEnter({ key: 'Enter', preventDefault: afterPrevent })).toBe(true);
+      expect(afterPrevent).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

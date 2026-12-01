@@ -7,8 +7,9 @@ import { blueAiApi, BlueAiApiError, type StudioRuntimeResponse } from '../../api
 import { StudioPreviewFallbackBadge } from './StudioPreviewFallbackBadge';
 import { TryItOutPanel } from './TryItOutPanel';
 
+const quotaState = vi.hoisted(() => ({ blocked: false, seconds: 0, aiError: '', refresh: vi.fn() }));
 vi.mock('../chat/ChatQuotaContext', () => ({
-  useSharedChatQuota: () => ({ blocked: false, seconds: 0, aiError: '', refresh: vi.fn() }),
+  useSharedChatQuota: () => quotaState,
 }));
 
 let host: HTMLDivElement;
@@ -21,6 +22,8 @@ function preview(answerStatus?: StudioRuntimeResponse['answerStatus']): StudioRu
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  quotaState.blocked = false;
+  quotaState.seconds = 0;
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.spyOn(blueAiApi, 'listConversations').mockResolvedValue([]);
   vi.spyOn(blueAiApi, 'previewStudioBot').mockResolvedValue(preview('ANSWERED'));
@@ -82,5 +85,31 @@ describe('preview answer statuses', () => {
     expect(document.activeElement).toBe(input);
     expect(host.querySelector('[role="status"]')?.textContent).toContain('Vui lòng thử lại');
     expect(host.textContent).not.toMatch(/API_KEY|secret|internal\.example|PRODUCT_UPSTREAM_FAILED/);
+  });
+
+  it('filters blank and whitespace-only entries out of history before POST /preview', async () => {
+    await act(async () => root.render(<TryItOutPanel botId="test-bot" botName="Test" blueAiCoreEnabled welcomeMessage="   " onClose={() => {}} />));
+    const input = host.querySelector<HTMLInputElement>('form input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Xin chào');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    expect(blueAiApi.previewStudioBot).toHaveBeenCalledWith('test-bot', 'Xin chào', undefined, {
+      conversationId: undefined,
+      history: [],
+    });
+  });
+
+  it('avoids duplicate rate-limit banners when quota.blocked is already shown', async () => {
+    vi.mocked(blueAiApi.previewStudioBot).mockImplementationOnce(async () => {
+      quotaState.blocked = true;
+      quotaState.seconds = 45;
+      throw new BlueAiApiError('Too many requests', 429, 'RAG_RATE_LIMITED', 45);
+    });
+    await showAndSubmit();
+    const statuses = host.querySelectorAll('[role="status"]');
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0].textContent).toContain('45 giây');
   });
 });

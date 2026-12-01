@@ -73,8 +73,72 @@ describe('customer-facing document references', () => {
     expect(withoutDocumentSources(`Gói 30 ngày ${marker}.`)).toBe('Gói 30 ngày.');
   });
 
-  it.each(['Nguồn tham khảo:', '**Nguồn tham chiếu:**', '## Sources', 'References:', '参考资料：'])('removes a source appendix %s without exposing its filenames', heading => {
+  it.each(['Nguồn tham khảo:', '**Nguồn tham chiếu:**', '## Sources', 'References:', '参考资料：', '出典:', '참고 자료:'])('removes a source appendix %s without exposing its filenames', heading => {
     expect(withoutDocumentSources(`Hỗ trợ eSIM.\n\n${heading}\n- [S1] ${privateFilename}\n[S2] ${privateExcerpt}`)).toBe('Hỗ trợ eSIM.');
+  });
+
+  it.each([
+    'Nguồn tham khảo:\n- INTERNAL_BLUECOM_PRICE_POLICY.pdf\n- esim_guide.docx',
+    'Sources:\n1. policy.md\n2. faq.txt\n3. pricing.csv',
+    '出典：\nINTERNAL_BLUECOM_PRICE_POLICY.pdf',
+    '참고 자료:\n-  INTERNAL_BLUECOM_PRICE_POLICY.pdf (chunk 2)',
+    'References: INTERNAL_BLUECOM_PRICE_POLICY.pdf',
+  ])('strips post-PublicAnswerText source appendix without [S#] markers: %s', postPublicText => {
+    expect(withoutDocumentSources(`Hỗ trợ eSIM.\n\n${postPublicText}\n\n## Bước tiếp theo\nBật roaming.`)).toBe('Hỗ trợ eSIM.\n\n## Bước tiếp theo\nBật roaming.');
+  });
+
+  it('does not consume real business paragraphs after a source-like heading when no source entries follow', () => {
+    const content = 'Sources:\nKhách hàng có thể tải file huong_dan.pdf từ trang chủ để xem chi tiết.';
+    expect(withoutDocumentSources(content)).toBe(content);
+  });
+
+  it('strips post-PublicAnswerText source appendices across render, Copy, and Export Markdown', async () => {
+    vi.useRealTimers();
+    const postPublicContent = `**eSIM Nhật Bản**: 10 GB / 30 ngày, 200.000đ.\n\n出典:\n- ${privateFilename}\n- guide_v2.docx\n\n참고 자료:\n1. rules.md\n2. notes.txt\n3. matrix.csv`;
+    const postPublicMessage = conversationMessageToChatMessage({
+      id: 'post-public',
+      role: 'ASSISTANT',
+      content: postPublicContent,
+      createdAt: '2026-11-28T03:00:01Z',
+      answerStatus: 'ANSWERED',
+    });
+
+    // Render
+    const html = renderToStaticMarkup(<MessageItem message={postPublicMessage} />);
+    assertPrivateSourcesAbsent(html);
+    expect(html).not.toMatch(/出典|참고 자료|guide_v2\.docx|rules\.md|notes\.txt|matrix\.csv/);
+    expect(html).toContain('200.000đ');
+
+    // Copy
+    await act(async () => root.render(<MessageItem message={postPublicMessage} />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="Sao chép câu trả lời"]')!.click());
+    expect(copy).toHaveBeenCalledOnce();
+    assertPrivateSourcesAbsent(copy.mock.calls[0][0]);
+    expect(copy.mock.calls[0][0]).not.toMatch(/出典|참고 자료|guide_v2\.docx|rules\.md|notes\.txt|matrix\.csv/);
+    expect(copy.mock.calls[0][0]).toContain('200.000đ');
+
+    // Export Markdown
+    vi.mocked(useAppStore).mockReturnValue({
+      showToast: vi.fn(),
+      sendMessage: vi.fn(),
+      sessions: [{ id: 'chat', title: 'eSIM', messages: [postPublicMessage] }],
+      activeSessionId: 'chat',
+      streamStatus: 'idle',
+    } as unknown as ReturnType<typeof useAppStore>);
+    let downloaded: Blob | undefined;
+    vi.stubGlobal('URL', { createObjectURL: (blob: Blob) => { downloaded = blob; return 'blob:qa-post-public'; } });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await act(async () => root.render(<ChatWorkspace />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="Xuất hội thoại dạng Markdown (.md)"]')!.click());
+    expect(downloaded).toBeDefined();
+    const exported = await new Promise<string>(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(downloaded!);
+    });
+    assertPrivateSourcesAbsent(exported);
+    expect(exported).not.toMatch(/出典|참고 자료|guide_v2\.docx|rules\.md|notes\.txt|matrix\.csv/);
+    expect(exported).toContain('200.000đ');
   });
 
   it('retains business content after a reference block', () => {

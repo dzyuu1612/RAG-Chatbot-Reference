@@ -175,12 +175,22 @@ export function useAppStore(): AppState {
     const sessionId = state.activeSessionId;
     const session = state.sessions.find(item => item.id === sessionId);
     if (!session) return false;
-    session.messages.push({
-      id: `local-message-${crypto.randomUUID()}`,
-      sender: 'user',
-      content: question,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    });
+    const last = session.messages[session.messages.length - 1];
+    const prev = session.messages[session.messages.length - 2];
+    const isRetryAfterFailure = state.streamStatus === 'error' && (
+      (last?.sender === 'user' && last.content === question) ||
+      (Boolean(last?.error) && prev?.sender === 'user' && prev.content === question)
+    );
+    if (isRetryAfterFailure) {
+      if (last?.error) session.messages.pop();
+    } else {
+      session.messages.push({
+        id: `local-message-${crypto.randomUUID()}`,
+        sender: 'user',
+        content: question,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      });
+    }
     if (session.title === 'Cuộc trò chuyện mới') session.title = question.slice(0, 60);
     state.streamStatus = 'searching';
     state.currentStreamActivity = 'Đang truy vấn dịch vụ RAG...';

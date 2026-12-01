@@ -41,7 +41,8 @@ describe('standalone widget IME submission', () => {
   it.each([
     ['Chinese', '你', '你好，请问价格？'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
-  ])('confirms %s composition without sending, then sends on the next Enter', async (_language, partial, complete) => {
+  ])('confirms %s composition without sending, guards Safari compositionend timing, then sends on the next Enter', async (_language, partial, complete) => {
+    vi.useFakeTimers();
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     input.value = partial;
     expect(enter().defaultPrevented).toBe(true);
@@ -49,11 +50,15 @@ describe('standalone widget IME submission', () => {
     expect(input.value).toBe(partial);
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: complete }));
     input.value = complete;
-    expect(submitted()).toHaveLength(0);
+    // Safari/WebKit may emit Enter right after compositionend with isComposing=false.
     expect(enter().defaultPrevented).toBe(true);
-    await vi.waitFor(() => expect(submitted()).toHaveLength(1));
+    expect(submitted()).toHaveLength(0);
+    vi.advanceTimersByTime(60);
+    expect(enter().defaultPrevented).toBe(true);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(submitted()).toHaveLength(1);
     expect(JSON.parse(submitted()[0][1].body).message).toBe(complete);
-    expect(input.value).toBe('');
     enter();
     expect(submitted()).toHaveLength(1);
   });
@@ -79,5 +84,58 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(submitted()).toHaveLength(1));
     expect(JSON.parse(submitted()[0][1].body).message).toBe('你好 — Tôi muốn hỏi giá.');
+  });
+
+  it('auto-reinitializes on HTTP 410 SESSION_EXPIRED without page reload and preserves draft on failure', async () => {
+    let sessionSeq = 1;
+    let firstMessage = true;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/sessions')) {
+        sessionSeq += 1;
+        return new Response(JSON.stringify({ sessionId: `session-${sessionSeq}`, accessToken: `token-${sessionSeq}` }), { status: 201 });
+      }
+      if (firstMessage) {
+        firstMessage = false;
+        return new Response(JSON.stringify({ code: 'SESSION_EXPIRED' }), { status: 410 });
+      }
+      return new Response(JSON.stringify({ result: { message: 'Đã khôi phục phiên.' } }), { status: 200 });
+    });
+
+    input.value = 'eSIM đi Nhật 7 ngày';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Đã khôi phục phiên.'));
+    expect(input.value).toBe('');
+    expect(submitted()).toHaveLength(2);
+    expect(submitted()[1][0]).toContain('/sessions/session-2/messages');
+
+    // Now test 410 followed by failed session creation: draft must be preserved and no reload prompt shown.
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/sessions')) {
+        return new Response(JSON.stringify({ code: 'SERVICE_UNAVAILABLE' }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ code: 'SESSION_EXPIRED' }), { status: 410 });
+    });
+    input.value = 'Tin nhắn nháp cần giữ';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.classList.contains('visible')).toBe(true));
+    expect(input.value).toBe('Tin nhắn nháp cần giữ');
+    expect(shadow.querySelector('.notice')!.textContent).not.toContain('tải lại trang');
+  });
+
+  it('retains typed draft when send fails with 429 or 500 without duplicating user bubbles', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' }), {
+      status: 429,
+      headers: { 'Retry-After': '45' },
+    }));
+    input.value = 'Giữ lại câu hỏi này';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain('45 giây'));
+    expect(input.value).toBe('Giữ lại câu hỏi này');
+    expect(shadow.querySelectorAll('.row.user')).toHaveLength(0);
+
+    // Retry succeeds cleanly with a single user bubble.
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelectorAll('.row.user')).toHaveLength(1));
+    expect(input.value).toBe('');
   });
 });

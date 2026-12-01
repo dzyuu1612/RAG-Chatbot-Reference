@@ -1,5 +1,7 @@
 import { useRef } from 'react';
 
+const COMPOSITION_END_GUARD_MS = 50;
+
 interface ChatEnterEvent {
   key: string;
   shiftKey?: boolean;
@@ -23,9 +25,20 @@ export function shouldSubmitChatOnEnter(event: ChatEnterEvent, composing = false
 
 export function useChatInputComposition() {
   const composing = useRef(false);
+  const compositionEndedAt = useRef(Number.NEGATIVE_INFINITY);
   return {
-    onCompositionStart: () => { composing.current = true; },
-    onCompositionEnd: () => { composing.current = false; },
-    shouldSubmitOnEnter: (event: ChatEnterEvent) => shouldSubmitChatOnEnter(event, composing.current),
+    onCompositionStart: () => {
+      composing.current = true;
+      compositionEndedAt.current = Number.NEGATIVE_INFINITY;
+    },
+    onCompositionEnd: () => {
+      composing.current = false;
+      // Safari/WebKit may dispatch keydown Enter with isComposing=false right after compositionend.
+      compositionEndedAt.current = Date.now();
+    },
+    shouldSubmitOnEnter: (event: ChatEnterEvent) => {
+      const recentlyEnded = Date.now() - compositionEndedAt.current < COMPOSITION_END_GUARD_MS;
+      return shouldSubmitChatOnEnter(event, composing.current || recentlyEnded);
+    },
   };
 }
