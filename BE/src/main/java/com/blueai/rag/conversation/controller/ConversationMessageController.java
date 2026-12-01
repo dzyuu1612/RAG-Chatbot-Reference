@@ -1,11 +1,13 @@
 package com.blueai.rag.conversation.controller;
 
+import com.blueai.rag.chat.controller.RagChatController;
 import com.blueai.rag.conversation.dto.ConversationMessageResponse;
 import com.blueai.rag.conversation.dto.CreateUserMessageRequest;
 import com.blueai.rag.conversation.service.ConversationMessageService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,20 +33,28 @@ public class ConversationMessageController {
     @PostMapping
     ResponseEntity<ConversationMessageResponse> addUserMessage(
             @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
             @PathVariable String conversationId,
             @Valid @RequestBody CreateUserMessageRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(
-                messageService.addUserMessage(jwt.getSubject(), conversationId, request)
-        );
+        ConversationMessageResponse response = messageService.addUserMessage(jwt.getSubject(), conversationId, request);
+        if (!RagChatController.isAdminCaller(jwt, authentication)) {
+            response = response.withoutDocumentSources();
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @GetMapping
     List<ConversationMessageResponse> listRecentMessages(
             @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
             @PathVariable String conversationId,
             @RequestParam(defaultValue = "50") int limit
     ) {
-        return messageService.listRecentMessages(jwt.getSubject(), conversationId, limit);
+        List<ConversationMessageResponse> messages = messageService.listRecentMessages(jwt.getSubject(), conversationId, limit);
+        if (RagChatController.isAdminCaller(jwt, authentication)) {
+            return messages;
+        }
+        return messages.stream().map(ConversationMessageResponse::withoutDocumentSources).toList();
     }
 }

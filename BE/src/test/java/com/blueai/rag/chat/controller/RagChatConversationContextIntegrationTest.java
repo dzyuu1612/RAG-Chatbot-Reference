@@ -26,6 +26,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.client.RestClient;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.http.HttpMethod.POST;
@@ -135,8 +136,12 @@ class RagChatConversationContextIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(java.util.Map.of("question", question))))
                 .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isEmpty())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                        "$.sources[0].excerpt").value(evidence))
+                        "$.assistantMessage.evidence.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$.assistantMessage.evidence.sources").isEmpty())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$.contextSources[0].type").value("CURRENT_CONVERSATION"));
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
@@ -144,9 +149,15 @@ class RagChatConversationContextIntegrationTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                        "$[2].evidence.sources[0].excerpt").value(evidence))
+                        "$[2].evidence.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[2].evidence.sources").isEmpty())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$[2].evidence.contextSources[0].type").value("CURRENT_CONVERSATION"));
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().excerpt()).isEqualTo(evidence);
         String otherToken = registerAndGetAccessToken("travel-context-other@example.com");
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
                         "/api/v1/conversations/{id}/messages", conversationId)
@@ -185,9 +196,15 @@ class RagChatConversationContextIntegrationTest {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
-                        "$[2].evidence.sources[0].excerpt").value("Bật Data Roaming."))
+                        "$[2].evidence.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                        "$[2].evidence.sources").isEmpty())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
                         "$[2].evidence.contextSources[0].type").value("CURRENT_CONVERSATION"));
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().excerpt()).isEqualTo("Bật Data Roaming.");
         String otherToken = registerAndGetAccessToken("mixed-other@example.com");
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
                         "/api/v1/conversations/{id}/messages", conversationId)

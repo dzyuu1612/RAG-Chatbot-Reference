@@ -13,6 +13,7 @@ class PublicAnswerTextTest {
             "Cài đặt **[S4]**. Wi-Fi ổn định [S2, S4].|Cài đặt. Wi-Fi ổn định.",
             "Hướng dẫn [s2,4] và [S3] lưu ý.|Hướng dẫn và lưu ý.",
             "Có eSIM [ S1 , S2 , 4 ]!|Có eSIM!",
+            "Hỗ trợ [S1; S2] và [s1; 2; S3].|Hỗ trợ và.",
             "Mã [Samsung S4], [1, 2], [SKU-4].|Mã [Samsung S4], [1, 2], [SKU-4]."
     })
     void removesOnlyBlueAiMarkers(String text, String expected) {
@@ -66,5 +67,34 @@ class PublicAnswerTextTest {
         assertThat(user.content()).isEqualTo("**literal** [S1]");
         String json = new ObjectMapper().findAndRegisterModules().writeValueAsString(assistant);
         assertThat(json).contains("\"content\":\"Japan\"").doesNotContain("[S1]","**");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Nguồn tham khảo:|guide.pdf",
+            "### Tài liệu tham khảo|policy_v2.docx",
+            "**Sources:**|[S1; S2] faq.md",
+            "References:|notes.txt",
+            "参考资料：|manual.csv",
+            "引用来源:|setup.pdf",
+            "参考来源：|[S1] guide.docx",
+            "出典:|terms.md",
+            "参考：|faq.txt",
+            "참고 자료:|pricing.csv"
+    })
+    void stripsMultilingualSourceAppendicesAndPreservesBusinessParagraphs(String heading, String entry) {
+        String raw = "Bật chuyển vùng dữ liệu [S1; S2].\n\n"
+                + heading + "\n"
+                + "- " + entry + "\n\n"
+                + "Nếu cần hỗ trợ thêm, vui lòng liên hệ CSKH.";
+        String expected = "Bật chuyển vùng dữ liệu.\n\nNếu cần hỗ trợ thêm, vui lòng liên hệ CSKH.";
+        assertThat(PublicAnswerText.toPlainText(raw)).isEqualTo(expected);
+        assertThat(PublicAnswerText.withoutSources(raw)).isEqualTo(expected);
+    }
+
+    @Test void preservesBusinessSentencesContainingHeadingWords() {
+        String text = "Xem thêm tài liệu tham khảo tại trang chủ.\nSources of eSIM issues include airplane mode.";
+        assertThat(PublicAnswerText.toPlainText(text)).isEqualTo(text);
+        assertThat(PublicAnswerText.withoutSources(text)).isEqualTo(text);
     }
 }
