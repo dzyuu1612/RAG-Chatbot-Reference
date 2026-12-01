@@ -57,10 +57,15 @@ public class ProductAdvisor {
     private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日|일(?!본)|날)(?![a-z])");
     private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|주(?:일)?|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
     private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|1)\\s+(?:calendar\\s+)?month\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月|(?:한|1)\\s*(?:달|개월)|1\\s*(?:か月|ヶ月|カ月))");
-    private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제|インストール|アクティベート|開通|接続でき|使えない|圏外|データローミング|返金|不具合");
+    private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|check\\s*(?:thiet bi|may|dien thoai|iphone|samsung|eid|lock|unlock)|kiem tra\\s*(?:thiet bi|may|dien thoai|iphone|samsung|tuong thich|esim|eid|lock|unlock)|(?:thiet bi|may|dien thoai|iphone|samsung).{0,25}(?:co\\s+(?:ho tro|dung duoc|sai duoc|xai duoc|tuong thich)|dung duoc esim)|cach\\s*(?:kiem tra|check).{0,25}(?:thiet bi|may|esim|lock|unlock)|\\b(?:check\\s+(?:my\\s+)?(?:device|phone|compatibility|eid)|device\\s+compatibility|is\\s+my\\s+(?:phone|device)\\s+(?:compatible|unlocked|locked)|does\\s+my\\s+(?:phone|device)\\s+support\\s+esim|how\\s+to\\s+check\\s+(?:if\\s+)?(?:my\\s+)?(?:phone|device|esim))\\b|检查设备|检查手机|查询设备|设备兼容|是否支持esim|查看eid|기기\\s*(?:확인|호환)|단말기\\s*(?:확인|호환)|휴대폰\\s*(?:확인|호환)|esim\\s*지원\\s*(?:기기|여부|확인)|호환\\s*(?:기기|여부|확인)|端末\\s*(?:の)?(?:確認|互換)|機種\\s*(?:確認|対応)|対応機種|esim\\s*(?:対応確認|使えるか確認)|simロック確認|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제|インストール|アクティベート|開通|接続でき|使えない|圏外|データローミング|返金|不具合");
+    private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|asia|southeast\\s+asia|north\\s+america|south\\s+america|latin\\s+america|middle\\s+east|africa|oceania|global|worldwide|regional|multi[- ]?country|multi[- ]?region)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセ아니아|グローバル|周遊|複数国");
+    private static final Pattern NAMED_BUNDLE = Pattern.compile("\\b(?:gói|goi|package|plan)\\s+[A-Z]{2,}[A-Z0-9-]*\\s+[A-Z0-9]{1,4}\\b", Pattern.UNICODE_CASE);
     private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品|요금제|유심|이심|상품|패키지|플랜|プラン|商品|パッケージ");
     private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊|추천|구매|판매|여행|출장|가격|비용|예산|요금제|목록|저렴|유효기간|지원|가능|찾고|찾아|알려|얼마|おすすめ|購入|買|販売|利用可能|使える|料金|価格|予算|旅行|出張|有効期間|一覧|探|見せ|教えて");
     private static final Pattern RECOMMEND = Pattern.compile("\\b(?:recommend|travel|suitable|cheaper|cheapest)\\b|tu van|phu hop|du lich|推荐|推薦|适合|適合|旅行|旅游|旅遊|추천|여행|출장|저렴|찾고|찾아|おすすめ|旅行|出張|安い|探");
+    private static final Set<String> DIACRITIC_SENSITIVE_VI_COUNTRIES = Set.of(
+            "bi", "ao", "phap", "duc", "lao", "nga", "sip", "sec"
+    );
     private static final Map<String,String> COUNTRIES = countries();
     private final ProductCatalogService catalog;
     private final ObjectMapper mapper;
@@ -282,8 +287,9 @@ public class ProductAdvisor {
             boolean next=trip.active&&trip.flow.mode()==ProductSalesFlow.Mode.BROWSE&&ProductSalesFlow.next(text);
             boolean misplacedNumber=trip.active&&trip.flow.awaiting()==ProductSalesFlow.Slot.COUNTRY&&text.matches("[0-9０-９]{1,4}");
             boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned());
+            boolean regionalOrNamedBundle = destinations.isEmpty() && exactSku == null && (REGIONAL_OR_NAMED_BUNDLE.matcher(text).find() || NAMED_BUNDLE.matcher(turn).find());
             boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧").matcher(text).find();
-            boolean followup=trip.active && (misplacedNumber||confirmed||denied||candidate!=null||next||dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
+            boolean followup=trip.active && (misplacedNumber||confirmed||denied||candidate!=null||regionalOrNamedBundle||next||dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
                     || budgetInput||dataInput.mentioned()||requirementsInput||comparing||destinationChange||SALES.matcher(text).find()
                     || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang|자세히|상세|더 알려|한국어|영어|중국어|베트남어|日本語|英語|詳しく|詳細").matcher(text).find());
             intent=(!support||purchaseWithSupport) && (sales||followup||browse||candidate!=null||ordinal!=null||exactSku!=null);
@@ -292,6 +298,13 @@ public class ProductAdvisor {
                 lastTurnWasOrdinal=false;
                 continue;
             }
+            boolean barePurchaseOpening = ProductSalesFlow.wantsAdvice(text) && PRODUCT.matcher(text).find()
+                    && !browse && !next && !comparing && ordinal == null && exactSku == null
+                    && destinations.isEmpty() && countries.excluded().isEmpty() && candidate == null
+                    && !regionalOrNamedBundle && durations.isEmpty() && !durationAmbiguous && !month
+                    && !dateInput.mentioned() && !budgetInput && !dataInput.mentioned()
+                    && !requirementsInput && !destinationChange && !ProductSalesFlow.availability(text)
+                    && !Pattern.compile("\\b(?:which|what|cheaper|cheapest|price|prices|cost)\\b|goi nao|nhung goi|cac goi|re nhat|gia\\b|bao nhieu|哪些|价格|多少钱|저렴|가격|얼마|どれ|安い|価格|いくら").matcher(text).find();
             if(comparing) {
                 var codes=SKU.matcher(turn);List<String> requested=new ArrayList<>();
                 while(codes.find()&&requested.size()<6)requested.add(codes.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*",""));
@@ -300,6 +313,10 @@ public class ProductAdvisor {
             } else if(exactSku!=null) {
                 trip=new TripContext();displayedSkus=List.of();trip.sku=exactSku;
                 destinations=countryCodes(turn.substring(0,skuMatch.start())+" "+turn.substring(skuMatch.end()));
+            } else if(regionalOrNamedBundle && ordinal == null) {
+                trip.countries=Set.of();trip.sku=null;trip.selectionInvalid=false;displayedSkus=List.of();
+            } else if(barePurchaseOpening && trip.active && (trip.flow.awaiting()==ProductSalesFlow.Slot.NONE && !trip.countries.isEmpty() || trip.countries.isEmpty() && !trip.durations.isEmpty())) {
+                trip=new TripContext();displayedSkus=List.of();
             } else if(sales && ordinal==null && !destinations.isEmpty() && !trip.countries.isEmpty() && !trip.countries.equals(destinations)) {
                 trip=new TripContext();displayedSkus=List.of();
             }
@@ -429,7 +446,15 @@ public class ProductAdvisor {
     }
 
     private static final Set<String> EXCLUDED_ISO_WORDS = Set.of(
-            "AI", "ID", "IN", "IT", "NO", "TO", "TV", "OR", "AS", "AT", "BY", "DO", "IS", "ME", "MY", "SO"
+            "AI", "AM", "AS", "AT", "BE", "BY", "CD", "CO", "CV", "DM", "DO", "FM", "HR",
+            "ID", "IM", "IN", "IO", "IQ", "IS", "IT", "KM", "MD", "ME", "ML", "MM", "MN",
+            "MR", "MS", "MY", "NA", "NG", "NO", "OR", "PM", "PR", "PS", "QA", "RE", "SD",
+            "SO", "SS", "TG", "TM", "TO", "TV", "UM", "VI", "WF", "YT"
+    );
+    private static final Set<String> COMMON_ISO_COUNTRIES = Set.of(
+            "US", "JP", "KR", "CN", "TW", "HK", "MO", "SG", "TH", "VN", "PH", "AU", "NZ",
+            "CA", "FR", "DE", "ES", "NL", "CH", "SE", "DK", "FI", "PL", "CZ", "PT", "GR",
+            "TR", "AE", "SA", "MX", "BR", "ZA", "EG", "IL", "UA", "RU", "KH", "LA"
     );
     private Set<String> countryCodes(String text) {
         return countryInput(text, false, false).included();
@@ -440,7 +465,7 @@ public class ProductAdvisor {
     }
     private CountryInput countryInput(String text, boolean shorthandAllowed, boolean countrySlot) {
         String nfkc = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC);
-        String base = JapaneseSalesInput.destinationText(nfkc);
+        String base = java.text.Normalizer.normalize(JapaneseSalesInput.destinationText(nfkc), java.text.Normalizer.Form.NFC);
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
         List<Integer> endMap = new ArrayList<>(base.length() + 8);
@@ -478,20 +503,23 @@ public class ProductAdvisor {
             String beforeNorm=ProductCatalogService.normalize(base.substring(0,us.start()));
             String afterNorm=ProductCatalogService.normalize(base.substring(us.end()));
             if(!afterNorm.matches("(?s)^\\s+(?:pham|thuat|vien|nhan|mieu|vi|man)(?![a-z]).*")
-                    &&!beforeNorm.matches("(?s).*\\b(?:tham|hoan|tieng)\\s+$"))
+                    &&!beforeNorm.matches("(?s).*\\b(?:tham|hoan|tieng|chau|bac|nam)\\s+$"))
                 matches.add(new CountryMatch(us.start(),us.end(),"US"));
         }
+        addVietnameseDiacriticSafeMatches(base, folded, shorthandAllowed, countrySlot, matches);
         if (shorthandAllowed) {
             addShorthandMatches(base, folded, countrySlot, matches);
         }
         var codes = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])").matcher(base);
         Set<String> valid = Set.of(Locale.getISOCountries());
         List<int[]> gbCandidates = new ArrayList<>();
+        List<CountryMatch> contextualIsoCandidates = new ArrayList<>();
         while (codes.find()) {
             String code = codes.group();
             if (EXCLUDED_ISO_WORDS.contains(code) || !valid.contains(code)) continue;
             if ("GB".equals(code)) gbCandidates.add(new int[]{codes.start(), codes.end()});
-            else matches.add(new CountryMatch(codes.start(), codes.end(), code));
+            else if (COMMON_ISO_COUNTRIES.contains(code)) matches.add(new CountryMatch(codes.start(), codes.end(), code));
+            else contextualIsoCandidates.add(new CountryMatch(codes.start(), codes.end(), code));
         }
         for (int[] gb : gbCandidates) {
             int start = gb[0], end = gb[1];
@@ -499,10 +527,14 @@ public class ProductAdvisor {
             String afterNorm = ProductCatalogService.normalize(base.substring(end));
             boolean precededByAmount = ProductQuantities.normalize(beforeNorm + " gb").matches("(?s).*\\d\\s+gb$");
             boolean followedByDataWord = afterNorm.matches("(?s)^\\s*(?:or\\s+mb\\b|mb\\b|tb\\b|data\\b|total\\b|daily\\b|per\\s+day|/\\s*(?:day|ngay)|dung\\s+luong\\b).*");
-            boolean hasCountryContext = beforeNorm.matches("(?s).*(?:country|destination|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|esim\\s+(?:for|in)|\\b(?:di|den|sang|tai|o|for|in))\\s*[:\\-]?\\s*$")
-                    || matches.stream().anyMatch(other -> other.end() <= start || end <= other.start());
-            if (!precededByAmount && !followedByDataWord && hasCountryContext) {
+            if (!precededByAmount && !followedByDataWord && hasIsoCountryContext(beforeNorm, start, end, matches)) {
                 matches.add(new CountryMatch(start, end, "GB"));
+            }
+        }
+        for (CountryMatch candidateIso : contextualIsoCandidates) {
+            String beforeNorm = ProductCatalogService.normalize(base.substring(0, candidateIso.start()));
+            if (countrySlot || hasIsoCountryContext(beforeNorm, candidateIso.start(), candidateIso.end(), matches)) {
+                matches.add(candidateIso);
             }
         }
         List<CountryMatch> accepted = new ArrayList<>();
@@ -522,6 +554,106 @@ public class ProductAdvisor {
         }
         result.removeAll(excluded);
         return new CountryInput(Set.copyOf(result),Set.copyOf(excluded));
+    }
+    private static boolean hasIsoCountryContext(String beforeNorm, int start, int end, List<CountryMatch> matches) {
+        return beforeNorm.matches("(?s).*(?:country|destination|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|esim\\s+(?:for|in)|\\b(?:di|den|sang|toi|tai|o|for|in))\\s*[:\\-]?\\s*$")
+                || matches.stream().anyMatch(other -> other.end() <= start || end <= other.start());
+    }
+    private static boolean standaloneVnToken(String folded, String token) {
+        return folded.strip().matches(Pattern.quote(token) + "(?:[,\\s]+(?:\\d+\\s*(?:ngay|tuan|thang)|nhe|a))?[.!? ]*");
+    }
+    private static boolean explicitVnCountryContext(String before, boolean countrySlot, String folded, String token) {
+        return (countrySlot && standaloneVnToken(folded, token))
+                || before.matches("(?s).*\\b(?:di|den|sang|toi|tai|o|ve|nuoc|quoc gia|esim|sim|goi|du lich|tu van|cho|cua)\\s+$");
+    }
+    private static void addVietnameseDiacriticSafeMatches(String base, String folded, boolean shorthandAllowed, boolean countrySlot, List<CountryMatch> matches) {
+        String nfcBase = base;
+        // Preserve exact Vietnamese diacritics for short single-syllable countries so words like "thiết bị", "giải pháp", "SIM ảo" never collide.
+        var bi = Pattern.compile("(?iu)(?<!\\p{L})(bỉ|bi)(?!\\p{L})").matcher(nfcBase);
+        while (bi.find()) {
+            String token = bi.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, bi.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(bi.end()));
+            boolean blockedCompound = before.matches("(?s).*\\b(?:thiet|chuan|trang|khinh|ky|thuong|hoan|tu|de|tieng|bi)\\s+$")
+                    || after.matches("(?s)^\\s+(?:loi|khoa|mat|huy|chan|ngat|cham|tre|sai|thieu|het|tat|ngung|tu|oi|nho|bang)(?![a-z]).*");
+            boolean allowed = "bỉ".equals(token)
+                    ? !before.matches("(?s).*\\b(?:tieng|khinh|ky)\\s+$") && !after.matches("(?s)^\\s+(?:oi|nho|bang)(?![a-z]).*")
+                    : !blockedCompound && ((countrySlot && standaloneVnToken(folded, "bi"))
+                            || before.matches("(?s).*\\b(?:di|den|sang|toi|nuoc|quoc gia|esim|sim|goi|du lich)\\s+$"));
+            if (allowed) matches.add(new CountryMatch(bi.start(), bi.end(), "BE"));
+        }
+        var ao = Pattern.compile("(?iu)(?<!\\p{L})(áo|ao)(?!\\p{L})").matcher(nfcBase);
+        while (ao.find()) {
+            String token = ao.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, ao.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(ao.end()));
+            boolean clothingContext = before.matches("(?s).*\\b(?:quan|mac|cai|chiec|khoac|so mi|thun|dai|mua|giap|goi|tam|lot|phao|len|gio|tieng)\\s+$")
+                    || after.matches("(?s)^\\s+(?:quan|khoac|thun|dai|mua|so mi|len|gio|phao|tam|lot)(?![a-z]).*");
+            boolean allowed = "áo".equals(token)
+                    ? !clothingContext
+                    : !clothingContext && ((countrySlot && standaloneVnToken(folded, "ao"))
+                            || before.matches("(?s).*\\b(?:di|den|sang|toi|nuoc|quoc gia|du lich)\\s+$"));
+            if (allowed) matches.add(new CountryMatch(ao.start(), ao.end(), "AT"));
+        }
+        var phap = Pattern.compile("(?iu)(?<!\\p{L})(pháp|phap)(?!\\p{L})").matcher(nfcBase);
+        while (phap.find()) {
+            String token = phap.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, phap.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(phap.end()));
+            boolean blockedCompound = before.matches("(?s).*\\b(?:giai|phuong|bien|cu|hop|luat|hien|tu|hanh|phien|thu|vo|dao|niem|thuat|khac|tieng|ngon ngu|ban|dich|tra loi|noi|viet|hoc|sach)\\s+$")
+                    || after.matches("(?s)^\\s+(?:ly|luat|nhan|lenh|che|dinh|quy|tac|tri|y|su|mon|bao|van|ngu|dien)(?![a-z]).*");
+            boolean allowed = !blockedCompound && ("pháp".equals(token) || explicitVnCountryContext(before, countrySlot, folded, "phap"));
+            if (allowed) matches.add(new CountryMatch(phap.start(), phap.end(), "FR"));
+        }
+        var duc = Pattern.compile("(?iu)(?<!\\p{L})(đức|duc)(?!\\p{L})").matcher(nfcBase);
+        while (duc.find()) {
+            String token = duc.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, duc.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(duc.end()));
+            boolean blockedCompound = before.matches("(?s).*\\b(?:dao|phuc|cong|thu|my|linh|tieng|ngon ngu|ban|dich|tra loi)\\s+$")
+                    || after.matches("(?s)^\\s+(?:hanh|tinh|tin|me|do|chua|tri|tai)(?![a-z]).*");
+            boolean allowed = !blockedCompound && ("đức".equals(token) || explicitVnCountryContext(before, countrySlot, folded, "duc"));
+            if (allowed) matches.add(new CountryMatch(duc.start(), duc.end(), "DE"));
+        }
+        var lao = Pattern.compile("(?iu)(?<!\\p{L})(lào|lao)(?!\\p{L})").matcher(nfcBase);
+        while (lao.find()) {
+            String token = lao.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, lao.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(lao.end()));
+            boolean blockedCompound = before.matches("(?s).*\\b(?:cong|thu|cu|benh|tieng|ho)\\s+$")
+                    || after.matches("(?s)^\\s+(?:cai|dong|dao|luc|nhao|xao)(?![a-z]).*");
+            boolean allowed = !blockedCompound && ("lào".equals(token) || explicitVnCountryContext(before, countrySlot, folded, "lao"));
+            if (allowed) matches.add(new CountryMatch(lao.start(), lao.end(), "LA"));
+        }
+        var nga = Pattern.compile("(?iu)(?<!\\p{L})nga(?!\\p{L})").matcher(nfcBase);
+        while (nga.find()) {
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, nga.start()));
+            String after = ProductCatalogService.normalize(nfcBase.substring(nga.end()));
+            boolean blockedCompound = before.matches("(?s).*\\b(?:thien|hang|nguyet|tieng|ngon ngu|ban|dich|tra loi|nha|ben|phia|ve|qua|chi|anh|co|bac|em|ban|ong|ba|me)\\s+$")
+                    || after.matches("(?s)^\\s+(?:tu|ba|nam|sau|my|vo|nhau|re|duong)(?![a-z]).*");
+            boolean allowed = !blockedCompound && (shorthandAllowed || explicitVnCountryContext(before, countrySlot, folded, "nga"));
+            if (allowed) matches.add(new CountryMatch(nga.start(), nga.end(), "RU"));
+        }
+        var sip = Pattern.compile("(?iu)(?<!\\p{L})(síp|sip)(?!\\p{L})").matcher(nfcBase);
+        while (sip.find()) {
+            String token = sip.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, sip.start()));
+            boolean allowed = "síp".equals(token)
+                    ? !before.matches("(?s).*\\b(?:tieng|tau|quan|do)\\s+$")
+                    : (countrySlot && standaloneVnToken(folded, "sip"))
+                            || before.matches("(?s).*\\b(?:di|den|sang|toi|nuoc|dao|quoc gia|esim|sim|goi|du lich)\\s+$");
+            if (allowed) matches.add(new CountryMatch(sip.start(), sip.end(), "CY"));
+        }
+        var sec = Pattern.compile("(?iu)(?<!\\p{L})(séc|sec)(?!\\p{L})").matcher(nfcBase);
+        while (sec.find()) {
+            String token = sec.group(1).toLowerCase(Locale.ROOT);
+            String before = ProductCatalogService.normalize(nfcBase.substring(0, sec.start()));
+            boolean allowed = "séc".equals(token)
+                    ? !before.matches("(?s).*\\b(?:to|ky|ngan hang|thanh toan|tieng)\\s+$")
+                    : (countrySlot && standaloneVnToken(folded, "sec"))
+                            || before.matches("(?s).*\\b(?:cong hoa|di|den|sang|toi|nuoc|quoc gia|esim|sim|goi|du lich)\\s+$");
+            if (allowed) matches.add(new CountryMatch(sec.start(), sec.end(), "CZ"));
+        }
     }
     private static void addShorthandMatches(String base, String folded, boolean countrySlot, List<CountryMatch> matches) {
         var nhat = Pattern.compile("(?iu)(?<!\\p{L})(?:nhật|nhat)(?!\\p{L})").matcher(base);
@@ -602,8 +734,12 @@ public class ProductAdvisor {
         Map<String,String> countries = new LinkedHashMap<>();
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN))
-                countries.put(ProductCatalogService.normalize(country.getDisplayCountry(language)), code);
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN)) {
+                String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
+                if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized)) {
+                    countries.put(normalized, code);
+                }
+            }
         }
         countries.putAll(Map.of("di nhat","JP","nhat ban","JP","han quoc","KR","trung quoc","CN","dai loan","TW",
                 "thai lan","TH","hong kong","HK","viet nam","VN","vietnam","VN"));
