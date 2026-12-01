@@ -64,6 +64,13 @@ class ProductSalesQualificationTest {
         turn("đi Đài");var answer=turn("đúng rồi, xem tất cả gói eSIM");
         assertThat(answer.status()).isEqualTo(ProductAdvisor.Status.MATCHES);assertThat(answer.request().countries()).containsExactly("TW");
     }
+    @ParameterizedTest @ValueSource(strings={"Đổi sang 10 ngày","Change to 10 days","换到10天","10일로 변경해 주세요","10日間に変更します"})
+    void changingDurationNeverBecomesAChangeOfDestination(String question)throws Exception {
+        turn("Tư vấn eSIM Đài Loan 7 ngày");var answer=turn(question);
+        assertThat(answer.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(answer.request().countries()).containsExactly("TW");assertThat(answer.request().days()).isEqualTo(10);
+        assertThat(answer.details()).doesNotContain(ProductAdvisor.Detail.DESTINATION_CHANGE);
+    }
     @Test void colloquialTaiwanNeedsConfirmationAndRemembersSeparateDuration()throws Exception {
         turn("Tôi muốn mua eSIM");var candidate=turn("đi Đài");
         assertThat(candidate.details()).contains(ProductAdvisor.Detail.CONFIRM_COUNTRY);

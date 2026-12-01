@@ -242,6 +242,7 @@ public class ProductAdvisor {
             var dataInput=ProductDataRequirement.parse(withoutSku);
             boolean comparing=COMPARE.matcher(text).find();
             boolean budgetInput=trip.budget.accepts(text);
+            boolean destinationChange=CHANGE_DESTINATION.matcher(text).find()&&!ProductSalesFlow.quantityChange(text);
             boolean requirementsInput=!ProductSalesRequirements.update(trip.requirements,turn,budgetInput||trip.budget.amount!=null).equals(trip.requirements);
             boolean support=SUPPORT.matcher(text).find();
             boolean browse=ProductSalesFlow.browse(text);
@@ -250,7 +251,7 @@ public class ProductAdvisor {
             boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned());
             boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧").matcher(text).find();
             boolean followup=trip.active && (misplacedNumber||confirmed||denied||candidate!=null||next||dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
-                    || budgetInput||dataInput.mentioned()||requirementsInput||comparing||CHANGE_DESTINATION.matcher(text).find()||SALES.matcher(text).find()
+                    || budgetInput||dataInput.mentioned()||requirementsInput||comparing||destinationChange||SALES.matcher(text).find()
                     || Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang|자세히|상세|더 알려|한국어|영어|중국어|베트남어|日本語|英語|詳しく|詳細").matcher(text).find());
             intent=(!support||purchaseWithSupport) && (sales||followup||browse||candidate!=null||ordinal!=null||exactSku!=null);
             if(!intent) {
@@ -283,7 +284,7 @@ public class ProductAdvisor {
                 trip.flow=trip.flow.mode(ProductSalesFlow.availability(text)&&durations.isEmpty()&&!month&&!dateInput.mentioned()?ProductSalesFlow.Mode.AVAILABILITY:ProductSalesFlow.Mode.ADVICE);
             trip.requirements=ProductSalesRequirements.update(trip.requirements,turn,budgetInput||trip.budget.amount!=null);
             if(!destinations.isEmpty())trip.requirements=trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION,false);
-            else if(CHANGE_DESTINATION.matcher(text).find()&&!Pattern.compile("tieng (?:anh|viet|trung|han)|english|vietnamese|chinese|korean|中文|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語").matcher(text).find()) {
+            else if(destinationChange&&!Pattern.compile("tieng (?:anh|viet|trung|han)|english|vietnamese|chinese|korean|中文|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語").matcher(text).find()) {
                 trip.countries=Set.of();trip.sku=null;
                 trip.requirements=trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION,true);
             }
