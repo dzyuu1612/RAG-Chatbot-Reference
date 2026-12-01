@@ -9,6 +9,7 @@ Japanese (`ja-JP`, API alias `ja`) joins Vietnamese, English, Simplified Chinese
 - Input normalization accepts full-width digits and half-width Katakana. Accent folding is limited to Latin combining marks, retaining Japanese dakuten and handakuten. Original user messages and supplier identities remain unmodified.
 - Japanese, Korean and Chinese language names do not add their associated countries to the product coverage filter.
 - Output assessment distinguishes MATCH, MISMATCH and UNCERTAIN. Kanji within Japanese prose is not automatically Chinese prose. Authorized identifiers may remain verbatim; foreign explanatory prose is still checked. Uncertainty alone does not invoke a paid repair.
+- Exact platform identifiers `Turn on This Line`, `Data Roaming` and `Allow Cellular Data Switching` inside parentheses, quotes or inline code may accompany an otherwise localized explanation. A bounded shared exception avoids falsely repairing such identifiers. It does not exempt whole foreign instructions or change the returned wording, prices, facts or the semantic network-control guard. Live QA reproduced the prior false rejection and failed repair when Japanese roaming advice included these English menu identifiers.
 - The existing grounded composer permits at most one language repair. Recognized fact placeholders must remain intact and ordered. Language validation does not prove semantic grounding; RAG evidence authorization and deterministic product filtering remain separate checks.
 
 ## Sales behavior

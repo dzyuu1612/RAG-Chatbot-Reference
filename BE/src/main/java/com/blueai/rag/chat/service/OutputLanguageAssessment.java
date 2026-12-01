@@ -16,6 +16,11 @@ public final class OutputLanguageAssessment {
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
             "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
+    // Exact platform identifiers inside delimiters, not arbitrary quoted foreign prose.
+    // A localized explanation must remain outside the identifier before it can be exempted.
+    private static final String MENU_LABEL="(?i:Turn on This Line|Data Roaming|Allow Cellular Data Switching)";
+    private static final Pattern MENU_IDENTIFIER=Pattern.compile(
+            "(?:\\(\\h*"+MENU_LABEL+"\\h*\\)|（\\h*"+MENU_LABEL+"\\h*）|「\\h*"+MENU_LABEL+"\\h*」|\"\\h*"+MENU_LABEL+"\\h*\"|`\\h*"+MENU_LABEL+"\\h*`)");
     // These are prose cues, not language votes or a Latin/Han character quota.
     // A statistical guess about a bare brand name is not sufficient to reject an answer.
     private static final Pattern ENGLISH_PROSE = Pattern.compile(
@@ -41,6 +46,7 @@ public final class OutputLanguageAssessment {
     public static Result assess(String text, ReplyLanguagePolicy.State language, List<String> authorizedTerms) {
         if (text == null || text.isBlank() || language == null) return Result.UNCERTAIN;
         String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(text, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
+        prose=maskPlatformIdentifiers(prose,language.code());
         boolean kana = prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
             case HIRAGANA, KATAKANA -> true;
             default -> false;
@@ -103,6 +109,19 @@ public final class OutputLanguageAssessment {
             else matched = true;
         }
         return matched && !uncertain ? Result.MATCH : Result.UNCERTAIN;
+    }
+
+    private static String maskPlatformIdentifiers(String prose,String language) {
+        String outside=MENU_IDENTIFIER.matcher(prose).replaceAll(" ");
+        if(outside.equals(prose))return prose;
+        boolean localized=switch(language) {
+            case "ja-JP" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA);
+            case "zh-CN" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN);
+            case "ko-KR" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL);
+            case "vi" -> "vi".equals(LocalLanguageDetector.detect(outside));
+            default -> false;
+        };
+        return localized?outside:prose;
     }
 
     private static boolean isJapaneseText(char value) {
