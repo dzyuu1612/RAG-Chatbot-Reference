@@ -14,9 +14,17 @@ final class ProductBudgetInput {
     private static final Pattern REMOVE=Pattern.compile("(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없|予算(?:の)?(?:制限|上限)?(?:は|を)?(?:なし|不要|解除|取り消し|設けない)");
     private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다|以内|以下|まで|で|に|です|お願いします|お願い|探してください|おすすめしてください|にしてください|でお願いします|で探してください|でおすすめしてください))*[.!。 ]*$");
     private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with)\\b)"));
-    private static final Pattern CURRENCY=Pattern.compile("^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|통화는|통화|通貨は|通貨)\\s*[:：]?\\s*)?(vnd|usd|eur|gbp|cny|jpy|krw)(?:으로|로|で)?(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다|해\\s*주세요|お願いします|です|にしてください))?[.!。 ]*$");
+    private static final Pattern CURRENCY=Pattern.compile("^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|통화는|통화|通貨は|通貨)\\s*[:：]?\\s*)?(vnd|usd|eur|gbp|cny|jpy|krw|dong)(?:으로|로|で)?(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다|해\\s*주세요|お願いします|です|にしてください))?[.!。 ]*$");
+    private static String normalizeCurrency(String code) {
+        if(code==null)return null;
+        String folded=("dong".equals(code)||"đ".equals(code))?"vnd":code;
+        return folded.matches("vnd|usd|eur|gbp|cny|jpy|krw")?folded.toUpperCase(Locale.ROOT):null;
+    }
     private static String currencyWords(String text) {
-        String value=JapaneseSalesInput.money(text).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
+        String preserved=text
+                .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
+                .replaceAll("(?iu)^(\\s*(?:tiền\\s+tệ(?:\\s+là)?\\s*[:：]?\\s*)?)[đ₫]((?:\\s*(?:nhé|nhe|ạ|a|please))?[.!。 ]*)$","$1vnd$2");
+        String value=JapaneseSalesInput.money(preserved).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");
         return value.replaceFirst("^원(?=[.!。 ]*$)","krw");
     }
@@ -39,20 +47,20 @@ final class ProductBudgetInput {
             return STRONG.matcher(text).find()||limit||explicitMoney||REMOVE.matcher(text).find()
                     ||(pending||amount!=null)&&CURRENCY.matcher(text.strip()).matches()
                     ||pending&&VALUE.matcher(text.strip()).matches()
-                    ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|gbp|cny|jpy|krw)?[.!。 ]*$").matcher(text).matches();
+                    ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|gbp|cny|jpy|krw|dong)?[.!。 ]*$").matcher(text).matches();
         }
         void apply(String text) {
             text=currencyWords(text);
             if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
             var currencyOnly=CURRENCY.matcher(text.strip());
-            if((pending||amount!=null)&&currencyOnly.matches()){currency=currencyOnly.group(1).toUpperCase(Locale.ROOT);pending=amount==null;return;}
+            if((pending||amount!=null)&&currencyOnly.matches()){currency=normalizeCurrency(currencyOnly.group(1));pending=amount==null;return;}
             String value=text.strip();
             var marker=MARKER.matcher(value);
             if(marker.find())value=value.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is)\\b|[:：]|は|が|を)?\\s*","");
             else if(amount!=null)value=value.replaceFirst("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*","");
             var codeOnly=CURRENCY.matcher(value);
-            if(codeOnly.matches()){currency=codeOnly.group(1).toUpperCase(Locale.ROOT);pending=amount==null;return;}
+            if(codeOnly.matches()){currency=normalizeCurrency(codeOnly.group(1));pending=amount==null;return;}
             // Scan the money clause, never quantity/duration numbers elsewhere in the request.
             if(Pattern.compile("\\d\\s*[-~–〜]\\s*\\d|(?:^|\\s)-\\s*\\d").matcher(value).find()){amount=null;pending=true;return;}
             var scan=MONEY.matcher(value);List<int[]> candidates=new ArrayList<>();List<int[]> explicit=new ArrayList<>();

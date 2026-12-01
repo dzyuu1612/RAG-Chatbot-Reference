@@ -144,7 +144,8 @@ class KoreanProductConversationTest {
         turn("미국 eSIM 30일 추천해 주세요.");
         assertThat(turn("두 번째 상품").facts()).extracting(ProductFacts::sku).containsExactly("US-LARGE");
         plans=List.of(fact("US-SMALL",30,3072,"10"));
-        assertThat(turn("첫 번째 상품").status()).isEqualTo(ProductAdvisor.Status.NO_MATCHES);
+        assertThat(turn("첫 번째 상품").facts()).extracting(ProductFacts::sku).containsExactly("US-SMALL");
+        assertThat(turn("두 번째 상품").status()).isEqualTo(ProductAdvisor.Status.NO_MATCHES);
         assertThat(turn("여섯 번째 상품").details()).contains(ProductAdvisor.Detail.SELECTION);
     }
     @Test void dailyTotalUnlimitedAndDataRemovalDoNotGetConflated() {
@@ -171,7 +172,7 @@ class KoreanProductConversationTest {
     }
     @Test void languageBundlesHaveEveryReplyKeyAndNoFallbackToForeignProse() {
         var base=ResourceBundle.getBundle("com.blueai.product.labels",Locale.US);
-        for(String code:List.of("vi","en","zh-CN","ko-KR"))for(String key:base.keySet())
+        for(String code:List.of("vi","en","zh-CN","ko-KR","ja-JP"))for(String key:base.keySet())
             assertThat(ProductLabels.label(code,key)).as(code+":"+key).isNotBlank();
         for(var status:List.of(ProductAdvisor.Status.UNAVAILABLE,ProductAdvisor.Status.STALE,ProductAdvisor.Status.NO_MATCHES)) {
             String reply=new ProductAdvisor.Grounding("",List.of(),status,List.of(),Set.of()).deterministicReply(language).orElseThrow();
