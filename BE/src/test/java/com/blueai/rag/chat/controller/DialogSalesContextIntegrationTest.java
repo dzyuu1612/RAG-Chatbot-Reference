@@ -179,10 +179,20 @@ class DialogSalesContextIntegrationTest {
         Fixture fixture = activeSalesBot("CONFIRMED_ONLY");
         String documentId = expectKnowledgeAnswer(USER_EMAIL, KB_QUESTION, body -> { });
         JsonNode answer = ask(fixture.userToken(), fixture.conversationId(), KB_QUESTION);
-        assertKnowledgeSource(answer, documentId, "USER_DOCUMENT");
+        assertThat(answer.path("sources").isArray()).isTrue();
+        assertThat(answer.path("sources")).isEmpty();
+        assertThat(answer.path("assistantMessage").path("evidence").path("sources").isArray()).isTrue();
+        assertThat(answer.path("assistantMessage").path("evidence").path("sources")).isEmpty();
         assertThat(answer.path("assistantMessage").path("evidence").path("origin").asText()).isEqualTo("CORE");
-        assertThat(messages(fixture.userToken(), fixture.conversationId()).get(1).path("evidence").path("origin").asText())
-                .isEqualTo("CORE");
+        JsonNode reloaded = messages(fixture.userToken(), fixture.conversationId()).get(1).path("evidence");
+        assertThat(reloaded.path("origin").asText()).isEqualTo("CORE");
+        assertThat(reloaded.path("sources").isArray()).isTrue();
+        assertThat(reloaded.path("sources")).isEmpty();
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().documentId()).isEqualTo(documentId);
+        assertThat(storedEvidence.sources().getFirst().sourceType()).isEqualTo("USER_DOCUMENT");
         assertThat(providerRequests.get()).isEqualTo(2);
     }
 
@@ -492,9 +502,16 @@ class DialogSalesContextIntegrationTest {
 
         JsonNode answer = ask(fixture.userToken(), fixture.conversationId(), KB_QUESTION);
         assertThat(answer.path("assistantMessage").path("content").asText()).isEqualTo("Phản hồi provider giả lập: bật Data Roaming.");
-        assertKnowledgeSource(answer, documentId, "USER_DOCUMENT");
-        assertKnowledgeSource(messages(fixture.userToken(), fixture.conversationId()).get(1).path("evidence"),
-                documentId, "USER_DOCUMENT");
+        assertThat(answer.path("sources").isArray()).isTrue();
+        assertThat(answer.path("sources")).isEmpty();
+        JsonNode reloaded = messages(fixture.userToken(), fixture.conversationId()).get(1).path("evidence");
+        assertThat(reloaded.path("sources").isArray()).isTrue();
+        assertThat(reloaded.path("sources")).isEmpty();
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().documentId()).isEqualTo(documentId);
+        assertThat(storedEvidence.sources().getFirst().sourceType()).isEqualTo("USER_DOCUMENT");
         assertThat(providerRequests.get()).isEqualTo(2);
     }
 
