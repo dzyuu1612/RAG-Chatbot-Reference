@@ -82,7 +82,7 @@ describe.each(surfaces)('$name IME submission', surface => {
     ['Chinese', '你', '你好，请问价格？'],
     ['Korean', '미', '미국 여행용 eSIM을 추천해 주세요.'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
-  ])('keeps partial %s during composition and sends once on the next Enter', async (_language, partial, complete) => {
+  ])('keeps partial %s during composition, guards Safari compositionend timing, and sends once on the next Enter', async (_language, partial, complete) => {
     const input = await show();
     await composition(input, 'compositionstart');
     await typeText(input, partial);
@@ -90,14 +90,22 @@ describe.each(surfaces)('$name IME submission', surface => {
     expect((await enter(input)).defaultPrevented).toBe(true);
     expect(sent).not.toHaveBeenCalled();
     expect(input.value).toBe(partial);
-    await composition(input, 'compositionend', complete);
-    await typeText(input, complete);
-    expect(sent).not.toHaveBeenCalled();
-    expect((await enter(input)).defaultPrevented).toBe(true);
-    expect(sent.mock.calls).toEqual([[complete]]);
-    expect(input.value).toBe('');
-    await enter(input);
-    expect(sent).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await composition(input, 'compositionend', complete);
+      await typeText(input, complete);
+      // Immediate Enter right after compositionend (Safari/WebKit timing) must not submit.
+      expect((await enter(input)).defaultPrevented).toBe(true);
+      expect(sent).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60);
+      expect((await enter(input)).defaultPrevented).toBe(true);
+      expect(sent.mock.calls).toEqual([[complete]]);
+      expect(input.value).toBe('');
+      await enter(input);
+      expect(sent).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -135,5 +143,24 @@ describe.each(surfaces)('$name IME submission', surface => {
     await act(async () => host.querySelector<HTMLButtonElement>(surface.send)!.click());
     expect(sent.mock.calls).toEqual([['你好 — Tôi muốn hỏi giá.']]);
     expect(input.value).toBe('');
+  });
+});
+
+describe('Composer slash command keyboard selection', () => {
+  it('selects the matching slash command on Enter instead of submitting raw slash text', async () => {
+    await act(async () => root.render(<Composer />));
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await typeText(textarea, '/hoan-tien');
+    expect(host.textContent).toContain('Lệnh tắt nghiệp vụ');
+
+    await enter(textarea);
+    expect(sent).not.toHaveBeenCalled();
+    expect(textarea.value).toContain('hoàn tiền');
+    expect(host.textContent).not.toContain('Lệnh tắt nghiệp vụ');
+
+    // Pressing Enter again submits the expanded command prompt.
+    await enter(textarea);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(sent.mock.calls[0][0]).toContain('hoàn tiền');
   });
 });

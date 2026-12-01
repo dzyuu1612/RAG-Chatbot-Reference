@@ -88,8 +88,12 @@ public final class OutputLanguageAssessment {
             // whole CJK run so that a separate Chinese sentence still fails validation.
             if ("ja-JP".equals(language.code()) && kana) {
                 int start=han.start(), end=han.end();
-                while(start>0 && isJapaneseText(prose.charAt(start-1))) start--;
-                while(end<prose.length() && isJapaneseText(prose.charAt(end))) end++;
+                while(start>0 && prose.charAt(start-1)!='。' && isJapaneseText(prose.charAt(start-1))) start--;
+                while(end<prose.length() && isJapaneseText(prose.charAt(end))) {
+                    boolean stop = prose.charAt(end)=='。';
+                    end++;
+                    if (stop) break;
+                }
                 String run=prose.substring(start,end);
                 if(run.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
                         || Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA)) continue;
@@ -108,7 +112,8 @@ public final class OutputLanguageAssessment {
     private static boolean isJapaneseText(char value) {
         return switch(Character.UnicodeScript.of(value)) {
             case HAN, HIRAGANA, KATAKANA -> true;
-            default -> value=='ー' || value=='々';
+            default -> value=='ー' || value=='々' || value=='。' || value=='、'
+                    || value=='・' || value=='「' || value=='」' || value=='（' || value=='）';
         };
     }
 

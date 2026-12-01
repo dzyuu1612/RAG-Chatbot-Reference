@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import {
   blueAiApi,
+  BlueAiApiError,
   type StudioBotConfiguration,
   type StudioCustomization,
   type StudioDialogNode,
@@ -45,6 +46,9 @@ const inputClass = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2
 const labelClass = 'mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400';
 
 function errorMessage(error: unknown): string {
+  if (error instanceof BlueAiApiError && error.code === 'WIDGET_DOCUMENT_UNAVAILABLE') {
+    return `${error.message} Hãy chuyển sang tab "BlueAI chính" và bấm "Bỏ tài liệu không còn khả dụng" để xoá tài liệu không hợp lệ rồi thử lại.`;
+  }
   return error instanceof Error ? error.message : 'Đã xảy ra lỗi khi kết nối BlueAI Custom.';
 }
 
@@ -69,6 +73,7 @@ export const ChatbotStudio: React.FC = () => {
   const [error, setError] = React.useState('');
   const [apiRateDrafts, setApiRateDrafts] = React.useState<Record<string, number>>({});
   const [apiSettingsVersion, setApiSettingsVersion] = React.useState(0);
+  const [documentsVersion, setDocumentsVersion] = React.useState(0);
   const studioRef = React.useRef<HTMLElement>(null);
   const draftGuard = React.useRef({ dirty: false, busy: false });
   const discard = useStudioConfirmation();
@@ -221,7 +226,6 @@ export const ChatbotStudio: React.FC = () => {
     setIsSaving(true);
     setError('');
     try {
-      if (apiRate !== undefined) await blueAiApi.saveStudioApiKeySettings(configuration.bot.id, apiRate);
       const saved = await blueAiApi.saveStudioBotConfiguration(configuration.bot.id, {
         expectedRevision: configuration.bot.draftRevision,
         name: configuration.bot.name,
@@ -237,6 +241,16 @@ export const ChatbotStudio: React.FC = () => {
         entities,
         dialogNodes: configuration.dialogNodes,
       });
+      if (apiRate !== undefined) {
+        try {
+          await blueAiApi.saveStudioApiKeySettings(saved.bot.id, apiRate);
+        } catch (apiKeyError) {
+          // Configuration revision already advanced on the server; keep local draftRevision aligned.
+          setConfiguration(copyConfiguration(saved));
+          setBots(current => current.map(bot => bot.id === saved.bot.id ? saved.bot : bot));
+          throw apiKeyError;
+        }
+      }
       setConfiguration(copyConfiguration(saved));
       setApiRateDrafts(current => { const copy = { ...current }; delete copy[saved.bot.id]; return copy; });
       setApiSettingsVersion(current => current + 1);
@@ -246,6 +260,10 @@ export const ChatbotStudio: React.FC = () => {
       if (announce) showToast(`Đã lưu bản nháp r${saved.bot.draftRevision}.`, 'success');
       return saved;
     } catch (requestError) {
+      if (requestError instanceof BlueAiApiError && requestError.code === 'WIDGET_DOCUMENT_UNAVAILABLE') {
+        setActiveTab('blueai');
+        setDocumentsVersion(current => current + 1);
+      }
       setError(errorMessage(requestError));
       return undefined;
     } finally {
@@ -274,6 +292,10 @@ export const ChatbotStudio: React.FC = () => {
       setActiveTab('integrate');
       showToast(`Đã phát hành release r${release.revision}.`, 'success');
     } catch (requestError) {
+      if (requestError instanceof BlueAiApiError && requestError.code === 'WIDGET_DOCUMENT_UNAVAILABLE') {
+        setActiveTab('blueai');
+        setDocumentsVersion(current => current + 1);
+      }
       setError(errorMessage(requestError));
     } finally {
       draftGuard.current.busy = false;
@@ -283,12 +305,15 @@ export const ChatbotStudio: React.FC = () => {
 
   const activate = async () => {
     if (!configuration || configuration.bot.status !== 'PUBLISHED' || draftGuard.current.busy) return;
-    const saved = isDirty ? await save(false) : configuration;
-    if (!saved || !beginStudioOperation(draftGuard.current)) return;
+    if (isDirty) {
+      setError('Bản nháp đang có thay đổi chưa phát hành. Hãy bấm "Phát hành" trước khi áp dụng cho Hỏi BlueAI.');
+      return;
+    }
+    if (!beginStudioOperation(draftGuard.current)) return;
     setIsActivating(true);
     setError('');
     try {
-      const activated = await blueAiApi.activateStudioBot(saved.bot.id);
+      const activated = await blueAiApi.activateStudioBot(configuration.bot.id);
       setConfiguration(copyConfiguration(activated));
       setBots(current => current.map(bot => ({ ...bot, active: bot.id === activated.bot.id })));
       showToast('Đã áp dụng cấu hình cho màn Hỏi BlueAI.', 'success');
@@ -377,7 +402,7 @@ export const ChatbotStudio: React.FC = () => {
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <fieldset disabled={isBusy} className="min-w-0">
         {(activeTab === 'blueai' || activeTab === 'integrate') && <div className="mx-auto mb-5 max-w-4xl"><ApiKeyPanel key={`${configuration.bot.id}:${configuration.bot.publishedReleaseId || 'draft'}:${apiSettingsVersion}`} botId={configuration.bot.id} releaseId={configuration.bot.publishedReleaseId} limitOverride={apiRateDrafts[configuration.bot.id]} onLimitChange={limit => { setApiRateDrafts(current => ({ ...current, [configuration.bot.id]: limit })); draftGuard.current.dirty = true; setIsDirty(true); }} /></div>}
-        {activeTab === 'blueai' && <BlueAiCorePanel configuration={configuration} onChange={bot => updateConfiguration(current => ({ ...current, bot }))} onCustomizationChange={customization => updateConfiguration(current => ({ ...current, customization }))} />}
+        {activeTab === 'blueai' && <BlueAiCorePanel key={configuration.bot.id} documentsVersion={documentsVersion} configuration={configuration} onChange={bot => updateConfiguration(current => ({ ...current, bot }))} onCustomizationChange={customization => updateConfiguration(current => ({ ...current, customization }))} />}
         {activeTab === 'intents' && <IntentsEditor key={configuration.bot.id} intents={configuration.intents} onChange={intents => updateConfiguration(current => ({ ...current, intents }))} />}
         {activeTab === 'entities' && <EntitiesEditor key={configuration.bot.id} entities={configuration.entities} onChange={entities => updateConfiguration(current => ({ ...current, entities }))} />}
         {activeTab === 'dialog' && <DialogEditor key={configuration.bot.id} nodes={configuration.dialogNodes} intents={configuration.intents} entities={configuration.entities} onChange={dialogNodes => updateConfiguration(current => ({ ...current, dialogNodes }))} onPreview={() => void openPreview()} />}
@@ -983,16 +1008,17 @@ function SearchableSelect({ label, value, options, onChange, emptyLabel, disable
   </div>;
 }
 
-function WidgetKnowledgeSelector({ selected, onChange }: { selected: string[]; onChange: (ids: string[]) => void }) {
+function WidgetKnowledgeSelector({ botId, documentsVersion, selected, onChange }: { botId: string; documentsVersion: number; selected: string[]; onChange: (ids: string[]) => void }) {
   const [documents, setDocuments] = React.useState<DocumentResponse[] | null>(null);
   const [loadError, setLoadError] = React.useState('');
   const heading = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => {
     let active = true;
+    setLoadError('');
     blueAiApi.listDocuments().then(items => { if (active) setDocuments(items.filter(item => item.status === 'READY')); })
       .catch(error => { if (active) setLoadError(errorMessage(error)); });
     return () => { active = false; };
-  }, []);
+  }, [botId, documentsVersion]);
   const availableSelection = documents === null
     ? selected
     : selected.filter(id => documents.some(document => document.id === id));
@@ -1021,7 +1047,7 @@ function WidgetKnowledgeSelector({ selected, onChange }: { selected: string[]; o
   </section>;
 }
 
-function BlueAiCorePanel({ configuration, onChange, onCustomizationChange }: { configuration: StudioBotConfiguration; onChange: (bot: StudioBotConfiguration['bot']) => void; onCustomizationChange: (customization: StudioCustomization) => void }) {
+function BlueAiCorePanel({ configuration, documentsVersion, onChange, onCustomizationChange }: { configuration: StudioBotConfiguration; documentsVersion: number; onChange: (bot: StudioBotConfiguration['bot']) => void; onCustomizationChange: (customization: StudioCustomization) => void }) {
   const enabled = configuration.bot.blueAiCoreEnabled !== false;
   const update = (patch: Partial<StudioBotConfiguration['bot']>) => onChange({ ...configuration.bot, ...patch });
   const customization = configuration.customization || configuration.bot.customization || {};
@@ -1033,7 +1059,7 @@ function BlueAiCorePanel({ configuration, onChange, onCustomizationChange }: { c
       <label className="min-w-48"><span className={labelClass}>Chế độ trợ lý</span><select aria-label="Chế độ trợ lý" value={enabled ? (configuration.bot.dialogEnabled !== false ? 'hybrid' : 'rag') : 'dialog'} onChange={event => update({ blueAiCoreEnabled: event.target.value !== 'dialog', dialogEnabled: event.target.value !== 'rag' })} className={inputClass}><option value="hybrid">RAG + Dialog</option><option value="rag">Chỉ RAG</option><option value="dialog">Chỉ Dialog</option></select></label>
     </div>
 
-    <WidgetKnowledgeSelector selected={configuration.bot.widgetDocumentIds || []} onChange={widgetDocumentIds => update({ widgetDocumentIds })} />
+    <WidgetKnowledgeSelector botId={configuration.bot.id} documentsVersion={documentsVersion} selected={configuration.bot.widgetDocumentIds || []} onChange={widgetDocumentIds => update({ widgetDocumentIds })} />
 
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-[#0B1324]">
       <h2 className="text-sm font-black">Danh tính và phong cách</h2>

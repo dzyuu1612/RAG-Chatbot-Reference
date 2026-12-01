@@ -116,4 +116,23 @@ class ContextRelevanceRankerTest {
         assertThat(relevant).isGreaterThan(0.2);
         assertThat(irrelevant).isZero();
     }
+
+    @Test
+    void supportsCjkTokensBigramsFollowUpsAndRecallMarkers() {
+        assertThat(ranker.score("東京のeSIM料金", "東京 旅行 eSIM 料金 1000円")).isGreaterThan(0.4);
+        assertThat(ranker.score("일본 요금제", "일본 여행 eSIM 요금제 안내")).isGreaterThan(0.4);
+        assertThat(ranker.score("日本套餐价格", "日本旅游eSIM套餐价格")).isGreaterThan(0.4);
+
+        assertThat(ranker.isFollowUpQuestion("もっと詳しく教えてください")).isTrue();
+        assertThat(ranker.isFollowUpQuestion("그 요금제는요?")).isTrue();
+        assertThat(ranker.isFollowUpQuestion("那个套餐呢？")).isTrue();
+
+        assertThat(ranker.isContextRecallQuestion("前に伝えた内容を覚えていますか？")).isTrue();
+        assertThat(ranker.isContextRecallQuestion("아까 말한 내용을 기억하나요?")).isTrue();
+        assertThat(ranker.isContextRecallQuestion("还记得我刚才说的吗？")).isTrue();
+
+        assertThat(ranker.isContextRecallQuestion("前の会話を思い出して、返金ポリシーを教えてください。")).isFalse();
+        assertThat(ranker.isContextRecallQuestion("이전 대화를 기억하고 환불 정책을 비교해 주세요.")).isFalse();
+        assertThat(ranker.isContextRecallQuestion("还记得刚才说的吗？请推荐套餐")).isFalse();
+    }
 }

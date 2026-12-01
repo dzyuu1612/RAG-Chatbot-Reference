@@ -108,12 +108,14 @@ jobs:
       - run: mvn -B -Dtest=MySqlMigrationIntegrationTest,MySqlLegacyMigrationIntegrationTest test
       - run: mvn -B -Dtest=AiTokenQuotaMySqlTest test
       - run: mvn -B -Dtest=AuthMySqlConcurrencyIntegrationTest,SingleLoginMySqlIntegrationTest,AuthAdminMutationMySqlIntegrationTest,AiTaskMySqlRecoveryIntegrationTest,AiTaskMySqlAuthorizationIntegrationTest,MySqlPasswordRecoveryIntegrationTest,SharedAdminWorkspaceMySqlIntegrationTest,WidgetRateLimiterRedisIntegrationTest test
-      - name: Chinese, Korean and legacy widget runtime on MySQL 8.4
+      - name: Chinese, Korean, Japanese, sales and legacy widget runtime on MySQL 8.4
         env:
           BLUEAI_CHINESE_QA_DB_URL: ${{ env.MYSQL_CHINESE_TEST_URL }}
           BLUEAI_CHINESE_QA_DB_DRIVER: com.mysql.cj.jdbc.Driver
           BLUEAI_KOREAN_QA_DB_URL: ${{ env.MYSQL_CHINESE_TEST_URL }}
           BLUEAI_KOREAN_QA_DB_DRIVER: com.mysql.cj.jdbc.Driver
+          BLUEAI_JAPANESE_QA_DB_URL: ${{ env.MYSQL_CHINESE_TEST_URL }}
+          BLUEAI_JAPANESE_QA_DB_DRIVER: com.mysql.cj.jdbc.Driver
           SPRING_DATASOURCE_URL: ${{ env.MYSQL_CHINESE_TEST_URL }}
           SPRING_DATASOURCE_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
           SPRING_DATASOURCE_USERNAME: migration_test
@@ -121,7 +123,7 @@ jobs:
           SPRING_FLYWAY_PLACEHOLDERS_TEXT_TYPE: LONGTEXT
           SPRING_FLYWAY_PLACEHOLDERS_LONG_TEXT_TYPE: LONGTEXT
           SPRING_FLYWAY_PLACEHOLDERS_IDEMPOTENCY_KEY_TYPE: VARBINARY(128)
-        run: mvn -B -Dtest=ChineseChatIntegrationTest,KoreanChatIntegrationTest,WidgetRagDialogIntegrationTest test
+        run: mvn -B -Dtest=ChineseChatIntegrationTest,KoreanChatIntegrationTest,JapaneseChatIntegrationTest,SalesAdviceIntegrationTest,WidgetRagDialogIntegrationTest test
 
   flyway-engine-upgrade:
     name: Flyway 11.7.2 to 11.20.3 on MySQL 8.4

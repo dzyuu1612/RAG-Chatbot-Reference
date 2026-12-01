@@ -534,7 +534,7 @@ Script tự dọn container/network test; không dùng credential hoặc gọi G
 `node BE/ops/test-production-compose.mjs` kiểm tra Compose bằng credential giả
 và không in cấu hình chứa secret. Job MySQL 8.4 chạy
 `MySqlMigrationIntegrationTest` với database disposable `blueai_migration_test`,
-kiểm tra schema V5, nâng V6 giữ dữ liệu cũ rồi migrate/validate tới latest V14,
+kiểm tra schema V5, nâng V6 giữ dữ liệu cũ rồi migrate/validate tới latest V18,
 ghi usage/index và migrate lặp không làm thay đổi schema. Engine-upgrade test
 riêng kiểm tra history/data từ Flyway 11.7.2 tới 11.20.3 trên MySQL 8.4; kết quả
 CI không thay thế maintenance/recovery prerequisites ở section 11.
@@ -591,9 +591,13 @@ delete user-owned domain records.
 
 ## 11. Flyway schema migration cho database hiện hữu
 
-Migration chain hiện tại là **V1–V9**, latest schema version **V9**. V9 thêm
-`context_reuse_policy` với default `NONE`, không tự bật dùng lịch sử cho draft cũ. Trong
-`BE/pom.xml`, `flyway.version` pin **11.20.3**; giữ `flyway-core` và
+Migration chain hiện tại là **V1–V18**, latest schema version **V18**
+(`V18__product_catalog.sql`). V9 thêm `context_reuse_policy` với default `NONE`,
+không tự bật dùng lịch sử cho draft cũ; các migration tiếp theo bổ sung chế độ
+bot/single-login (V10), external chat/integration/API key (V11–V13), khôi phục
+mật khẩu tạm (V14), token quota (V15), bản dịch Dialog đa ngôn ngữ (V16–V17)
+và bảng `products` cùng `answer_status` trên `rag_conversation_messages` (V18).
+Trong `BE/pom.xml`, `flyway.version` pin **11.20.3**; giữ `flyway-core` và
 `flyway-mysql` cùng version này, không nâng riêng một module. Runner/CLI cho
 baseline/migrate phải dùng engine 11.20.3 và MySQL support module tương ứng;
 kiểm tra resolved dependencies và kết quả validate trước rollout.
@@ -634,8 +638,8 @@ cấp yêu cầu maintenance window:
    version đã baseline.
 4. Kiểm tra `flyway_schema_history` ghi đúng baseline version và trạng thái hợp
    lệ; sau đó triển khai ứng dụng. Với baseline V1, Flyway phải validate/chạy
-   V2–V9 theo thứ tự; với baseline V3, chạy V4–V9. Database mới chạy V1–V9.
-   Xác nhận history thành công tới V9, checksum/schema/index đúng và Hibernate
+   V2–V18 theo thứ tự; với baseline V3, chạy V4–V18. Database mới chạy V1–V18.
+   Xác nhận history thành công tới V18, checksum/schema/index đúng và Hibernate
    `ddl-auto=validate` pass trước readiness/security acceptance và mở traffic.
 5. Nếu preflight hoặc validate thất bại, dừng rollout và restore backup hoặc
    chuẩn bị migration forward đã review. Không xóa schema history, không chạy
@@ -668,8 +672,8 @@ bằng chứng session UTC. Xem [Connector/J datetime properties](https://dev.my
 
 Đây là **staging/production prerequisites**, không phải xác nhận đã chạy
 migration, ép UTC session hay recovery rehearsal trên production. Trước
-promotion phải lưu kết quả rehearsal fresh V1–V14, legacy baseline V1 hoặc V3
-lên V14 theo schema fingerprint, data preservation, migrate/validate lặp lại,
+promotion phải lưu kết quả rehearsal fresh V1–V18, legacy baseline V1 hoặc V3
+lên V18 theo schema fingerprint, data preservation, migrate/validate lặp lại,
 writer drain và partial-migration recovery. `FlywayMigrationIntegrationTest`,
 MySQL migration/engine-upgrade tests và CI verify là gate tự động, không thay
 thế preflight trên legacy schema thật hay production maintenance approval.

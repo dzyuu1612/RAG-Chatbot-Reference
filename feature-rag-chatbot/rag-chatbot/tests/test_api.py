@@ -315,6 +315,43 @@ class RagApiTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "100,000-vector"):
             runtime.search("user-1", "query", 1, ["granted"])
 
+    def test_retrieval_returns_empty_when_index_is_empty(self):
+        class EmptyIndexedStore(StubVectorStore):
+            index = SimpleNamespace(ntotal=0)
+
+            def similarity_search_with_score(self, _query, k):
+                raise AssertionError("similarity_search_with_score must not be called on empty index")
+
+        runtime = runtime_module.RagRuntime()
+        runtime._vectorstore = EmptyIndexedStore([])
+        self.assertEqual([], runtime.search("user-1", "query", 5))
+
+    def test_retrieval_expands_k_progressively_to_avoid_owner_starvation(self):
+        other_docs = [(_document(f"other-{i}", f"other {i}", owner="user-2"), 0.01) for i in range(220)]
+        my_docs = [
+            (_document("mine-1", "mine one", owner="user-1"), 0.30),
+            (_document("mine-2", "mine two", owner="user-1"), 0.35),
+        ]
+
+        class ExpandingIndexedStore(StubVectorStore):
+            def __init__(self, results):
+                super().__init__(results)
+                self.index = SimpleNamespace(ntotal=len(results))
+                self.k_calls = []
+
+            def similarity_search_with_score(self, _query, k):
+                self.k = k
+                self.k_calls.append(k)
+                return self.results[:k]
+
+        store = ExpandingIndexedStore(other_docs + my_docs)
+        runtime = runtime_module.RagRuntime()
+        runtime._vectorstore = store
+        matches = runtime.search("user-1", "query", 2)
+        self.assertEqual(["mine-1", "mine-2"], [match.documentId for match in matches])
+        self.assertGreater(len(store.k_calls), 1)
+        self.assertEqual(len(other_docs) + len(my_docs), store.k)
+
     def test_retrieval_ignores_blank_query(self):
         runtime = runtime_module.RagRuntime()
         runtime._vectorstore = StubVectorStore([(_document("doc-a", "content", owner="user-1"), 0.1)])

@@ -72,7 +72,7 @@ public class ProductCatalogService {
                             .append(item.path("name").textValue()).append(' ').append(item.path("regional").asText(""));
                     for (String code : countries) {
                         Locale country = new Locale.Builder().setRegion(code).build();
-                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE))
+                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.JAPANESE, Locale.KOREAN))
                             search.append(' ').append(country.getDisplayCountry(language));
                     }
                     String sku = item.path("sku").textValue();
@@ -169,8 +169,8 @@ public class ProductCatalogService {
         List<ProductFacts> eligible = new ArrayList<>();
         int skipped=0;
         // Scan beyond rejected cheapest rows, but bound work per chat request.
-        for (int page = 0; page < 16 && eligible.size() < limit; page++) {
-            Page<Product> found = repository.findAll(spec, PageRequest.of(page,64,sort));
+        for (int page = 0; page < 64 && eligible.size() < limit; page++) {
+            Page<Product> found = repository.findAll(spec, PageRequest.of(page,256,sort));
             for(Product item:found) {
                 var fact=facts(item);
                 if(!ProductQuality.eligible(fact)||data!=null&&!data.matches(fact)||!requirements.matches(fact))continue;
@@ -183,8 +183,11 @@ public class ProductCatalogService {
     }
 
     public PageResult search(String query, String country, Integer days, BigDecimal budget, int page, int size, boolean admin) {
+        return search(query, country, days, budget, null, page, size, admin);
+    }
+    public PageResult search(String query, String country, Integer days, BigDecimal budget, String currency, int page, int size, boolean admin) {
         int limit = Math.max(1, Math.min(100, size));
-        if (budget != null && !properties.isSellingPriceCurrencyConfirmed())
+        if ((budget != null || currency != null && !currency.isBlank()) && !properties.isSellingPriceCurrencyConfirmed())
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"PRODUCT_CURRENCY_UNVERIFIED","Chưa xác minh tiền tệ áp dụng cho giá bán lẻ của đối tác.");
         if (!admin && !properties.adviceConfigured()) return new PageResult(List.of(),0,Math.max(0,page),limit,0);
         Specification<Product> spec = (root, criteria, cb) -> {
@@ -192,10 +195,8 @@ public class ProductCatalogService {
             predicates.add(cb.isTrue(root.get("available")));
             if (country != null && !country.isBlank()) predicates.add(cb.like(root.get("locationCodes"), "%|" + country.toUpperCase(Locale.ROOT) + "|%"));
             if (days != null) predicates.add(cb.greaterThanOrEqualTo(root.get("durationDays"), days));
-            if (budget != null) {
-                predicates.add(cb.equal(root.get("currencyCode"), "VND"));
-                predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), budget));
-            }
+            if (currency != null && !currency.isBlank()) predicates.add(cb.equal(root.get("currencyCode"), currency.strip().toUpperCase(Locale.ROOT)));
+            if (budget != null) predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), budget));
             if (query != null && !query.isBlank()) {
                 String term = normalize(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
                 predicates.add(cb.like(root.get("searchText"), "%" + term + "%", '\\'));
@@ -255,7 +256,8 @@ public class ProductCatalogService {
         } catch (NumberFormatException unknown) { /* Missing/malformed data is not unlimited or zero. */ }
         Set<String> networks = new TreeSet<>();
         String speed = extra.path("speed").asText("");
-        if (speed.matches("[2-5]G(?:/[2-5]G)*")) networks.addAll(Arrays.asList(speed.split("/")));
+        var networkMatcher = java.util.regex.Pattern.compile("(?i)(?<![a-z0-9])([2-5]G)(?![a-z0-9])").matcher(speed);
+        while (networkMatcher.find()) networks.add(networkMatcher.group(1).toUpperCase(Locale.ROOT));
         Boolean topUp = extra.path("supportTopUpType").isIntegralNumber() && extra.path("supportTopUpType").canConvertToInt()
                 && extra.path("supportTopUpType").intValue()==1 ? false : null;
         return new ProductFacts(product.getSku(),product.getName(),ProductPublicProjection.countries(extra),

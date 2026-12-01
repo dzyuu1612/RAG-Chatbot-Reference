@@ -1,5 +1,6 @@
 package com.blueai.product;
 
+import com.blueai.rag.chat.service.OutputLanguageAssessment;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -49,5 +50,18 @@ class ProductLocalizationTest {
             assertThat(ProductQuality.issues(plan(name,7,"3072",ProductFacts.DataAllowance.Period.TOTAL))).contains("TEST_RECORD");
         assertThat(ProductQuality.issues(plan("Japan (Total 3GB) - 07 Ngày",7,"3072",ProductFacts.DataAllowance.Period.TOTAL))).isEmpty();
         assertThat(ProductQuality.issues(plan("Latest Japan offer",7,"3072",ProductFacts.DataAllowance.Period.TOTAL))).isEmpty();
+        assertThat(ProductQuality.issues(plan("Taiwan 1GB/day (Total 7GB) 7 Days",7,"1024",ProductFacts.DataAllowance.Period.DAILY))).isEmpty();
+        assertThat(ProductQuality.issues(plan("Taiwan 1GB/day (Total 5GB) 7 Days",7,"1024",ProductFacts.DataAllowance.Period.DAILY))).contains("DATA_AMOUNT_CONFLICT");
+    }
+    @Test void topUpUnconfirmedLabelsAreLocalizedAcrossAllFiveLanguages() {
+        var grounding=new ProductAdvisor.Grounding("",List.of(),ProductAdvisor.Status.NEEDS_DETAILS,List.of(),Set.of(ProductAdvisor.Detail.TOPUP_UNCONFIRMED));
+        assertThat(grounding.deterministicReply(new ReplyLanguagePolicy.State("vi",false)).orElseThrow())
+                .contains("Chưa xác nhận được gói này có hỗ trợ nạp thêm hay không.");
+        for(String lang:List.of("vi","en","zh-CN","ko-KR","ja-JP")) {
+            String reply=grounding.deterministicReply(new ReplyLanguagePolicy.State(lang,false)).orElseThrow();
+            assertThat(reply).isNotBlank();
+            assertThat(OutputLanguageAssessment.assess(reply,new ReplyLanguagePolicy.State(lang,false),List.of()))
+                    .as(lang).isEqualTo(OutputLanguageAssessment.Result.MATCH);
+        }
     }
 }

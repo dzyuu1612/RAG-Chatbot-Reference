@@ -5,6 +5,7 @@ import com.blueai.rag.conversation.model.MessageRole;
 import com.blueai.rag.conversation.model.MessageEvidence;
 
 import java.time.Instant;
+import java.util.List;
 
 public record ConversationMessageResponse(
         String id, MessageRole role, String content, Instant createdAt, MessageEvidence evidence,
@@ -28,6 +29,20 @@ public record ConversationMessageResponse(
                 message.getContent(),
                 message.getCreatedAt(),
                 message.getEvidence(), message.getAnswerStatus()
+        );
+    }
+
+    public ConversationMessageResponse withoutDocumentSources() {
+        if (evidence == null || evidence.sources().isEmpty()) {
+            return this;
+        }
+        return new ConversationMessageResponse(
+                id,
+                role,
+                content,
+                createdAt,
+                new MessageEvidence(List.of(), evidence.contextSources(), evidence.origin()),
+                answerStatus
         );
     }
 }

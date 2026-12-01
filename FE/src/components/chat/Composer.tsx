@@ -5,7 +5,7 @@ import {
   Shield, Mic
 } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { SlashCommandMenu, SlashCommand } from './SlashCommandMenu';
+import { SLASH_COMMANDS, SlashCommandMenu, SlashCommand } from './SlashCommandMenu';
 import { VoiceInputModal } from './VoiceInputModal';
 import { useSharedChatQuota } from './ChatQuotaContext';
 import { QuotaIndicator } from './QuotaIndicator';
@@ -52,9 +52,17 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   };
 
+  const matchingSlashCommands = isSlashOpen
+    ? SLASH_COMMANDS.filter(cmd =>
+        cmd.key.toLowerCase().includes(slashFilter.toLowerCase()) ||
+        cmd.description.toLowerCase().includes(slashFilter.toLowerCase()),
+      )
+    : [];
+
   const handleSelectSlashCommand = (cmd: SlashCommand) => {
     setIsSlashOpen(false);
     setText(cmd.promptText);
+    textareaRef.current?.focus();
   };
 
   const handleSend = async () => {
@@ -70,9 +78,17 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composition.shouldSubmitOnEnter(e)) {
-      void handleSend();
+    if (e.key === 'Escape' && isSlashOpen) {
+      e.preventDefault();
+      setIsSlashOpen(false);
+      return;
     }
+    if (!composition.shouldSubmitOnEnter(e)) return;
+    if (isSlashOpen && matchingSlashCommands.length > 0) {
+      handleSelectSlashCommand(matchingSlashCommands[0]);
+      return;
+    }
+    void handleSend();
   };
 
   return (

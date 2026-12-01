@@ -140,6 +140,18 @@ class ProductCatalogIntegrationTest {
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
         mvc.perform(post("/api/v1/conversations/"+conversation+"/ask").header("Authorization","Bearer "+access)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"eSIM Nhật Bản 7 ngày\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assistantMessage.content").value(org.hamcrest.Matchers.containsString("BLU-ESIM-JP-7D")))
+                .andExpect(jsonPath("$.sources").isArray())
+                .andExpect(jsonPath("$.sources").isEmpty())
+                .andExpect(jsonPath("$.assistantMessage.evidence.sources").isArray())
+                .andExpect(jsonPath("$.assistantMessage.evidence.sources").isEmpty());
+        String admin=token(true);
+        String adminConversation=mapper.readTree(mvc.perform(post("/api/v1/conversations").header("Authorization","Bearer "+admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"Admin product advice\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("id").asText();
+        mvc.perform(post("/api/v1/conversations/"+adminConversation+"/ask").header("Authorization","Bearer "+admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"question\":\"eSIM Nhật Bản 7 ngày\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sources[0].sourceType").value("PRODUCT_CATALOG"))
                 .andExpect(jsonPath("$.sources[0].documentId").value("product:BLU-ESIM-JP-7D"));
         verifyNoInteractions(restFactory);

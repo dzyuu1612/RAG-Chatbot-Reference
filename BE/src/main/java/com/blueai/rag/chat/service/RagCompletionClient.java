@@ -110,7 +110,8 @@ public class RagCompletionClient {
                 return response.choices().getFirst().message().content().trim();
             } catch (RestClientException | UncheckedIOException exception) {
                 if (reservation != null && exception instanceof RestClientResponseException rejected
-                        && rejected.getStatusCode().is4xxClientError() && rejected.getStatusCode().value() != 408) {
+                        && (rejected.getStatusCode().value() == 429
+                        || (rejected.getStatusCode().is4xxClientError() && rejected.getStatusCode().value() != 408))) {
                     tokenQuota.release(reservation);
                 }
                 if (exception instanceof RestClientResponseException limited

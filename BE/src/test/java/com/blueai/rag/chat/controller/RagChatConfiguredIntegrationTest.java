@@ -313,10 +313,14 @@ class RagChatConfiguredIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.assistantMessage.content")
                         .value("Khách hàng được hoàn tiền trong 7 ngày."))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources[0].documentId")
-                        .value(documentId))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources[0].sourceType")
-                        .value("USER_DOCUMENT"));
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isEmpty());
+
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().documentId()).isEqualTo(documentId);
+        assertThat(storedEvidence.sources().getFirst().sourceType()).isEqualTo("USER_DOCUMENT");
 
         ragStub.verify();
     }
@@ -416,8 +420,13 @@ class RagChatConfiguredIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.assistantMessage.content")
                         .value("Nội dung release đang áp dụng."))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources[0].documentId")
-                        .value(documentId));
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isArray())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.sources").isEmpty());
+
+        var storedEvidence = messageRepository.findAll().stream()
+                .filter(m -> m.getEvidence() != null && !m.getEvidence().sources().isEmpty())
+                .findFirst().orElseThrow().getEvidence();
+        assertThat(storedEvidence.sources().getFirst().documentId()).isEqualTo(documentId);
 
         ragStub.verify();
     }
@@ -440,7 +449,7 @@ class RagChatConfiguredIntegrationTest {
     @Test
     void askCallsConfiguredRetrieverAndLlmAndReturnsVerifiedSource() throws Exception {
         long previousUsageCount = geminiUsageService.report().lifetime().requests();
-        String accessToken = registerAndGetAccessToken();
+        String accessToken = registerAdminAndGetAccessToken("configured-rag@example.com");
         User user = userRepository.findByEmail("configured-rag@example.com").orElseThrow();
         RagDocument document = new RagDocument(
                 user,
@@ -493,7 +502,7 @@ class RagChatConfiguredIntegrationTest {
 
     @Test
     void askRetriesTransientLlmFailureAndReturnsGroundedAnswer() throws Exception {
-        String accessToken = registerAndGetAccessToken();
+        String accessToken = registerAdminAndGetAccessToken("configured-rag@example.com");
         User user = userRepository.findByEmail("configured-rag@example.com").orElseThrow();
         RagDocument document = new RagDocument(
                 user,
@@ -535,7 +544,7 @@ class RagChatConfiguredIntegrationTest {
 
     @Test
     void explicitlyAllowedDemoKnowledgeIsReturnedWithTrustMetadata() throws Exception {
-        String accessToken = registerAndGetAccessToken();
+        String accessToken = registerAdminAndGetAccessToken("configured-rag@example.com");
         String conversationId = createConversation(accessToken);
 
         ragStub.expect(once(), requestTo("http://rag-stub.test/v1/retrieval/search"))

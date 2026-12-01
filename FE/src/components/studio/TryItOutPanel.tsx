@@ -67,14 +67,14 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
   const [context, setContext] = React.useState<StudioPreviewContext>();
   const [message, setMessage] = React.useState('');
   const [isSending, setIsSending] = React.useState(false);
-  const [error, setError] = React.useState('');
+  const [error, setError] = React.useState<{ text: string; rateLimited: boolean } | null>(null);
   const endRef = React.useRef<HTMLDivElement>(null);
   const generation = React.useRef(0);
 
   React.useEffect(() => {
     let active = true;
     void blueAiApi.listConversations().then(value => { if (active) setConversations(value); })
-      .catch(() => { if (active) setError('Không tải được danh sách hội thoại. Bạn vẫn có thể thử kịch bản độc lập.'); });
+      .catch(() => { if (active) setError({ text: 'Không tải được danh sách hội thoại. Bạn vẫn có thể thử kịch bản độc lập.', rateLimited: false }); });
     return () => { active = false; generation.current += 1; };
   }, [botId]);
 
@@ -87,7 +87,7 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
     setItems([welcome]);
     setContext(undefined);
     setMessage('');
-    setError('');
+    setError(null);
     setIsSending(false);
   };
 
@@ -96,16 +96,20 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
     const value = message.trim();
     if (!value || isSending || quota.blocked) return;
     const submitted = message;
+    const history = items
+      .map(item => ({ role: item.role, content: item.text.trim().slice(0, 4000) }))
+      .filter(item => item.content.length > 0)
+      .slice(-20);
 
     setItems(current => [...current, { id: crypto.randomUUID(), role: 'user', text: value }]);
-    setError('');
+    setError(null);
     setIsSending(true);
     const currentGeneration = generation.current;
 
     try {
       const response = await blueAiApi.previewStudioBot(botId, value, context, {
         conversationId: conversationId || undefined,
-        history: items.slice(-20).map(item => ({ role: item.role, content: item.text.slice(0, 4000) })),
+        history,
       });
       if (currentGeneration !== generation.current) return;
       if (response.answerStatus !== 'SAFE_FALLBACK') setMessage(current => current === submitted ? '' : current);
@@ -124,7 +128,9 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
       }]);
     } catch (requestError) {
       if (currentGeneration === generation.current) {
-        setError(chatErrorToMessage(requestError).content);
+        const mapped = chatErrorToMessage(requestError);
+        const rateLimited = mapped.error?.code === 'RAG_RATE_LIMITED' || mapped.error?.code === 'HTTP_429';
+        setError({ text: mapped.content, rateLimited });
       }
     } finally {
       if (currentGeneration === generation.current) setIsSending(false);
@@ -208,7 +214,9 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
 
       <div className="border-t border-white/10 p-4">
         {quota.blocked && <div className="mb-2"><QuotaIndicator seconds={quota.seconds} blocked /></div>}
-        {error && <p role="status" className="mb-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error}</p>}
+        {error && !(quota.blocked && error.rateLimited) && (
+          <p role="status" className="mb-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{error.text}</p>
+        )}
         {context && (
           <div className="mb-3 flex flex-wrap gap-1.5 text-[10px] text-slate-400">
             <span className="font-bold uppercase tracking-wider">Context cho câu tiếp theo</span>

@@ -112,4 +112,23 @@ class OutputLanguageAssessmentTest {
         assertThatThrownBy(() -> ReplyLanguagePolicy.checkedAnswer("Please enable data roaming.", CHINESE))
                 .isInstanceOf(com.blueai.auth.exception.ApiException.class);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "データローミングについて、注意事項確認。",
+            "設定（注意事項確認）をご確認ください。",
+            "「注意事項確認」も有効にしてください。",
+            "注意・確認事項を設定してください。"
+    })
+    void japanesePunctuationAroundKanjiDoesNotCauseFalseMismatch(String text) {
+        var japanese = new ReplyLanguagePolicy.State("ja-JP", false);
+        assertThat(OutputLanguageAssessment.assess(text, japanese, List.of())).isEqualTo(MATCH);
+    }
+
+    @Test
+    void japaneseSentenceBoundaryStillRejectsSubsequentChineseSentence() {
+        var japanese = new ReplyLanguagePolicy.State("ja-JP", false);
+        assertThat(OutputLanguageAssessment.assess("設定を確認してください。请开启数据漫游。", japanese, List.of()))
+                .isEqualTo(MISMATCH);
+    }
 }

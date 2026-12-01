@@ -57,4 +57,20 @@ class ReplyLanguagePolicyTest {
             assertThat(ReplyLanguagePolicy.resolve(message, null, List.of()).explicit()).isFalse();
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"多少钱", "多少钱？", "怎么买", "怎么买？", "怎么用？"})
+    void recognizesShortChineseQueriesWhileKeepingNeutralSlots(String message) {
+        assertThat(ReplyLanguagePolicy.detect(message)).isEqualTo("zh-CN");
+        assertThat(ReplyLanguagePolicy.detect("日本")).isNull();
+        assertThat(ReplyLanguagePolicy.detect("東京")).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"eSIM coverage Japan?", "iPhone compatibility?", "eSIM price?", "eSIM plans?"})
+    void recognizesShortEnglishQueriesWithEsimOrIphoneWhileKeepingDeviceSlotsNeutral(String message) {
+        assertThat(ReplyLanguagePolicy.detect(message)).isEqualTo("en");
+        assertThat(ReplyLanguagePolicy.detect("iPhone 15")).isNull();
+        assertThat(ReplyLanguagePolicy.detect("eSIM 10GB")).isNull();
+    }
 }
