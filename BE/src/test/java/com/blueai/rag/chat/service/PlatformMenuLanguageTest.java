@@ -38,6 +38,7 @@ class PlatformMenuLanguageTest {
         "設定で「Please enable Data Roaming on your phone」を確認してください。",
         "設定で（Turn on This Line and contact support）を確認してください。",
         "設定を確認してください。 Please select (Turn on This Line) now.",
+        "設定で `data roaming` を確認してください。",
         "設定で `Data Roaming` を確認してください。 Hãy mở Cài đặt.",
         "設定で `Data Roaming` を確認してください。请开启数据漫游。"})
     void exactIdentifierExceptionDoesNotHideForeignInstructions(String text) {
