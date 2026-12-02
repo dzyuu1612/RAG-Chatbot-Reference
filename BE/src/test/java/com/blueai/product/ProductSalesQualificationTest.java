@@ -323,6 +323,8 @@ class ProductSalesQualificationTest {
             "동남아 eSIM 10일|Asia|ASIA-10",
             "東南アジアeSIM 10日|Asia|ASIA-10",
             "Gói Châu Á 10 ngày|Asia|ASIA-10",
+            "Gói APAC 7 ngày|Asia|ASIA-10",
+            "APAC 7 days|Asia|ASIA-10",
             "亚洲eSIM 10天|Asia|ASIA-10",
             "아시아 eSIM 10일|Asia|ASIA-10",
             "アジアeSIM 10日|Asia|ASIA-10",
@@ -379,6 +381,28 @@ class ProductSalesQualificationTest {
         assertThat(state.bundleQuery()).isEqualTo("apac b");
         assertThat(state.region()).isNull();
         verify(catalog,never()).adviceSnapshotByRegion(eq("Asia"),any(),any(),any(),any());
+
+        state=null;
+        var matchedWithDays=turn("Gói APAC B 7 ngày");
+        assertThat(matchedWithDays.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("apac b");
+        assertThat(state.region()).isNull();
+
+        when(catalog.adviceSnapshotByBundle(eq("apac 1"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(bundlePlan)));
+        state=null;
+        var matchedNumericBundle=turn("Gói APAC 1 7 ngày");
+        assertThat(matchedNumericBundle.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("apac 1");
+        assertThat(state.region()).isNull();
+
+        when(catalog.adviceSnapshotByBundle(eq("mega"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(bundlePlan)));
+        state=null;
+        var matchedMega=turn("Gói MEGA 7 ngày");
+        assertThat(matchedMega.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("mega");
+        assertThat(state.region()).isNull();
 
         when(catalog.adviceSnapshotByBundle(eq("apac b"),eq(7),any(),any(),any()))
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of()));

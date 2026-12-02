@@ -64,7 +64,7 @@ public class ProductAdvisor {
     private static final Pattern EXPLICIT_APAC_BUNDLE = Pattern.compile("(?<![A-Za-z0-9])(APAC(?:\\s+|-)([A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
     private static final Pattern HYPHEN_APAC_BUNDLE = Pattern.compile("(?<![a-z0-9])(apac-[a-z0-9]{1,4})(?![a-z0-9-])");
     private static final Pattern NAMED_BUNDLE_CODE = Pattern.compile("(?iu)(?<!\\p{L})(?:gói|goi|package|plan)\\s+((?-i:[A-Z]{2,}[A-Z0-9-]*(?:\\s+[A-Z0-9]{1,4})?|[A-Z][A-Za-z0-9-]+\\s+[A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
-    private static final Pattern TRAILING_UNIT_OR_DURATION = Pattern.compile("(?iu)^\\s*(?:ngày|ngay|days?|tuần|tuan|weeks?|tháng|thang|months?|gb|mb|tb|vnd|usd|eur|gbp|cny|jpy|krw)(?!\\p{L})");
+    private static final Pattern TRAILING_UNIT_OR_DURATION = Pattern.compile("(?iu)^\\s*(?:\\d+(?:[.,]\\d+)?\\s*)?(?:ngày|ngay|days?|tuần|tuan|weeks?|tháng|thang|months?|gb|mb|tb|vnd|usd|eur|gbp|cny|jpy|krw)(?!\\p{L})");
     private static final Set<String> NON_BUNDLE_CODES = Set.of(
             "ESIM", "E-SIM", "SIM", "GB", "MB", "TB", "2G", "3G", "4G", "5G",
             "QR", "EID", "SMS", "FUP", "AI", "SKU", "EU", "APAC", "ASEAN",
