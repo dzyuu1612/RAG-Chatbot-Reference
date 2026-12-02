@@ -33,7 +33,7 @@ public class ProductHybridExtractor {
     private static final Logger LOG = LoggerFactory.getLogger(ProductHybridExtractor.class);
 
     private static final int MAX_HISTORY_TURNS = 6;
-    private static final int MAX_OUTPUT_TOKENS = 512;
+    private static final int MAX_OUTPUT_TOKENS = 1024;
     private static final double MIN_CONFIDENCE = 0.70;
     private static final int MIN_DAYS = 1;
     private static final int MAX_DAYS = 3650;

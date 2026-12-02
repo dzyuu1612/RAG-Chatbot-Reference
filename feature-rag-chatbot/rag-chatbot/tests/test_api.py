@@ -582,7 +582,17 @@ class RagApiTest(unittest.TestCase):
         with patch.object(completion_service, "ChatGoogleGenerativeAI", return_value=fake) as factory:
             runtime_module.RagRuntime().complete(schemas.ChatCompletionRequest(messages=[schemas.ChatMessage(role="user", content="test")]))
         self.assertEqual(1, factory.call_args.kwargs["max_retries"])
-        self.assertEqual(12, factory.call_args.kwargs["timeout"])
+        self.assertEqual(30, factory.call_args.kwargs["timeout"])
+
+    def test_completion_timeout_defaults_to_30_and_clamps_to_bounds(self):
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(30, config._completion_timeout_seconds())
+        with patch.dict("os.environ", {"GEMINI_COMPLETION_TIMEOUT_SECONDS": "42"}):
+            self.assertEqual(42, config._completion_timeout_seconds())
+        with patch.dict("os.environ", {"GEMINI_COMPLETION_TIMEOUT_SECONDS": "1"}):
+            self.assertEqual(5, config._completion_timeout_seconds())
+        with patch.dict("os.environ", {"GEMINI_COMPLETION_TIMEOUT_SECONDS": "999"}):
+            self.assertEqual(120, config._completion_timeout_seconds())
 
     def test_model_list_deduplicates_and_bounds_provider_attempts(self):
         with patch.dict("os.environ", {"GEMINI_CHAT_MODEL": "primary", "GEMINI_CHAT_FALLBACK_MODELS": "primary, backup, third"}):

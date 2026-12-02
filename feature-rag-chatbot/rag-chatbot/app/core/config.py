@@ -10,6 +10,7 @@ load_dotenv(PROJECT_DIR / ".env", override=True)
 
 DEFAULT_CHAT_MODEL = "gemini-3.5-flash"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
+DEFAULT_COMPLETION_TIMEOUT_SECONDS = 30
 INDEX_METADATA_FILENAME = "index_meta.json"
 
 
@@ -33,12 +34,21 @@ def _embedding_model() -> str:
     return os.getenv("GEMINI_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL)
 
 
+def _completion_timeout_seconds() -> int:
+    return _int_env(
+        "GEMINI_COMPLETION_TIMEOUT_SECONDS",
+        DEFAULT_COMPLETION_TIMEOUT_SECONDS,
+        5,
+        120,
+    )
+
+
 def _chat_models() -> list[str]:
     primary = os.getenv("GEMINI_CHAT_MODEL", DEFAULT_CHAT_MODEL).strip()
     fallbacks = os.getenv("GEMINI_CHAT_FALLBACK_MODELS", "gemini-3.6-flash")
     configured = [primary, *(item.strip() for item in fallbacks.split(","))]
-    # At most two 12-second provider attempts fit inside Java's 30-second read
-    # timeout. Java owns request retries; nesting SDK retries would multiply cost.
+    # 30s default provider timeout fits within Java's 45s read timeout.
+    # Java owns request retries; nesting SDK retries would multiply cost.
     return list(dict.fromkeys(model for model in configured if model))[:2]
 
 
