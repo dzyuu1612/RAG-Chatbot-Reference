@@ -3,6 +3,7 @@ package com.blueai.rag.chat.service;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.system.service.GeminiUsageService;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.beans.factory.annotation.Value;
 import org.slf4j.Logger;
@@ -24,6 +25,8 @@ import java.util.List;
 public class RagCompletionClient {
 
     private static final Logger LOG = LoggerFactory.getLogger(RagCompletionClient.class);
+    private static final int MIN_JSON_OUTPUT_TOKENS = 1;
+    private static final int MAX_JSON_OUTPUT_TOKENS = 8192;
 
     private final RagChatProperties properties;
     private final RagRestClientFactory restClientFactory;
@@ -49,6 +52,19 @@ public class RagCompletionClient {
     }
 
     public String complete(List<LlmChatMessage> messages) {
+        return executeCompletion(messages, 0.2, null, null);
+    }
+
+    public String completeJson(List<LlmChatMessage> messages, int maxOutputTokens) {
+        int bounded = Math.max(MIN_JSON_OUTPUT_TOKENS, Math.min(MAX_JSON_OUTPUT_TOKENS, maxOutputTokens));
+        if (tokenQuota != null) {
+            bounded = Math.max(MIN_JSON_OUTPUT_TOKENS, Math.min(bounded, tokenQuota.maxOutputTokens()));
+        }
+        return executeCompletion(messages, 0.0, bounded, new ResponseFormat("json_object"));
+    }
+
+    private String executeCompletion(List<LlmChatMessage> messages, double temperature,
+                                     Integer explicitMaxTokens, ResponseFormat responseFormat) {
         if (!properties.isLlmConfigured()) {
             throw new ApiException(
                     HttpStatus.SERVICE_UNAVAILABLE,
@@ -57,12 +73,17 @@ public class RagCompletionClient {
             );
         }
 
+        int quotaOutputBound = tokenQuota == null ? 0
+                : (explicitMaxTokens != null ? explicitMaxTokens : tokenQuota.maxOutputTokens());
         var reservation = tokenQuota == null ? null : tokenQuota.reserve(com.blueai.quota.AiUsageActor.operationKind(),
                 com.blueai.quota.AiTokenQuotaService.inputBound(messages.stream()
                         .map(message -> message.role() + ":" + message.content()).collect(java.util.stream.Collectors.joining("\n"))),
-                tokenQuota.maxOutputTokens());
+                quotaOutputBound);
         // An ambiguous provider timeout must not silently replay potentially paid work.
         int maxAttempts = reservation == null ? properties.getLlmMaxAttempts() : 1;
+        Integer requestMaxTokens = explicitMaxTokens != null
+                ? explicitMaxTokens
+                : (reservation == null ? null : tokenQuota.maxOutputTokens());
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
@@ -79,9 +100,10 @@ public class RagCompletionClient {
                 LlmResponse response = client
                     .post()
                     .uri(properties.getLlmChatPath())
-                    .body(new LlmRequest(properties.getLlmModel(), messages, 0.2,
-                            reservation == null ? null : tokenQuota.maxOutputTokens(),
-                            reservation == null ? null : reservation.id()))
+                    .body(new LlmRequest(properties.getLlmModel(), messages, temperature,
+                            requestMaxTokens,
+                            reservation == null ? null : reservation.id(),
+                            responseFormat))
                     .retrieve()
                     .body(LlmResponse.class);
 
@@ -194,7 +216,11 @@ public class RagCompletionClient {
 
     private record LlmRequest(String model, List<LlmChatMessage> messages, double temperature,
                               @JsonProperty("max_tokens") Integer maxTokens,
-                              @JsonProperty("operation_id") String operationId) {
+                              @JsonProperty("operation_id") String operationId,
+                              @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty("response_format") ResponseFormat responseFormat) {
+    }
+
+    private record ResponseFormat(String type) {
     }
 
     private record LlmResponse(String model, List<LlmChoice> choices, LlmUsage usage) {
