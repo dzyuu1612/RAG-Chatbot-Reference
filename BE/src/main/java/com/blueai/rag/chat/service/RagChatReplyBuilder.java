@@ -4,6 +4,7 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.UserRole;
 import com.blueai.product.ProductAdvisor;
 import com.blueai.product.ProductConversationState;
+import com.blueai.product.ProductFacts;
 import com.blueai.quota.AiTokenQuotaService;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.chat.dto.ConversationContextSourceResponse;
@@ -37,6 +38,8 @@ import org.springframework.web.client.RestClientResponseException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -204,6 +207,197 @@ final class RagChatReplyBuilder {
         return new RagChatService.WidgetCoreReply(
                 composer().compose(messages, language, sources), productSnapshot.continuation());
     }
+
+    OrderSelectionResult composeOrderSelectionHandoff(
+            String ownerId,
+            String question,
+            ResolvedConversationContext context,
+            ProductAdvisor.Grounding product,
+            CustomizationInput customization,
+            String assistantName,
+            String customInstructions,
+            ReplyLanguagePolicy.State language) {
+        ProductFacts selected = product.selectedProduct().orElseThrow();
+        List<RetrievedChunk> chunks = safeRetrieveChunks(ownerId, orderSelectionRetrievalQuery(question, language), null);
+        List<RagSourceResponse> sources = new ArrayList<>(product.sources());
+        sources.addAll(toVerifiedSources(ownerId, chunks));
+        List<LlmChatMessage> messages = new ArrayList<>();
+        messages.add(new LlmChatMessage(
+                "system",
+                buildSystemPrompt(
+                        context.memories(),
+                        context.conversationSummary(),
+                        sources,
+                        context.relatedContexts(),
+                        context.contextRecall(),
+                        customization,
+                        assistantName,
+                        customInstructions)
+                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language))
+                        + ReplyLanguagePolicy.instruction(language)));
+        for (ConversationHistoryMessage message : context.recentHistory()) {
+            messages.add(new LlmChatMessage(
+                    message.role() == MessageRole.USER ? "user" : "assistant",
+                    message.content()));
+        }
+        messages.add(new LlmChatMessage("user", question));
+        return composeOrderSelectionReply(messages, selected, product, sources, language);
+    }
+
+    RagChatService.WidgetCoreReply composeWidgetOrderSelectionHandoff(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductAdvisor.Grounding product) {
+        ProductFacts selected = product.selectedProduct().orElseThrow();
+        List<String> allowed = snapshot.publicDocumentIds().stream()
+                .filter(id -> findReadyKnowledgeDocument(snapshot.ownerId(), id).isPresent())
+                .toList();
+        if (allowed.isEmpty()) {
+            return deterministicOrderSelectionWidgetReply(product, language);
+        }
+        List<RetrievedChunk> chunks = safeRetrieveChunks(
+                snapshot.ownerId(), orderSelectionRetrievalQuery(question, language), allowed);
+        List<RagSourceResponse> kbSources = new ArrayList<>();
+        for (RetrievedChunk chunk : chunks) {
+            if (!allowed.contains(chunk.documentId()) || chunk.chunkId() == null || chunk.content() == null) {
+                continue;
+            }
+            findReadyKnowledgeDocument(snapshot.ownerId(), chunk.documentId())
+                    .ifPresent(document -> kbSources.add(toSource(document, chunk)));
+        }
+        if (kbSources.isEmpty()) {
+            return deterministicOrderSelectionWidgetReply(product, language);
+        }
+        List<RagSourceResponse> sources = new ArrayList<>(product.sources());
+        sources.addAll(kbSources);
+        CustomizationInput customization = (snapshot.customization() == null
+                ? CustomizationInput.defaults()
+                : snapshot.customization()).withDefaults();
+        List<LlmChatMessage> messages = new ArrayList<>();
+        messages.add(new LlmChatMessage(
+                "system",
+                buildSystemPrompt(
+                        List.of(), null, sources, List.of(), false,
+                        customization, snapshot.name(), snapshot.customInstructions())
+                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language))
+                        + ReplyLanguagePolicy.instruction(language)));
+        if (history != null) {
+            history.stream()
+                    .filter(item -> "user".equals(item.role()) || "assistant".equals(item.role()))
+                    .skip(Math.max(0, history.size() - 20))
+                    .forEach(item -> messages.add(new LlmChatMessage(item.role(), shorten(item.content(), 2000))));
+        }
+        messages.add(new LlmChatMessage("user", question));
+        OrderSelectionResult composed = composeOrderSelectionReply(messages, selected, product, sources, language);
+        return new RagChatService.WidgetCoreReply(composed.reply(), product.continuation());
+    }
+
+    private RagChatService.WidgetCoreReply deterministicOrderSelectionWidgetReply(
+            ProductAdvisor.Grounding product, ReplyLanguagePolicy.State language) {
+        return new RagChatService.WidgetCoreReply(
+                GroundedReplyComposer.Reply.answered(product.orderSelectionFallbackReply(language).orElseThrow()),
+                product.continuation());
+    }
+
+    private List<RetrievedChunk> safeRetrieveChunks(String ownerId, String query, List<String> allowedDocumentIds) {
+        try {
+            return retrieve(ownerId, query, allowedDocumentIds);
+        } catch (ApiException exception) {
+            if (isAiOrQuotaException(exception)) {
+                throw exception;
+            }
+            return List.of();
+        }
+    }
+
+    private OrderSelectionResult composeOrderSelectionReply(
+            List<LlmChatMessage> messages,
+            ProductFacts selected,
+            ProductAdvisor.Grounding product,
+            List<RagSourceResponse> sources,
+            ReplyLanguagePolicy.State language) {
+        GroundedReplyComposer.Reply reply;
+        try {
+            reply = composer().compose(messages, language, sources);
+        } catch (ApiException exception) {
+            if (isAiOrQuotaException(exception)) {
+                throw exception;
+            }
+            reply = null;
+        } catch (RuntimeException exception) {
+            reply = null;
+        }
+        boolean sandbox = isSandbox(selected);
+        boolean missingContract = reply == null
+                || reply.fallback()
+                || reply.text() == null
+                || !reply.text().contains(selected.sku())
+                || (sandbox && !reply.text().toUpperCase(Locale.ROOT).contains("SANDBOX"));
+        if (missingContract) {
+            GroundedReplyComposer.Reply fallbackReply = GroundedReplyComposer.Reply.answered(
+                    product.orderSelectionFallbackReply(language).orElseThrow());
+            return new OrderSelectionResult(fallbackReply, product.sources());
+        }
+        return new OrderSelectionResult(reply, sources);
+    }
+
+    private static boolean isAiOrQuotaException(ApiException exception) {
+        return exception.getStatus() == HttpStatus.TOO_MANY_REQUESTS
+                || (exception.getCode() != null && exception.getCode().startsWith("AI_"));
+    }
+
+    private static boolean isSandbox(ProductFacts selected) {
+        return selected.provenance() != null && "SANDBOX".equals(selected.provenance().environment());
+    }
+
+    static String orderSelectionRetrievalQuery(String question, ReplyLanguagePolicy.State language) {
+        String base = question == null ? "" : question.trim();
+        String code = language == null ? "vi" : language.code();
+        String enrichment = switch (code) {
+            case "en" -> "sales consultation checkout purchase payment eSIM EID device compatibility *#06#";
+            case "zh-CN" -> "购买下单流程 付款方式 eSIM 手机兼容性 EID *#06#";
+            case "ko-KR" -> "구매 주문 결제 절차 eSIM 단말 호환성 EID *#06#";
+            case "ja-JP" -> "購入 注文 支払い手順 eSIM 端末互換性 EID *#06#";
+            default -> "quy trình tư vấn bán hàng đặt mua thanh toán kiểm tra tương thích eSIM EID *#06#";
+        };
+        return base.isEmpty() ? enrichment : base + " " + enrichment;
+    }
+
+    private String buildOrderSelectionLockDirective(ProductFacts selected, Map<String, String> vars) {
+        boolean sandbox = isSandbox(selected);
+        String rawPrice = selected.sellingPrice() == null
+                ? "unknown"
+                : selected.sellingPrice().stripTrailingZeros().toPlainString()
+                        + (selected.currencyCode() == null ? "" : " " + selected.currencyCode());
+        StringBuilder directive = new StringBuilder("\nSELECTED_PRODUCT_CHECKOUT_LOCK:\n");
+        directive.append("The customer has selected ONE verified product for checkout/ordering. Treat these catalogue facts as immutable ground truth:\n")
+                .append("- Verified SKU: ").append(selected.sku()).append('\n')
+                .append("- Plan name: ").append(vars.getOrDefault("selected_plan_name", selected.name()))
+                .append(" (catalogue name: ").append(selected.name()).append(")\n")
+                .append("- Coverage: ").append(vars.getOrDefault("selected_coverage", String.join(", ", selected.countryCodes()))).append('\n')
+                .append("- Validity: ").append(vars.getOrDefault("selected_days", String.valueOf(selected.validityDays()))).append('\n')
+                .append("- Data allowance: ").append(vars.getOrDefault("selected_data", "")).append('\n')
+                .append("- Verified price: ").append(vars.getOrDefault("selected_price", rawPrice))
+                .append(" (exact: ").append(rawPrice).append(")\n")
+                .append("- Environment status: ").append(sandbox ? "SANDBOX" : "PRODUCTION").append('\n');
+        directive.append("""
+                Mandatory checkout rules:
+                1. Include the exact verified SKU and verified price above in your reply. Use ONLY this verified SKU and price; strictly ignore any older, conflicting prices, or DEMO/TEST products mentioned inside retrieved KB documents.
+                2. Do not switch to another plan or present a multi-option menu unless the customer asks to change plans.
+                3. Follow the retrieved KB sales/checkout SOP: confirm the selected plan details, remind the customer to verify eSIM/EID compatibility and unlocked device status if covered in KB, and guide how to proceed with ordering/payment or contact customer support.
+                4. NEVER claim an order has been created, payment has been recorded, stock has been reserved, or an eSIM QR code has been issued.
+                """);
+        if (sandbox) {
+            directive.append("5. SANDBOX WARNING REQUIRED: This product comes from SANDBOX data, NOT a verified production quote. You MUST include the word SANDBOX and explicitly warn the customer that this is SANDBOX data and not a verified production quote.\n");
+        } else {
+            directive.append("5. Still never claim an order has been created, payment recorded, stock reserved, or QR code issued.\n");
+        }
+        return directive.toString();
+    }
+
+    record OrderSelectionResult(GroundedReplyComposer.Reply reply, List<RagSourceResponse> sources) {}
 
     RagAnswerResponse saveAnswer(
             Conversation conversation,

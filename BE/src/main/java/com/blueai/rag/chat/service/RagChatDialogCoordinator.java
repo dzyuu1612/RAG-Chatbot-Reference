@@ -146,11 +146,37 @@ final class RagChatDialogCoordinator {
             PreviewContext supplied,
             String question,
             ResolvedConversationContext base) {
+        return evaluateDialogInternal(ownerId, conversation, snapshot, supplied, question, base, Map.of());
+    }
+
+    DialogEvaluation evaluateOrderSelectionDialog(
+            String ownerId,
+            Conversation conversation,
+            BotSnapshot snapshot,
+            PreviewContext supplied,
+            String question,
+            ResolvedConversationContext base,
+            Map<String, String> productVariables) {
+        return evaluateDialogInternal(ownerId, conversation, snapshot, supplied, question, base, productVariables);
+    }
+
+    boolean isOrderCheckoutHandled(BotSnapshot snapshot, RuntimeResponse dialogResponse) {
+        return dialogRuntimeService.isOrderCheckoutResponse(snapshot, dialogResponse);
+    }
+
+    private DialogEvaluation evaluateDialogInternal(
+            String ownerId,
+            Conversation conversation,
+            BotSnapshot snapshot,
+            PreviewContext supplied,
+            String question,
+            ResolvedConversationContext base,
+            Map<String, String> productVariables) {
         DialogContextBridge bridge = new DialogContextBridge();
         BotSnapshot localizedSnapshot =
                 bilingualReplies.dialogSnapshot(snapshot, resolveLanguage(question, supplied, base));
         RuntimeResponse result = dialogRuntimeService.evaluate(
-                localizedSnapshot, supplied, question, bridge.suggestions(snapshot, base));
+                localizedSnapshot, supplied, question, bridge.suggestions(snapshot, base), productVariables);
         // Initial questions often omit the entity's technical name (e.g. "location").
         // Resolve that slot only after Dialog requests it. Never alter the KB retrieval query.
         boolean maySuggest = conversation != null
@@ -165,7 +191,7 @@ final class RagChatDialogCoordinator {
                 ownerId, conversation, question + " " + result.context().pendingEntity());
         return new DialogEvaluation(
                 dialogRuntimeService.evaluate(
-                        localizedSnapshot, supplied, question, bridge.suggestions(snapshot, targeted)),
+                        localizedSnapshot, supplied, question, bridge.suggestions(snapshot, targeted), productVariables),
                 targeted);
     }
 
