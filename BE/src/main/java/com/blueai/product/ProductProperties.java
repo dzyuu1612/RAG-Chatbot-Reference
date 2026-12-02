@@ -9,6 +9,9 @@ public class ProductProperties {
     private String apiKey = "";
     private Duration timeout = Duration.ofSeconds(30);
     private Duration maxAge = Duration.ofMinutes(30);
+    private int syncRetryAttempts = 3;
+    private Duration syncRetryDelay = Duration.ofSeconds(90);
+    private boolean hybridExtractorEnabled;
     private String sourceEnvironment = "AUTO";
     private boolean productionApproved;
     private boolean requireVerifiedCatalog;
@@ -23,6 +26,12 @@ public class ProductProperties {
     public boolean configured() { return apiKey != null && !apiKey.isBlank(); }
     public Duration getMaxAge() { return maxAge; }
     public void setMaxAge(Duration value) { maxAge = value; }
+    public int getSyncRetryAttempts() { return syncRetryAttempts; }
+    public void setSyncRetryAttempts(int value) { syncRetryAttempts = value; }
+    public Duration getSyncRetryDelay() { return syncRetryDelay; }
+    public void setSyncRetryDelay(Duration value) { syncRetryDelay = value; }
+    public boolean isHybridExtractorEnabled() { return hybridExtractorEnabled; }
+    public void setHybridExtractorEnabled(boolean value) { hybridExtractorEnabled = value; }
     public String getSourceEnvironment() { return sourceEnvironment; }
     public void setSourceEnvironment(String value) { sourceEnvironment = value; }
     public boolean isRequireVerifiedCatalog() { return requireVerifiedCatalog; }

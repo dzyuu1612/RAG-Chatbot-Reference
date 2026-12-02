@@ -18,15 +18,25 @@ public record ProductConversationState(
         @Size(max=160) String selectedSku,boolean selectionInvalid,
         @Size(max=6) List<@Size(max=160) String> displayedSkus,
         @Valid ProductSalesRequirements requirements,
-        @Valid ProductSalesFlow flow
+        @Valid ProductSalesFlow flow,
+        @Size(max=64) String region,
+        @Size(max=64) String bundleQuery
 ) {
+    public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
+            boolean calendarMonth,boolean requiresDuration,boolean durationAmbiguous,boolean invalidDates,
+            String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
+            ProductDataRequirement data,boolean dataPending,String selectedSku,boolean selectionInvalid,List<String> displayedSkus,
+            ProductSalesRequirements requirements,ProductSalesFlow flow) {
+        this(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,departureDate,returnDate,
+                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,flow,null,null);
+    }
     public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
             boolean calendarMonth,boolean requiresDuration,boolean durationAmbiguous,boolean invalidDates,
             String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
             ProductDataRequirement data,boolean dataPending,String selectedSku,boolean selectionInvalid,List<String> displayedSkus,
             ProductSalesRequirements requirements) {
         this(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,departureDate,returnDate,
-                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,null);
+                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,null,null,null);
     }
     /** Compatibility for existing saved sessions and callers; new constraints are additive. */
     public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
@@ -34,7 +44,7 @@ public record ProductConversationState(
             String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
             ProductDataRequirement data,boolean dataPending,String selectedSku,boolean selectionInvalid,List<String> displayedSkus) {
         this(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,departureDate,returnDate,
-                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,null);
+                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,null,null,null,null);
     }
     public ProductConversationState {
         countries=countries==null?Set.of():Set.copyOf(countries);
@@ -43,10 +53,14 @@ public record ProductConversationState(
     }
     public ProductConversationState withDisplayedSkus(List<String> skus) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements,flow);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements,flow,region,bundleQuery);
     }
     public ProductConversationState withFlow(ProductSalesFlow value) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,value);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,value,region,bundleQuery);
+    }
+    public ProductConversationState withRegionAndBundle(String region, String bundleQuery) {
+        return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery);
     }
 }
