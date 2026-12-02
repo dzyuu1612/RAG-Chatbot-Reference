@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.*;
@@ -37,6 +38,7 @@ class SalesAdviceIntegrationTest {
     @Autowired BotStudioService studio;
     @Autowired BotRuntimeService runtime;
     @Autowired RagChatService chat;
+    @Autowired(required=false) ProductHybridExtractor hybridExtractor;
     @MockitoBean BluecomProductClient upstream;
     @MockitoBean RagCompletionClient completion;
     @MockitoBean RagRestClientFactory retrieval;
@@ -161,5 +163,78 @@ class SalesAdviceIntegrationTest {
         var reply=runtime.message(session.sessionId(),session.accessToken(),new RuntimeMessageRequest(UUID.randomUUID().toString(),"Tư vấn eSIM Mỹ 30 ngày"),"127.12.1.1");
         assertThat(reply.result().message()).doesNotContain("data_usage","Plans in the synchronized catalogue","Các gói trong bản danh mục");
         verifyNoInteractions(upstream,completion,retrieval);
+    }
+
+    @Test void regionalAsiaAndGlobalQueriesAreConsistentAcrossChatPreviewAndWidget()throws Exception {
+        var asia=plan("ASIA-10","JP,KR,SG",10,5,"180000","4G").put("regional","Asia");
+        var global=plan("GLOBAL-7","JP,US,FR",7,3,"220000","5G").put("regional","Global");
+        var jp=plan("JP-7","JP",7,3,"86000","4G");
+        sync(List.of(asia,global,jp));
+
+        User owner=users.saveAndFlush(new User(UUID.randomUUID()+"@example.test","unused","Regional audit",UserRole.ADMIN));
+        var config=bot(owner,true);String address="127.14."+Math.floorMod(owner.getId().hashCode(),200)+".2";
+        var session=runtime.createSession(config.bot().publicKey(),address);
+        var conversation=conversations.saveAndFlush(new Conversation(owner,"Regional audit"));PreviewContext preview=null;
+
+        String[] questions={"Tư vấn eSIM Nhật Bản 7 ngày","Gói Đông Nam Á 10 ngày","Global eSIM 7 days","Gói Châu Âu 7 ngày"};
+        for(int i=0;i<questions.length;i++) {
+            String q=questions[i];
+            var a=chat.ask(owner.getId(),conversation.getId(),new AskQuestionRequest(q));
+            var p=studio.preview(owner.getId(),config.bot().id(),new PreviewRequest(q,preview));
+            preview=mapper.readValue(mapper.writeValueAsString(p.context()),PreviewContext.class);
+            var req=new RuntimeMessageRequest(UUID.randomUUID().toString(),q);
+            var w=runtime.message(session.sessionId(),session.accessToken(),req,address);
+            assertThat(runtime.message(session.sessionId(),session.accessToken(),req,address)).isEqualTo(w);
+
+            String expectedStatus=i==3?"NEEDS_DETAILS":"ANSWERED";
+            assertThat(a.assistantMessage().answerStatus().name()).isEqualTo(expectedStatus);
+            assertThat(p.answerStatus().name()).isEqualTo(expectedStatus);
+            assertThat(w.result().answerStatus().name()).isEqualTo(expectedStatus);
+
+            List<String> replies=List.of(a.assistantMessage().content(),p.message(),w.result().message());
+            if(i==0) {
+                assertThat(replies).allSatisfy(t->assertThat(t).contains("JP-7"));
+            } else if(i==1) {
+                assertThat(replies).allSatisfy(t->assertThat(t).contains("ASIA-10").doesNotContain("JP-7"));
+                assertThat(a.sources()).extracting(s->s.documentId()).containsExactly("product:ASIA-10");
+            } else if(i==2) {
+                assertThat(replies).allSatisfy(t->assertThat(t).contains("GLOBAL-7").doesNotContain("ASIA-10","JP-7"));
+                assertThat(a.sources()).extracting(s->s.documentId()).containsExactly("product:GLOBAL-7");
+            } else {
+                assertThat(replies).allSatisfy(t->assertThat(t).doesNotContain("JP-7","ASIA-10","GLOBAL-7"));
+            }
+        }
+        verifyNoInteractions(completion,retrieval);verifyNoInteractions(upstream);
+    }
+
+    @Test void hybridFallbackWhenEnabledUsesRealSqlCatalogueAcrossChatPreviewAndWidget()throws Exception {
+        assertThat(hybridExtractor).isNotNull();
+        sync(List.of(plan("JP-7","JP",7,3,"86000","5G"),plan("KR-15","KR",15,5,"150000","4G")));
+        User owner=users.saveAndFlush(new User(UUID.randomUUID()+"@example.test","unused","Hybrid audit",UserRole.ADMIN));
+        var config=bot(owner,true);String address="127.15."+Math.floorMod(owner.getId().hashCode(),200)+".2";
+        var session=runtime.createSession(config.bot().publicKey(),address);
+        var conversation=conversations.saveAndFlush(new Conversation(owner,"Hybrid audit"));
+
+        when(completion.completeJson(anyList(),anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":["5G"],"top_up_required":null,"confidence":0.95}
+                """);
+        try {
+            ReflectionTestUtils.setField(hybridExtractor,"enabled",true);
+            String q="I'm flying to Tokyo for a week with 5G";
+            var a=chat.ask(owner.getId(),conversation.getId(),new AskQuestionRequest(q));
+            var p=studio.preview(owner.getId(),config.bot().id(),new PreviewRequest(q,null));
+            var w=runtime.message(session.sessionId(),session.accessToken(),new RuntimeMessageRequest(UUID.randomUUID().toString(),q),address);
+
+            assertThat(a.assistantMessage().answerStatus().name()).isEqualTo("ANSWERED");
+            assertThat(p.answerStatus().name()).isEqualTo("ANSWERED");
+            assertThat(w.result().answerStatus().name()).isEqualTo("ANSWERED");
+            assertThat(List.of(a.assistantMessage().content(),p.message(),w.result().message()))
+                    .allSatisfy(t->assertThat(t).contains("JP-7","86,000 VND").doesNotContain("KR-15"));
+            assertThat(a.sources()).extracting(s->s.documentId()).containsExactly("product:JP-7");
+            verify(completion,times(3)).completeJson(anyList(),anyInt());
+            verifyNoInteractions(retrieval);
+        } finally {
+            ReflectionTestUtils.setField(hybridExtractor,"enabled",false);
+        }
     }
 }
