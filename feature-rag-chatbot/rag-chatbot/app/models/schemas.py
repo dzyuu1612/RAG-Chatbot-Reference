@@ -35,12 +35,17 @@ class ChatMessage(BaseModel):
     content: str = Field(min_length=1)
 
 
+class ResponseFormat(BaseModel):
+    type: Literal["text", "json_object"] = "text"
+
+
 class ChatCompletionRequest(BaseModel):
     model: str | None = None
     messages: list[ChatMessage] = Field(min_length=1)
     temperature: float = Field(default=0.2, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=1, le=8192)
     operation_id: str | None = Field(default=None, max_length=36)
+    response_format: ResponseFormat | None = None
 
 
 class CompletionChoice(BaseModel):

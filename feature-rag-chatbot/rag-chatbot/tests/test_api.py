@@ -596,6 +596,34 @@ class RagApiTest(unittest.TestCase):
                 runtime_module.RagRuntime().complete(schemas.ChatCompletionRequest(messages=[schemas.ChatMessage(role="user", content="test")]))
         self.assertEqual(1, factory.call_count)
 
+    def test_default_chat_models_use_gemini_3_5_flash_and_3_6_fallback(self):
+        self.assertEqual("gemini-3.5-flash", config.DEFAULT_CHAT_MODEL)
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(["gemini-3.5-flash", "gemini-3.6-flash"], config._chat_models())
+
+    def test_completion_json_mode_sets_response_mime_type_and_preserves_text_default(self):
+        self.assertIn("response_mime_type", completion_service.ChatGoogleGenerativeAI.model_fields)
+        fake = unittest.mock.Mock()
+        fake.invoke.return_value = AIMessage(content='{"intent": "FAQ"}')
+        with patch.object(completion_service, "ChatGoogleGenerativeAI", return_value=fake) as factory:
+            json_request = schemas.ChatCompletionRequest(
+                messages=[schemas.ChatMessage(role="user", content="test")],
+                response_format=schemas.ResponseFormat(type="json_object"),
+            )
+            response = runtime_module.RagRuntime().complete(json_request)
+        self.assertEqual('{"intent": "FAQ"}', response.choices[0].message.content)
+        self.assertEqual("application/json", factory.call_args.kwargs["response_mime_type"])
+
+        for response_format in (None, schemas.ResponseFormat(type="text"), schemas.ResponseFormat()):
+            with self.subTest(response_format=response_format), \
+                    patch.object(completion_service, "ChatGoogleGenerativeAI", return_value=fake) as factory:
+                request = schemas.ChatCompletionRequest(
+                    messages=[schemas.ChatMessage(role="user", content="test")],
+                    response_format=response_format,
+                )
+                runtime_module.RagRuntime().complete(request)
+                self.assertNotIn("response_mime_type", factory.call_args.kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()
