@@ -484,4 +484,29 @@ class ProductSalesQualificationTest {
         assertThat(supportActive.status()).isEqualTo(ProductAdvisor.Status.NONE);
         assertThat(supportActive.continuation()).isEqualTo(priorTwState);
     }
+
+    @Test void uncataloguedNamedBundleDoesNotInvokeHybridToReinjectPriorCountry()throws Exception {
+        ProductHybridExtractor mockExtractor=mock(ProductHybridExtractor.class);
+        when(mockExtractor.isEnabled()).thenReturn(true);
+        ProductAdvisor hybridAdvisor=new ProductAdvisor(catalog,mapper);
+        hybridAdvisor.setHybridExtractor(mockExtractor);
+
+        ProductFacts jp7=new ProductFacts("JP-7","Japan 7d",Set.of("JP"),7,null,BigDecimal.valueOf(86000),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        when(catalog.adviceSnapshot(eq(Set.of("JP")),eq(7),any(),any())).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(jp7)));
+        when(catalog.adviceSnapshotByBundle(eq("apac b"),any(),any(),any(),any())).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of()));
+
+        String firstQ="Mình dùng máy Unlock đi nhật 7 ngày thì chọn gói nào";
+        var first=hybridAdvisor.grounding(firstQ,List.of(),false,null);
+        assertThat(first.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(first.facts()).extracting(ProductFacts::sku).containsExactly("JP-7");
+        verify(mockExtractor,never()).extract(any(),any(),any());
+
+        List<LlmChatMessage> history=List.of(new LlmChatMessage("user",firstQ),new LlmChatMessage("assistant","JP-7"));
+        var second=hybridAdvisor.grounding("Gói APAC B có gói 7 ngày không",history,false,first.continuation());
+        assertThat(second.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(second.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        assertThat(second.facts()).isEmpty();
+        verify(mockExtractor,never()).extract(any(),any(),any());
+    }
 }
