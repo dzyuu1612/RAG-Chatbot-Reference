@@ -32,6 +32,9 @@ public class DialogRuntimeService {
     private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final double INTENT_THRESHOLD = 0.42;
     private static final int MAX_AUTOMATIC_STEPS = 20;
+    private static final Pattern ORDER_CHECKOUT_INTENT = Pattern.compile(
+            "(?i).*(?:order|checkout|purchase|buy_confirm|chot_don|dat_mua|dat_hang|mua_hang|xac_nhan_don).*"
+    );
 
     public DialogRuntimeService() {
     }
@@ -54,6 +57,18 @@ public class DialogRuntimeService {
 
     public RuntimeResponse evaluate(BotSnapshot snapshot, PreviewContext suppliedContext, String message,
                                     Map<String, DialogContextBridge.Suggestion> suggestions) {
+        return evaluate(snapshot, suppliedContext, message, suggestions, Map.of());
+    }
+
+    public RuntimeResponse evaluate(
+            BotSnapshot snapshot,
+            PreviewContext suppliedContext,
+            String message,
+            Map<String, DialogContextBridge.Suggestion> suggestions,
+            Map<String, String> systemVariables
+    ) {
+        Map<String, DialogContextBridge.Suggestion> safeSuggestions = suggestions == null ? Map.of() : suggestions;
+        Map<String, String> safeSystemVariables = systemVariables == null ? Map.of() : systemVariables;
         if (!snapshot.isDialogEnabled()) {
             return new RuntimeResponse((snapshot.customization() == null
                     ? CustomizationInput.defaults() : snapshot.customization().withDefaults()).fallbackMessage(),
@@ -75,7 +90,7 @@ public class DialogRuntimeService {
 
         String suggested = current.pendingEntity() == null ? null : current.suggestedVariables().get(current.pendingEntity());
         DialogNodeInput suggestionNode = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
-        DialogContextBridge.Suggestion liveSuggestion = current.pendingEntity() == null ? null : suggestions.get(current.pendingEntity());
+        DialogContextBridge.Suggestion liveSuggestion = current.pendingEntity() == null ? null : safeSuggestions.get(current.pendingEntity());
         if (suggested != null && (suggestionNode == null
                 || suggestionNode.contextReusePolicy() != DialogContextReusePolicy.CONFIRMED_ONLY
                 || !isCanonicalValue(snapshot, current.pendingEntity(), suggested)
@@ -92,7 +107,9 @@ public class DialogRuntimeService {
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
         if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다").contains(normalizedMessage)) {
             DialogNodeInput waiting = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
-            return new RuntimeResponse(missingEntityPrompt(waiting, current.pendingEntity()), current.pendingIntent(),
+            return new RuntimeResponse(
+                    render(missingEntityPrompt(waiting, current.pendingEntity()), mergeRenderVariables(safeSystemVariables, current.variables())),
+                    current.pendingIntent(),
                     Map.of(), current.waitingNode(), new PreviewContext(current.pendingIntent(), current.pendingEntity(),
                     current.lastIntent(), current.variables(), current.waitingNode()), false, true)
                     .withTrace(new DialogTrace("DIALOG", "Đã bỏ dữ kiện đề xuất; cần người dùng cung cấp giá trị mới.", List.of(), Map.of(), null));
@@ -134,7 +151,7 @@ public class DialogRuntimeService {
                         ? pendingNode.irrelevantResponseText()
                         : missingEntityPrompt(pendingNode, current.pendingEntity());
                 return new RuntimeResponse(
-                        render(prompt, variables),
+                        render(prompt, mergeRenderVariables(safeSystemVariables, variables)),
                         current.pendingIntent(),
                         recognizedEntities,
                         pendingNode == null ? null : pendingNode.name(),
@@ -158,7 +175,7 @@ public class DialogRuntimeService {
                 && waitingNode != null
                 && !isBlank(waitingNode.irrelevantResponseText())) {
             return new RuntimeResponse(
-                    render(waitingNode.irrelevantResponseText(), current.variables()),
+                    render(waitingNode.irrelevantResponseText(), mergeRenderVariables(safeSystemVariables, current.variables())),
                     current.lastIntent(),
                     Map.of(),
                     waitingNode.name(),
@@ -187,7 +204,8 @@ public class DialogRuntimeService {
                     variables,
                     matchedIntent,
                     false,
-                    suggestions
+                    safeSuggestions,
+                    safeSystemVariables
             );
             if (confirmed) {
                 return response.withTrace(new DialogTrace("DIALOG", "Người dùng đã xác nhận dữ kiện từ context.",
@@ -219,8 +237,25 @@ public class DialogRuntimeService {
                 variables,
                 current.lastIntent(),
                 true,
-                suggestions
+                safeSuggestions,
+                safeSystemVariables
         );
+    }
+
+    public boolean isOrderCheckoutResponse(BotSnapshot snapshot, RuntimeResponse response) {
+        if (snapshot == null || snapshot.dialogNodes() == null || response == null
+                || response.fallback() || isBlank(response.matchedNode())) {
+            return false;
+        }
+        DialogNodeInput node = findNodeByName(snapshot.dialogNodes(), response.matchedNode());
+        if (node == null || node.type() != DialogNodeType.ROUTE) {
+            return false;
+        }
+        if ((node.responseText() != null && node.responseText().contains("{{selected_"))
+                || (node.missingEntityPrompt() != null && node.missingEntityPrompt().contains("{{selected_"))) {
+            return true;
+        }
+        return response.matchedIntent() != null && ORDER_CHECKOUT_INTENT.matcher(response.matchedIntent()).matches();
     }
 
     private PreviewContext emptyContext() {
@@ -236,13 +271,14 @@ public class DialogRuntimeService {
             String lastIntent,
             boolean fallback
     ) {
-        return respondFromNode(snapshot, startingNode, matchedIntent, recognizedEntities, variables, lastIntent, fallback, Map.of());
+        return respondFromNode(snapshot, startingNode, matchedIntent, recognizedEntities, variables, lastIntent, fallback, Map.of(), Map.of());
     }
 
     private RuntimeResponse respondFromNode(BotSnapshot snapshot, DialogNodeInput startingNode, String matchedIntent,
                                            Map<String, String> recognizedEntities, Map<String, String> variables,
                                            String lastIntent, boolean fallback,
-                                           Map<String, DialogContextBridge.Suggestion> suggestions) {
+                                           Map<String, DialogContextBridge.Suggestion> suggestions,
+                                           Map<String, String> systemVariables) {
         List<String> messages = new ArrayList<>();
         Set<String> visited = new HashSet<>();
         List<String> visitedNodes = new ArrayList<>();
@@ -268,7 +304,7 @@ public class DialogRuntimeService {
                     return confirmationResponse(nodeIntent, node.requiredEntityName(), suggestion.value(), suggestion.source(),
                             node.name(), variables, recognizedEntities);
                 }
-                messages.add(render(missingEntityPrompt(node, node.requiredEntityName()), variables));
+                messages.add(render(missingEntityPrompt(node, node.requiredEntityName()), mergeRenderVariables(systemVariables, variables)));
                 return new RuntimeResponse(
                         String.join("\n\n", messages),
                         matchedIntent,
@@ -285,7 +321,7 @@ public class DialogRuntimeService {
                 ).withTrace(new DialogTrace("DIALOG", "Kịch bản cần thêm dữ kiện trước khi tiếp tục.", visitedNodes, Map.of(), null));
             }
 
-            String renderedResponse = render(node.responseText(), variables);
+            String renderedResponse = render(node.responseText(), mergeRenderVariables(systemVariables, variables));
             if (!isBlank(renderedResponse)) messages.add(renderedResponse);
             DialogNextStep nextStep = node.type() == DialogNodeType.FOLDER
                     ? DialogNextStep.SKIP_USER_INPUT
@@ -543,6 +579,24 @@ public class DialogRuntimeService {
         Set<String> result = new HashSet<>();
         for (String token : input.split(" ")) if (token.length() > 1) result.add(token);
         return result;
+    }
+
+    private Map<String, String> mergeRenderVariables(Map<String, String> systemVariables, Map<String, String> variables) {
+        if ((systemVariables == null || systemVariables.isEmpty()) && (variables == null || variables.isEmpty())) {
+            return Map.of();
+        }
+        Map<String, String> merged = new HashMap<>();
+        if (systemVariables != null) {
+            systemVariables.forEach((key, value) -> {
+                if (key != null && value != null) merged.put(key, value);
+            });
+        }
+        if (variables != null) {
+            variables.forEach((key, value) -> {
+                if (key != null && value != null) merged.put(key, value);
+            });
+        }
+        return merged;
     }
 
     private String render(String template, Map<String, String> variables) {

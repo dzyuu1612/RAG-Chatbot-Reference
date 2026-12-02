@@ -1,6 +1,7 @@
 package com.blueai.studio.service;
 
 import com.blueai.auth.exception.ApiException;
+import com.blueai.product.ProductAdvisor;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
@@ -369,24 +370,64 @@ public class BotRuntimeService {
                 WidgetState state = readWidgetState(managedSession.getStateJson());
                 ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(trimmedMessage,
                         state.dialogContext() == null ? null : state.dialogContext().languageState(), state.history());
-                var product=ragChatService.productForWidgetTurn(snapshot,trimmedMessage,state.history(),language,
-                        state.dialogContext()==null?null:state.dialogContext().productState());
+                ProductAdvisor.Grounding product = !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
+                        ? ragChatService.resolveProductForWidgetTurn(
+                                snapshot, trimmedMessage, state.history(),
+                                state.dialogContext() == null ? null : state.dialogContext().productState())
+                        : null;
                 RuntimeResponse result;
-                if(product!=null) {
-                    var reply=product.reply();
-                    result=new RuntimeResponse(reply.text(),null,Map.of(),"BlueAI Core",
-                            new PreviewContext(null,null,null,Map.of()).withLanguage(language).withProductState(product.productState()),reply.fallback())
-                            .withAnswerStatus(reply.status());
+                if (product != null && product.isOrderSelection()) {
+                    RuntimeResponse dialogResult = snapshot.isDialogEnabled()
+                            ? dialogRuntimeService.evaluate(
+                                    bilingualReplies.dialogSnapshot(snapshot, language),
+                                    state.dialogContext(),
+                                    trimmedMessage,
+                                    Map.of(),
+                                    product.selectedProductVariables(language))
+                            : null;
+                    if (dialogResult != null && dialogRuntimeService.isOrderCheckoutResponse(snapshot, dialogResult)) {
+                        result = bilingualReplies.dialogReply(dialogResult, language, snapshot.blueAiCoreEnabled())
+                                .withProductState(product.continuation());
+                    } else {
+                        var turn = ragChatService.answerWidgetOrderSelection(
+                                snapshot, trimmedMessage, state.history(), language, product);
+                        var reply = turn.reply();
+                        result = new RuntimeResponse(
+                                reply.text(), null, Map.of(), "BlueAI Core",
+                                new PreviewContext(null, null, null, Map.of())
+                                        .withLanguage(language)
+                                        .withProductState(turn.productState()),
+                                reply.fallback())
+                                .withAnswerStatus(reply.status());
+                    }
                 } else {
-                    result = dialogRuntimeService.evaluate(bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
-                    boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
-                    if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
-                        var turn=ragChatService.answerForWidgetTurn(snapshot,trimmedMessage,state.history(),language,state.dialogContext()==null?null:state.dialogContext().productState());
-                        var reply=turn.reply();
-                        result = new RuntimeResponse(reply.text(), null, Map.of(), "BlueAI Core", result.context().withLanguage(language).withProductState(turn.productState()), reply.fallback())
+                    var productReply = product == null ? null : ragChatService.widgetProductReply(product, language);
+                    if (productReply != null) {
+                        var reply = productReply.reply();
+                        result = new RuntimeResponse(
+                                reply.text(), null, Map.of(), "BlueAI Core",
+                                new PreviewContext(null, null, null, Map.of())
+                                        .withLanguage(language)
+                                        .withProductState(productReply.productState()),
+                                reply.fallback())
                                 .withAnswerStatus(reply.status());
                     } else {
-                        result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
+                        result = dialogRuntimeService.evaluate(
+                                bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
+                        boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
+                        if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+                            var turn = ragChatService.answerForWidgetTurn(
+                                    snapshot, trimmedMessage, state.history(), language,
+                                    state.dialogContext() == null ? null : state.dialogContext().productState());
+                            var reply = turn.reply();
+                            result = new RuntimeResponse(
+                                    reply.text(), null, Map.of(), "BlueAI Core",
+                                    result.context().withLanguage(language).withProductState(turn.productState()),
+                                    reply.fallback())
+                                    .withAnswerStatus(reply.status());
+                        } else {
+                            result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
+                        }
                     }
                 }
                 RuntimeMessageResponse response = new RuntimeMessageResponse(

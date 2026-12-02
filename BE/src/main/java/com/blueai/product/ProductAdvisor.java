@@ -13,7 +13,7 @@ import java.util.*;
 public class ProductAdvisor {
     public enum Status { NONE, NEEDS_DETAILS, MATCHES, NO_MATCHES, UNAVAILABLE, STALE }
 
-    public enum Detail { COUNTRY, DAYS, CALENDAR_MONTH, BUDGET_CURRENCY, MULTIPLE_DURATIONS, SUPPORT_FOLLOWUP, DATE_RANGE, INVALID_DATES, SHORTER_VALIDITY, DEPARTURE_DATE, RETURN_DATE, SELECTION, DATA_REQUIREMENT, DESTINATION_CHANGE, ITINERARY, ALTERNATIVES, CAPABILITIES, BUDGET_SCOPE, QUANTITY, TRANSACTION, COMPARISON, CONFIRM_COUNTRY, COUNTRY_AVAILABLE, BROWSE, BROWSE_MORE, BROWSE_END, TOPUP_UNCONFIRMED }
+    public enum Detail { COUNTRY, DAYS, CALENDAR_MONTH, BUDGET_CURRENCY, MULTIPLE_DURATIONS, SUPPORT_FOLLOWUP, DATE_RANGE, INVALID_DATES, SHORTER_VALIDITY, DEPARTURE_DATE, RETURN_DATE, SELECTION, DATA_REQUIREMENT, DESTINATION_CHANGE, ITINERARY, ALTERNATIVES, CAPABILITIES, BUDGET_SCOPE, QUANTITY, TRANSACTION, COMPARISON, CONFIRM_COUNTRY, COUNTRY_AVAILABLE, BROWSE, BROWSE_MORE, BROWSE_END, TOPUP_UNCONFIRMED, ORDER_SELECTION }
 
     public record RequestInfo(Set<String> countries, Integer days, ProductTravelDates.Range dates) {
         public RequestInfo { countries = Set.copyOf(countries); }
@@ -44,6 +44,24 @@ public class ProductAdvisor {
 
         public Optional<String> deterministicReply(ReplyLanguagePolicy.State language) {
             return ProductReplyRenderer.reply(this, language);
+        }
+
+        public boolean isOrderSelection() {
+            return status == Status.MATCHES && details.contains(Detail.ORDER_SELECTION) && facts.size() == 1;
+        }
+
+        public Optional<ProductFacts> selectedProduct() {
+            return isOrderSelection() ? Optional.of(facts.getFirst()) : Optional.empty();
+        }
+
+        public Map<String, String> selectedProductVariables(ReplyLanguagePolicy.State language) {
+            return selectedProduct().map(fact -> ProductReplyRenderer.productVariables(fact, language)).orElse(Map.of());
+        }
+
+        public Optional<String> orderSelectionFallbackReply(ReplyLanguagePolicy.State language) {
+            return isOrderSelection()
+                    ? Optional.of(ProductReplyRenderer.orderSelectionFallback(this, language))
+                    : Optional.empty();
         }
 
         Grounding continuing(ProductConversationState state) {

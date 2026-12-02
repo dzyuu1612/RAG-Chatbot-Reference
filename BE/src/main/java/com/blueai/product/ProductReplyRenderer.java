@@ -12,21 +12,62 @@ final class ProductReplyRenderer {
         for (int i = 0; i < arguments.length; i++) value = value.replace("{" + i + "}", String.valueOf(arguments[i]));
         return value;
     }
-    static Optional<String> reply(ProductAdvisor.Grounding grounding, ReplyLanguagePolicy.State state) {
+    private static String language(ReplyLanguagePolicy.State state) {
         String code = state == null ? "vi" : state.code().toLowerCase(Locale.ROOT);
-        String language = ProductLabels.locale(code).getLanguage();
+        return ProductLabels.locale(code).getLanguage();
+    }
+    static Optional<String> reply(ProductAdvisor.Grounding grounding, ReplyLanguagePolicy.State state) {
+        String language = language(state);
         return switch (grounding.status()) {
             case NONE -> Optional.empty();
             case UNAVAILABLE -> Optional.of(tr(language, "reply.unavailable"));
             case STALE -> Optional.of(tr(language, "reply.stale"));
             case NEEDS_DETAILS -> Optional.of(details(language,grounding));
             case NO_MATCHES -> Optional.of(tr(language, "reply.noMatches")+groupBudget(language,grounding));
-            case MATCHES -> Optional.of((grounding.details().contains(ProductAdvisor.Detail.COMPARISON)?tr(language,"reply.comparison")+"\n":"")
-                    +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?tr(language,"reply.browse",grounding.continuation().flow().page()+1)+"\n":"")
-                    +matches(language, grounding.facts())+groupBudget(language,grounding)+groupSummary(language,grounding)
-                    +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?"\n"+tr(language,grounding.details().contains(ProductAdvisor.Detail.BROWSE_MORE)?"reply.browseMore":"reply.browseEnd"):"")
-                    +(grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)?"\n" + ProductLabels.label(language,"supportNext") : ""));
+            case MATCHES -> {
+                if (grounding.isOrderSelection()) {
+                    yield Optional.of(orderSelectionFallback(grounding, state));
+                }
+                yield Optional.of((grounding.details().contains(ProductAdvisor.Detail.COMPARISON)?tr(language,"reply.comparison")+"\n":"")
+                        +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?tr(language,"reply.browse",grounding.continuation().flow().page()+1)+"\n":"")
+                        +matches(language, grounding.facts())+groupBudget(language,grounding)+groupSummary(language,grounding)
+                        +(grounding.details().contains(ProductAdvisor.Detail.BROWSE)?"\n"+tr(language,grounding.details().contains(ProductAdvisor.Detail.BROWSE_MORE)?"reply.browseMore":"reply.browseEnd"):"")
+                        +(grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)?"\n" + ProductLabels.label(language,"supportNext") : ""));
+            }
         };
+    }
+    static String orderSelectionFallback(ProductAdvisor.Grounding grounding, ReplyLanguagePolicy.State state) {
+        String language = language(state);
+        if (grounding == null || grounding.facts().isEmpty()) {
+            return tr(language, "reply.selection");
+        }
+        ProductFacts fact = grounding.facts().getFirst();
+        StringBuilder text = new StringBuilder(tr(language, "reply.orderSelected"));
+        appendFactDetails(language, List.of(fact), text);
+        text.append(groupBudget(language, grounding)).append(groupSummary(language, grounding));
+        text.append('\n').append(tr(language, "reply.orderNextStep", fact.sku()));
+        if (grounding.details().contains(ProductAdvisor.Detail.SUPPORT_FOLLOWUP)) {
+            text.append('\n').append(ProductLabels.label(language, "supportNext"));
+        }
+        return text.toString();
+    }
+    static Map<String, String> productVariables(ProductFacts fact, ReplyLanguagePolicy.State state) {
+        if (fact == null) {
+            return Map.of();
+        }
+        String language = language(state);
+        Map<String, String> vars = new LinkedHashMap<>();
+        vars.put("selected_sku", fact.sku() == null ? "" : fact.sku());
+        vars.put("selected_plan_name", ProductLabels.name(fact, language));
+        vars.put("selected_price", formatPrice(language, fact));
+        vars.put("selected_days", fact.validityDays() == null
+                ? tr(language, "reply.unknownValidity")
+                : fact.validityDays() + tr(language, "reply.daySuffix"));
+        vars.put("selected_data", ProductLabels.data(fact.data(), language));
+        vars.put("selected_coverage", formatCoverage(language, fact));
+        boolean sandbox = fact.provenance() != null && "SANDBOX".equals(fact.provenance().environment());
+        vars.put("selected_sandbox_note", sandbox ? tr(language, "reply.sandbox") : "");
+        return Collections.unmodifiableMap(vars);
     }
     private static String details(String language,ProductAdvisor.Grounding grounding) {
         Set<ProductAdvisor.Detail> details=grounding.details();
@@ -84,10 +125,13 @@ final class ProductReplyRenderer {
     }
     private static String matches(String language, List<ProductFacts> facts) {
         StringBuilder text = new StringBuilder(tr(language, "reply.list",facts.size()));
+        appendFactDetails(language, facts, text);
+        return text.toString();
+    }
+    private static void appendFactDetails(String language, List<ProductFacts> facts, StringBuilder text) {
         for (ProductFacts fact : facts) {
             text.append("\n- ").append(fact.sku()).append(" — ").append(ProductLabels.name(fact,language));
-            text.append("; ").append(tr(language, "reply.coverage"));
-            text.append(fact.countryCodes().isEmpty() ? tr(language, "reply.unknownCoverage") : fact.countryCodes().stream().map(country -> ProductLabels.country(country,language)).collect(java.util.stream.Collectors.joining(", ")));
+            text.append("; ").append(tr(language, "reply.coverage")).append(formatCoverage(language, fact));
             text.append("; ").append(tr(language, "reply.validity"));
             text.append(fact.validityDays() == null ? tr(language, "reply.unknownValidity")
                     : fact.validityDays() + tr(language, "reply.daySuffix"));
@@ -103,12 +147,7 @@ final class ProductReplyRenderer {
                     case UNKNOWN -> tr(language, "reply.unknownPeriod");
                 });
             }
-            text.append("; ").append(tr(language, "reply.price"));
-            if (fact.sellingPrice() == null)
-                text.append(tr(language, "reply.unknownPrice"));
-            else if (fact.currencyCode() == null)
-                text.append(number(fact.sellingPrice())).append(tr(language, "reply.unknownCurrency"));
-            else text.append(ProductLabels.price(fact.sellingPrice(),fact.currencyCode(),language));
+            text.append("; ").append(tr(language, "reply.price")).append(formatPrice(language, fact));
             if (fact.conditions() != null) {
                 if (!fact.conditions().supportedNetworks().isEmpty())
                     text.append("; ").append(tr(language, "reply.network"))
@@ -117,10 +156,19 @@ final class ProductReplyRenderer {
                     text.append("; ").append(tr(language, "reply.noTopup"));
             }
         }
-        boolean sandbox = facts.stream().anyMatch(fact -> "SANDBOX".equals(fact.provenance().environment()));
+        boolean sandbox = facts.stream().anyMatch(fact -> fact.provenance() != null && "SANDBOX".equals(fact.provenance().environment()));
         if (sandbox) text.append('\n').append(tr(language, "reply.sandbox"));
         text.append('\n').append(tr(language, "reply.sync"));
-        return text.toString();
+    }
+    private static String formatCoverage(String language, ProductFacts fact) {
+        return fact.countryCodes().isEmpty()
+                ? tr(language, "reply.unknownCoverage")
+                : fact.countryCodes().stream().map(country -> ProductLabels.country(country, language)).collect(java.util.stream.Collectors.joining(", "));
+    }
+    private static String formatPrice(String language, ProductFacts fact) {
+        if (fact.sellingPrice() == null) return tr(language, "reply.unknownPrice");
+        if (fact.currencyCode() == null) return number(fact.sellingPrice()) + tr(language, "reply.unknownCurrency");
+        return ProductLabels.price(fact.sellingPrice(), fact.currencyCode(), language);
     }
     private static String number(BigDecimal value) { return value.stripTrailingZeros().toPlainString(); }
     private static String groupSummary(String language,ProductAdvisor.Grounding grounding) {

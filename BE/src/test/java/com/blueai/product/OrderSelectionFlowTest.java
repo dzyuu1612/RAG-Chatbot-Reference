@@ -1,0 +1,380 @@
+package com.blueai.product;
+
+import com.blueai.rag.chat.service.LlmChatMessage;
+import com.blueai.rag.chat.service.OutputLanguageAssessment;
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.service.RagCompletionClient;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class OrderSelectionFlowTest {
+
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private ProductCatalogService catalog;
+    private ProductAdvisor advisor;
+    private List<ProductFacts> plans;
+
+    private static ProductFacts fact(String sku, Set<String> countries, int days, BigDecimal mb,
+                                     boolean unlimited, String price, String currency, String env) {
+        return new ProductFacts(
+                sku,
+                "Travel eSIM " + sku,
+                countries,
+                days,
+                new ProductFacts.DataAllowance(mb, "MB", ProductFacts.DataAllowance.Period.TOTAL, unlimited),
+                new BigDecimal(price),
+                currency,
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1", env, "snap-1", Instant.parse("2026-12-01T00:00:00Z")),
+                new ProductFacts.Conditions(Set.of("4G", "5G"), true)
+        );
+    }
+
+    @BeforeEach
+    void setUp() {
+        catalog = mock(ProductCatalogService.class);
+        advisor = new ProductAdvisor(catalog, mapper);
+        plans = new ArrayList<>(List.of(
+                fact("JP-CHEAP", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "86000", "VND", "SANDBOX"),
+                fact("JP-MID", Set.of("JP"), 7, BigDecimal.valueOf(10240), false, "150000", "VND", "SANDBOX"),
+                fact("JP-UNLIMITED", Set.of("JP"), 7, null, true, "240000", "VND", "SANDBOX"),
+                fact("US-SMALL", Set.of("US"), 30, BigDecimal.valueOf(3072), false, "121000", "VND", "PRODUCTION"),
+                fact("US-MEDIUM", Set.of("US"), 30, BigDecimal.valueOf(5120), false, "163000", "VND", "PRODUCTION"),
+                fact("DASH-US-10GB-30D", Set.of("US"), 30, BigDecimal.valueOf(10240), false, "275000", "VND", "PRODUCTION"),
+                fact("US-BIG", Set.of("US"), 30, BigDecimal.valueOf(30720), false, "500000", "VND", "PRODUCTION")
+        ));
+
+        when(catalog.integrationConfigured()).thenReturn(true);
+        when(catalog.publicAdviceEnabled()).thenReturn(true);
+        when(catalog.adviceSnapshot(anySet(), nullable(Integer.class), nullable(ProductCatalogService.Budget.class), nullable(String.class)))
+                .thenAnswer(i -> snapshot(i.getArgument(0), i.getArgument(1), i.getArgument(2), i.getArgument(3), null));
+        when(catalog.adviceSnapshot(anySet(), nullable(Integer.class), nullable(ProductCatalogService.Budget.class), nullable(String.class), nullable(ProductDataRequirement.class)))
+                .thenAnswer(i -> snapshot(i.getArgument(0), i.getArgument(1), i.getArgument(2), i.getArgument(3), i.getArgument(4)));
+        when(catalog.adviceSnapshot(anySet(), nullable(Integer.class), nullable(ProductCatalogService.Budget.class), nullable(String.class), nullable(ProductDataRequirement.class), any(ProductSalesRequirements.class)))
+                .thenAnswer(i -> snapshot(i.getArgument(0), i.getArgument(1), i.getArgument(2), i.getArgument(3), i.getArgument(4)));
+        when(catalog.comparisonSnapshot(anyList())).thenAnswer(i -> {
+            List<String> skus = i.getArgument(0);
+            List<ProductFacts> matched = skus.stream()
+                    .flatMap(sku -> plans.stream().filter(f -> f.sku().equalsIgnoreCase(sku)))
+                    .toList();
+            return new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, matched);
+        });
+    }
+
+    private ProductCatalogService.AdviceSnapshot snapshot(Set<String> countries, Integer days,
+                                                          ProductCatalogService.Budget budget, String sku,
+                                                          ProductDataRequirement data) {
+        List<ProductFacts> filtered = plans.stream()
+                .filter(f -> countries == null || countries.isEmpty() || f.countryCodes().containsAll(countries))
+                .filter(f -> sku == null || f.sku().equalsIgnoreCase(sku))
+                .filter(f -> budget == null || (budget.currencyCode().equals(f.currencyCode())
+                        && f.sellingPrice() != null && f.sellingPrice().compareTo(budget.amount()) <= 0))
+                .filter(f -> data == null || data.matches(f))
+                .filter(f -> days == null || (f.validityDays() != null && f.validityDays() >= days))
+                .toList();
+        return new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, filtered);
+    }
+
+    @Test
+    void screenshotFlow1_adviceThenCheapestQuestionThenDeicticClose() throws Exception {
+        ReplyLanguagePolicy.State vi = new ReplyLanguagePolicy.State("vi", false);
+        List<LlmChatMessage> history = new ArrayList<>();
+
+        var list = advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày", history, true, null);
+        assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(list.isOrderSelection()).isFalse();
+        assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+        history.add(new LlmChatMessage("user", "Tư vấn eSIM Nhật Bản 7 ngày"));
+        history.add(new LlmChatMessage("assistant", list.deterministicReply(vi).orElseThrow()));
+
+        var cheapestQuestion = advisor.grounding("Có gói nào rẻ nhất không?", history, true, list.continuation());
+        assertThat(cheapestQuestion.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(cheapestQuestion.isOrderSelection()).isFalse();
+        assertThat(cheapestQuestion.facts()).extracting(ProductFacts::sku).containsExactly("JP-CHEAP");
+        assertThat(cheapestQuestion.continuation().displayedSkus()).containsExactly("JP-CHEAP");
+        history.add(new LlmChatMessage("user", "Có gói nào rẻ nhất không?"));
+        history.add(new LlmChatMessage("assistant", cheapestQuestion.deterministicReply(vi).orElseThrow()));
+
+        ProductConversationState persisted = mapper.readValue(
+                mapper.writeValueAsString(cheapestQuestion.continuation()), ProductConversationState.class);
+        var closed = advisor.grounding("Mình lấy gói này", history, true, persisted);
+        assertThat(closed.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(closed.isOrderSelection()).isTrue();
+        assertThat(closed.details()).contains(ProductAdvisor.Detail.ORDER_SELECTION);
+        assertThat(closed.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-CHEAP");
+        assertThat(closed.continuation().selectedSku()).isEqualTo("JP-CHEAP");
+        assertThat(closed.continuation().displayedSkus()).containsExactly("JP-CHEAP");
+        assertThat(closed.selectedProductVariables(vi)).containsEntry("selected_sku", "JP-CHEAP")
+                .containsEntry("selected_days", "7 ngày")
+                .containsEntry("selected_coverage", "Nhật Bản");
+        assertThat(closed.selectedProductVariables(vi).get("selected_sandbox_note")).contains("SANDBOX");
+        String reply = closed.orderSelectionFallbackReply(vi).orElseThrow();
+        assertThat(reply).contains("JP-CHEAP", "SANDBOX");
+        assertThat(closed.deterministicReply(vi)).contains(reply);
+        assertThat(ProductSelection.displayedSkus(reply)).containsExactly("JP-CHEAP");
+    }
+
+    @Test
+    void screenshotFlow2_directPreferenceOrderSelectionPreservesDisplayedSkus() {
+        ReplyLanguagePolicy.State vi = new ReplyLanguagePolicy.State("vi", false);
+        var list = advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày", List.of(), true, null);
+        assertThat(list.continuation().displayedSkus()).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+
+        var cheapestOrder = advisor.grounding("Lấy cho mình gói rẻ nhất", List.of(), true, list.continuation());
+        assertThat(cheapestOrder.isOrderSelection()).isTrue();
+        assertThat(cheapestOrder.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-CHEAP");
+        assertThat(cheapestOrder.continuation().selectedSku()).isEqualTo("JP-CHEAP");
+        assertThat(cheapestOrder.continuation().displayedSkus()).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+
+        var highestDataOrder = advisor.grounding("Lấy cho mình gói nhiều data nhất", List.of(), true, list.continuation());
+        assertThat(highestDataOrder.isOrderSelection()).isTrue();
+        assertThat(highestDataOrder.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-UNLIMITED");
+        assertThat(highestDataOrder.continuation().selectedSku()).isEqualTo("JP-UNLIMITED");
+        assertThat(highestDataOrder.orderSelectionFallbackReply(vi)).get().asString().contains("JP-UNLIMITED");
+    }
+
+    @Test
+    void screenshotFlow3_ordinalViewThenBareCloseAndExplicitSkuOrder() {
+        ReplyLanguagePolicy.State vi = new ReplyLanguagePolicy.State("vi", false);
+        var list = advisor.grounding("Tư vấn eSIM Mỹ 30 ngày", List.of(), true, null);
+        assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("US-SMALL", "US-MEDIUM", "DASH-US-10GB-30D");
+
+        var viewSecond = advisor.grounding("xem lại gói thứ 2", List.of(), true, list.continuation());
+        assertThat(viewSecond.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(viewSecond.isOrderSelection()).isFalse();
+        assertThat(viewSecond.facts()).extracting(ProductFacts::sku).containsExactly("US-MEDIUM");
+        assertThat(viewSecond.continuation().selectedSku()).isEqualTo("US-MEDIUM");
+        assertThat(viewSecond.continuation().displayedSkus()).containsExactly("US-SMALL", "US-MEDIUM", "DASH-US-10GB-30D");
+
+        var bareClose = advisor.grounding("chốt đơn", List.of(), true, viewSecond.continuation());
+        assertThat(bareClose.isOrderSelection()).isTrue();
+        assertThat(bareClose.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("US-MEDIUM");
+        assertThat(bareClose.selectedProductVariables(vi).get("selected_sandbox_note")).isEmpty();
+
+        var directSku = advisor.grounding("Đặt mua gói DASH-US-10GB-30D", List.of(), true, null);
+        assertThat(directSku.isOrderSelection()).isTrue();
+        assertThat(directSku.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("DASH-US-10GB-30D");
+        assertThat(directSku.continuation().selectedSku()).isEqualTo("DASH-US-10GB-30D");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "vi|Tư vấn eSIM Nhật Bản 7 ngày|Lấy cho mình gói thứ hai|Lấy gói nhiều data nhất|Mình lấy gói này|Chốt đơn",
+            "en|Recommend Japan eSIM 7 days|I'll take the second option|Get the highest data plan|I'll take this one|Place an order",
+            "zh-CN|推荐日本eSIM7天|我要第二个|买流量最多的套餐|我要这款|下单",
+            "ko-KR|일본 eSIM 7일 추천해 주세요|두 번째 걸로 할게요|데이터 제일 많은 걸로 주세요|이걸로 할게요|주문할게요",
+            "ja-JP|日本eSIM7日をおすすめしてください|2番目にします|データが一番多いプランにします|これにします|注文したい"
+    })
+    void multilingualOrderSelectionAndTemplatesAcrossAllFiveLanguages(
+            String langCode,
+            String searchTurn,
+            String ordinalOrderTurn,
+            String highestDataTurn,
+            String deicticTurn,
+            String bareCloseTurn
+    ) {
+        ReplyLanguagePolicy.State lang = new ReplyLanguagePolicy.State(langCode, false);
+        assertThat(ProductSelection.isOrderSelection(ordinalOrderTurn)).isTrue();
+        assertThat(ProductSelection.isOrderSelection(highestDataTurn)).isTrue();
+        assertThat(ProductSelection.isOrderSelection(deicticTurn)).isTrue();
+        assertThat(ProductSelection.isOrderSelection(bareCloseTurn)).isTrue();
+        assertThat(ProductSelection.preference(highestDataTurn)).isEqualTo(ProductSelection.Preference.HIGHEST_DATA);
+
+        var list = advisor.grounding(searchTurn, List.of(), true, null);
+        assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+
+        var ordinalChosen = advisor.grounding(ordinalOrderTurn, List.of(), true, list.continuation());
+        assertThat(ordinalChosen.isOrderSelection()).isTrue();
+        assertThat(ordinalChosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-MID");
+
+        var highestChosen = advisor.grounding(highestDataTurn, List.of(), true, list.continuation());
+        assertThat(highestChosen.isOrderSelection()).isTrue();
+        assertThat(highestChosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-UNLIMITED");
+
+        String reply = highestChosen.orderSelectionFallbackReply(lang).orElseThrow();
+        assertThat(reply).contains("JP-UNLIMITED");
+        assertThat(ProductSelection.displayedSkus(reply)).containsExactly("JP-UNLIMITED");
+        String langKey = ProductLabels.locale(langCode.toLowerCase(Locale.ROOT)).getLanguage();
+        String orderLabels = ProductLabels.label(langKey, "reply.orderSelected") + " "
+                + ProductLabels.label(langKey, "reply.orderNextStep").replace("{0}", "JP-UNLIMITED");
+        assertThat(OutputLanguageAssessment.assess(orderLabels, lang, List.of("JP-UNLIMITED")))
+                .as("language=%s orderLabels=%s", langCode, orderLabels)
+                .isEqualTo(OutputLanguageAssessment.Result.MATCH);
+
+        var confirmCurrent = advisor.grounding(bareCloseTurn, List.of(), true, highestChosen.continuation());
+        assertThat(confirmCurrent.isOrderSelection()).isTrue();
+        assertThat(confirmCurrent.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-UNLIMITED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "DASH-US-10GB-30D giá bao nhiêu?",
+            "How much is DASH-US-10GB-30D?",
+            "Price for DASH-US-10GB-30D",
+            "DASH-US-10GB-30D价格是多少？",
+            "第二款呢？",
+            "DASH-US-10GB-30D 가격이 얼마인가요?",
+            "DASH-US-10GB-30Dの価格を教えてください。"
+    })
+    void purePriceAndInfoQuestionsAreNotOrderSelectionUnlessPairedWithClosingVerb(String question) {
+        assertThat(ProductSelection.isOrderSelection(question)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "DASH-US-10GB-30D giá bao nhiêu, ok mình chốt đơn",
+            "How much is this plan? Actually place an order",
+            "价格是多少？我要下单",
+            "가격이 얼마인가요? 주문할게요",
+            "価格を教えてください。注文したいです"
+    })
+    void priceQuestionPairedWithExplicitClosingVerbCountsAsOrderSelection(String utterance) {
+        assertThat(ProductSelection.isOrderSelection(utterance)).isTrue();
+    }
+
+    @Test
+    void ambiguousDeicticWithThreePlansReturnsDetailSelectionAndPreservesDisplayedSkus() {
+        var list = advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày", List.of(), true, null);
+        assertThat(list.facts()).hasSize(3);
+
+        var ambiguous = advisor.grounding("mình lấy gói này", List.of(), true, list.continuation());
+        assertThat(ambiguous.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(ambiguous.details()).contains(ProductAdvisor.Detail.SELECTION);
+        assertThat(ambiguous.isOrderSelection()).isFalse();
+        assertThat(ambiguous.selectedProduct()).isEmpty();
+        assertThat(ambiguous.continuation().displayedSkus()).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+
+        var resolved = advisor.grounding("Lấy gói thứ 2", List.of(), true, ambiguous.continuation());
+        assertThat(resolved.isOrderSelection()).isTrue();
+        assertThat(resolved.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-MID");
+    }
+
+    @Test
+    void bareDeicticOrCloseWithoutPriorContextDoesNotForceProductIntent() {
+        assertThat(advisor.grounding("mình lấy gói này", List.of(), true, null).status())
+                .isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(advisor.grounding("chốt đơn", List.of(), true, null).status())
+                .isEqualTo(ProductAdvisor.Status.NONE);
+
+        var incompleteTrip = advisor.grounding("Tư vấn eSIM Nhật Bản", List.of(), true, null);
+        assertThat(incompleteTrip.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(advisor.grounding("chốt đơn", List.of(), true, incompleteTrip.continuation()).status())
+                .isEqualTo(ProductAdvisor.Status.NONE);
+    }
+
+    @Test
+    void skuPriceQuestionIsNotOrderSelection() {
+        ReplyLanguagePolicy.State vi = new ReplyLanguagePolicy.State("vi", false);
+        var priceQuery = advisor.grounding("DASH-US-10GB-30D giá bao nhiêu?", List.of(), true, null);
+        assertThat(priceQuery.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(priceQuery.facts()).extracting(ProductFacts::sku).containsExactly("DASH-US-10GB-30D");
+        assertThat(priceQuery.details()).doesNotContain(ProductAdvisor.Detail.ORDER_SELECTION);
+        assertThat(priceQuery.isOrderSelection()).isFalse();
+        assertThat(priceQuery.selectedProduct()).isEmpty();
+        assertThat(priceQuery.orderSelectionFallbackReply(vi)).isEmpty();
+        assertThat(priceQuery.selectedProductVariables(vi)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Thanh toán đặt mua 2 eSIM Mỹ 30 ngày bằng Visa",
+            "Cancel my order ABC123",
+            "订单状态ABC123",
+            "주문 취소해 주세요"
+    })
+    void transactionRequestsRemainDetailTransaction(String request) {
+        var grounding = advisor.grounding(request, List.of(), true, null);
+        assertThat(grounding.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(grounding.details()).containsExactly(ProductAdvisor.Detail.TRANSACTION);
+        assertThat(grounding.isOrderSelection()).isFalse();
+    }
+
+    @Test
+    void hybridOrderSelectionPreservesSelectedSkuAndZoneAStateWhenDestinationUnchanged() {
+        RagCompletionClient completion = mock(RagCompletionClient.class);
+        ProductHybridExtractor extractor = new ProductHybridExtractor(completion, mapper, true);
+        ProductAdvisor hybridAdvisor = new ProductAdvisor(catalog, mapper);
+        hybridAdvisor.setHybridExtractor(extractor);
+
+        // Turn 1: Zone A resolves Tokyo + 1 week -> 3 plans displayed
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"selection_preference":null,"confidence":0.95}
+                """);
+        var list = hybridAdvisor.grounding("Mình bay sang Tokyo 1 tuần nhé", List.of(), true, null);
+        assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(list.continuation().displayedSkus()).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+
+        // Turn 2: Hybrid ORDER_SELECTION + CHEAPEST preserves JP & displayedSkus
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"ORDER_SELECTION","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"selection_preference":"CHEAPEST","confidence":0.93}
+                """);
+        var hybridCheapest = hybridAdvisor.grounding("Chốt cho mình phương án tiết kiệm nhất nha", List.of(), true, list.continuation());
+        assertThat(hybridCheapest.isOrderSelection()).isTrue();
+        assertThat(hybridCheapest.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-CHEAP");
+        assertThat(hybridCheapest.continuation().selectedSku()).isEqualTo("JP-CHEAP");
+
+        // Turn 3: Hybrid ORDER_SELECTION + CURRENT with same destination & days preserves selectedSku
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"ORDER_SELECTION","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"selection_preference":"CURRENT","confidence":0.92}
+                """);
+        var hybridCurrent = hybridAdvisor.grounding("Ok xác nhận gói đó nha", List.of(), true, hybridCheapest.continuation());
+        assertThat(hybridCurrent.isOrderSelection()).isTrue();
+        assertThat(hybridCurrent.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-CHEAP");
+        assertThat(hybridCurrent.continuation().selectedSku()).isEqualTo("JP-CHEAP");
+
+        // Deterministic ORDER_SELECTION must NOT call hybrid extractor again (excluded from Zone B)
+        clearInvocations(completion);
+        var deterministicOrder = hybridAdvisor.grounding("Mình lấy gói thứ 2", List.of(), true, list.continuation());
+        assertThat(deterministicOrder.isOrderSelection()).isTrue();
+        assertThat(deterministicOrder.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-MID");
+        verifyNoInteractions(completion);
+    }
+
+    @Test
+    void filterChangeClearsOrderSelectionAndStateWithSelectedSkuWorks() {
+        List<LlmChatMessage> history = new ArrayList<>();
+        var t1 = advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày", history, true, null);
+        history.add(new LlmChatMessage("user", "Tư vấn eSIM Nhật Bản 7 ngày"));
+        history.add(new LlmChatMessage("assistant", t1.deterministicReply(new ReplyLanguagePolicy.State("vi", false)).orElseThrow()));
+
+        var t2 = advisor.grounding("Lấy gói rẻ nhất", history, true, null);
+        assertThat(t2.isOrderSelection()).isTrue();
+        history.add(new LlmChatMessage("user", "Lấy gói rẻ nhất"));
+        history.add(new LlmChatMessage("assistant", t2.deterministicReply(new ReplyLanguagePolicy.State("vi", false)).orElseThrow()));
+
+        var t3 = advisor.grounding("Đổi sang Mỹ 30 ngày", history, true, null);
+        assertThat(t3.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(t3.isOrderSelection()).isFalse();
+        assertThat(t3.facts()).extracting(ProductFacts::sku).containsExactly("US-SMALL", "US-MEDIUM", "DASH-US-10GB-30D");
+
+        ProductConversationState manual = t3.continuation().withSelectedSku("US-BIG");
+        assertThat(manual.selectedSku()).isEqualTo("US-BIG");
+        var closedManual = advisor.grounding("chốt đơn", List.of(), true, manual);
+        assertThat(closedManual.isOrderSelection()).isTrue();
+        assertThat(closedManual.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("US-BIG");
+    }
+
+    @Test
+    void cheapestWithMixedCurrenciesAsksForCurrencyInsteadOfGuessing() {
+        plans = List.of(
+                fact("JP-USD", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "5", "USD", "SANDBOX"),
+                fact("JP-VND", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "86000", "VND", "SANDBOX")
+        );
+        var list = advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày", List.of(), true, null);
+        var ambiguousCurrency = advisor.grounding("Lấy gói rẻ nhất", List.of(), true, list.continuation());
+        assertThat(ambiguousCurrency.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(ambiguousCurrency.details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        assertThat(ambiguousCurrency.isOrderSelection()).isFalse();
+    }
+}

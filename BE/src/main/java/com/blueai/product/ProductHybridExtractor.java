@@ -60,7 +60,7 @@ public class ProductHybridExtractor {
             Extract structured eSIM travel query slots from the user's message and context.
             Output ONLY a single valid JSON object with these exact fields (no prose, no markdown):
             {
-              "intent": "SALES_ADVICE" | "AVAILABILITY" | "BROWSE" | "SUPPORT" | "OTHER",
+              "intent": "SALES_ADVICE" | "AVAILABILITY" | "BROWSE" | "SUPPORT" | "ORDER_SELECTION" | "OTHER",
               "countries": ["JP", ...],
               "region": "Global" | "Asia" | "Europe" | "North America" | "South America" | "Africa" | "Oceania" | null,
               "bundle_name": string | null,
@@ -71,15 +71,18 @@ public class ProductHybridExtractor {
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
               "top_up_required": boolean | null,
+              "selection_preference": "CHEAPEST" | "HIGHEST_DATA" | "CURRENT" | null,
               "confidence": number (0.0..1.0)
             }
             Rules:
             - Resolve cities/landmarks/colloquial destinations (e.g. Tokyo->JP, Seoul->KR, Sydney->AU, Singapore->SG) into ISO 3166-1 alpha-2 codes.
             - Resolve colloquial durations (e.g. "a week"->7, "2 weeks"->14, "half a month"->15) to integer days.
             - Use SUPPORT for installation, activation, QR code, troubleshooting, compatibility, eID, SIM lock, signal, or refund questions.
+            - Use ORDER_SELECTION when the user is choosing, confirming, or asking to buy/order a specific plan, the current plan, the cheapest plan, or the highest-data plan (never for installation/compatibility/payment/cancel/refund questions).
             - Use AVAILABILITY when asking if coverage/plans exist for a destination.
             - Use BROWSE for general catalog listing without strict trip constraints.
             - Use SALES_ADVICE for plan recommendations, pricing, duration, data, or buying inquiries.
+            - Set selection_preference to "CHEAPEST" if selecting the cheapest option, "HIGHEST_DATA" if selecting the highest-data option, "CURRENT" if confirming the currently discussed/single plan, otherwise null.
             - Set budget_amount and budget_currency only when explicitly stated; if currency is unknown set budget_currency to null.
             - When data is unlimited, set data_period="UNLIMITED" and data_gb=null.
             """;
@@ -102,7 +105,11 @@ public class ProductHybridExtractor {
     }
 
     public enum Intent {
-        SALES_ADVICE, AVAILABILITY, BROWSE, SUPPORT, OTHER
+        SALES_ADVICE, AVAILABILITY, BROWSE, SUPPORT, ORDER_SELECTION, OTHER
+    }
+
+    public enum SelectionPreference {
+        CHEAPEST, HIGHEST_DATA, CURRENT
     }
 
     public record ExtractedQuery(
@@ -115,8 +122,24 @@ public class ProductHybridExtractor {
             ProductDataRequirement data,
             Set<String> networks,
             Boolean topUpRequired,
-            double confidence
+            double confidence,
+            SelectionPreference selectionPreference
     ) {
+        public ExtractedQuery(
+                Intent intent,
+                Set<String> countries,
+                String region,
+                String bundleQuery,
+                Integer days,
+                ProductCatalogService.Budget budget,
+                ProductDataRequirement data,
+                Set<String> networks,
+                Boolean topUpRequired,
+                double confidence
+        ) {
+            this(intent, countries, region, bundleQuery, days, budget, data, networks, topUpRequired, confidence, null);
+        }
+
         public ExtractedQuery {
             countries = countries == null ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(countries));
             networks = networks == null ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(networks));
@@ -166,7 +189,9 @@ public class ProductHybridExtractor {
         }
         boolean hasCountries = state.countries() != null && !state.countries().isEmpty();
         boolean hasDays = state.durations() != null && !state.durations().isEmpty();
-        if (!hasCountries && !hasDays) {
+        boolean hasSelectedSku = state.selectedSku() != null && !state.selectedSku().isBlank();
+        boolean hasDisplayedSkus = state.displayedSkus() != null && !state.displayedSkus().isEmpty();
+        if (!hasCountries && !hasDays && !hasSelectedSku && !hasDisplayedSkus) {
             return;
         }
         builder.append("Existing conversation state hints:");
@@ -175,6 +200,12 @@ public class ProductHybridExtractor {
         }
         if (hasDays) {
             builder.append(" days=").append(state.durations());
+        }
+        if (hasSelectedSku) {
+            builder.append(" selected_sku=").append(state.selectedSku());
+        }
+        if (hasDisplayedSkus) {
+            builder.append(" displayed_skus=").append(state.displayedSkus());
         }
         builder.append('\n');
     }
@@ -222,6 +253,7 @@ public class ProductHybridExtractor {
         ProductDataRequirement data = parseData(root.path("data_gb"), root.path("data_period"));
         Set<String> networks = parseNetworks(root.path("networks"));
         Boolean topUpRequired = parseTopUpRequired(root.path("top_up_required"));
+        SelectionPreference selectionPreference = parseSelectionPreference(root.path("selection_preference"));
 
         return Optional.of(new ExtractedQuery(
                 intent,
@@ -233,7 +265,8 @@ public class ProductHybridExtractor {
                 data,
                 networks,
                 topUpRequired,
-                confidence
+                confidence,
+                selectionPreference
         ));
     }
 
@@ -396,5 +429,18 @@ public class ProductHybridExtractor {
             return null;
         }
         return node.asBoolean();
+    }
+
+    private SelectionPreference parseSelectionPreference(JsonNode node) {
+        if (node == null || !node.isTextual()) {
+            return null;
+        }
+        String raw = node.asText().trim().toUpperCase(Locale.ROOT);
+        for (SelectionPreference candidate : SelectionPreference.values()) {
+            if (candidate.name().equals(raw)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 }

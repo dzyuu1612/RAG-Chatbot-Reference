@@ -22,7 +22,8 @@ final class ProductHybridCoordinator {
             ProductAdvisor.Detail.TOPUP_UNCONFIRMED,
             ProductAdvisor.Detail.CONFIRM_COUNTRY,
             ProductAdvisor.Detail.MULTIPLE_DURATIONS,
-            ProductAdvisor.Detail.INVALID_DATES
+            ProductAdvisor.Detail.INVALID_DATES,
+            ProductAdvisor.Detail.ORDER_SELECTION
     );
 
     private static final Pattern TRIVIAL_GREETING = Pattern.compile(
@@ -78,7 +79,14 @@ final class ProductHybridCoordinator {
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (ProductQueryParser.isSupportQuery(normalized)) return false;
-            if (ProductSalesFlow.acknowledgement(normalized) || TRIVIAL_GREETING.matcher(normalized).matches()) return false;
+            if (TRIVIAL_GREETING.matcher(normalized).matches()) return false;
+            if (ProductSalesFlow.acknowledgement(normalized)
+                    && !HYBRID_SIGNAL.matcher(normalized).find()
+                    && !ProductSelection.isDeicticThisPlan(trimmed)
+                    && !ProductSelection.isOrderSelection(trimmed)
+                    && ProductSelection.preference(trimmed) == ProductSelection.Preference.NONE) {
+                return false;
+            }
             return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find();
         }
         if (answer.status() == ProductAdvisor.Status.NEEDS_DETAILS) {
@@ -110,8 +118,9 @@ final class ProductHybridCoordinator {
                 : ProductQueryParser.TripContext.load(state);
         trip.active = true;
 
-        applyExtractedDestination(trip, extracted);
-        applyExtractedConstraints(trip, extracted);
+        boolean orderIntent = extracted.intent() == ProductHybridExtractor.Intent.ORDER_SELECTION;
+        boolean destinationChanged = applyExtractedDestination(trip, extracted);
+        applyExtractedConstraints(trip, extracted, orderIntent);
 
         ProductSalesFlow.Mode mode = switch (extracted.intent()) {
             case BROWSE -> ProductSalesFlow.Mode.BROWSE;
@@ -123,42 +132,98 @@ final class ProductHybridCoordinator {
             trip.requiresDuration = mode == ProductSalesFlow.Mode.ADVICE;
         }
 
+        List<String> displayedSkus = destinationChanged
+                ? List.of()
+                : (deterministicQuery.continuation() != null
+                        ? deterministicQuery.continuation().displayedSkus()
+                        : (state != null ? state.displayedSkus() : List.of()));
+        ProductSelection.Preference selectionPreference = toSelectionPreference(extracted.selectionPreference());
+        if (orderIntent) {
+            if (selectionPreference != ProductSelection.Preference.NONE) {
+                trip.sku = null;
+                trip.selectionInvalid = false;
+            } else if (trip.sku != null) {
+                trip.selectionInvalid = false;
+            } else if (displayedSkus.size() == 1) {
+                trip.sku = displayedSkus.getFirst();
+                trip.selectionInvalid = false;
+            } else {
+                trip.selectionInvalid = true;
+            }
+        }
+
         Integer days = trip.durations.size() == 1 ? trip.durations.getFirst()
                 : (trip.dates != null ? trip.dates.minimumDays() : null);
         if (days != null && (days < 1 || days > 3650)) days = null;
 
         Set<ProductAdvisor.Detail> details = buildMergedDetails(deterministicQuery, trip, mode, days);
+        if (trip.selectionInvalid) {
+            details.add(ProductAdvisor.Detail.SELECTION);
+        }
+        boolean hasMissingDetailSlots = details.stream().anyMatch(d -> d != ProductAdvisor.Detail.SUPPORT_FOLLOWUP);
+        boolean orderSelection = orderIntent && !trip.selectionInvalid && !hasMissingDetailSlots;
+        if (orderSelection) {
+            details.add(ProductAdvisor.Detail.ORDER_SELECTION);
+        }
 
-        List<String> displayedSkus = deterministicQuery.continuation() != null
-                ? deterministicQuery.continuation().displayedSkus()
-                : (state != null ? state.displayedSkus() : List.of());
         ProductQueryParser.Query mergedQuery = new ProductQueryParser.Query(
                 true, Set.copyOf(trip.countries), days, trip.requirements.perUnit(trip.budget.value()),
                 trip.sku, Set.copyOf(details), trip.dates, trip.data, trip.save(displayedSkus),
                 deterministicQuery.comparisonSkus(), deterministicQuery.ordinalSelected(),
-                trip.region, trip.bundleQuery
+                trip.region, trip.bundleQuery, orderSelection, selectionPreference
         );
         return matchEvaluator.finalizeGrounding(mergedQuery, matchEvaluator.evaluate(mergedQuery, publicAccess));
     }
 
-    private static void applyExtractedDestination(ProductQueryParser.TripContext trip,
-                                                  ProductHybridExtractor.ExtractedQuery extracted) {
+    private static ProductSelection.Preference toSelectionPreference(ProductHybridExtractor.SelectionPreference pref) {
+        if (pref == null) return ProductSelection.Preference.NONE;
+        return switch (pref) {
+            case CHEAPEST -> ProductSelection.Preference.CHEAPEST;
+            case HIGHEST_DATA -> ProductSelection.Preference.HIGHEST_DATA;
+            case CURRENT -> ProductSelection.Preference.NONE;
+        };
+    }
+
+    private static boolean applyExtractedDestination(ProductQueryParser.TripContext trip,
+                                                     ProductHybridExtractor.ExtractedQuery extracted) {
         if (!extracted.countries().isEmpty()) {
-            trip.countries = Set.copyOf(extracted.countries());
+            Set<String> newCountries = Set.copyOf(extracted.countries());
+            boolean sameDestination = trip.countries.equals(newCountries)
+                    && trip.region == null && trip.bundleQuery == null;
+            trip.countries = newCountries;
             trip.region = null;
             trip.bundleQuery = null;
-            resetSelectionForDestination(trip);
+            if (!sameDestination) {
+                resetSelectionForDestination(trip);
+                return true;
+            }
+            return false;
         } else if (extracted.bundleQuery() != null) {
+            String newBundle = ProductQueryParser.boundedBundleQuery(
+                    ProductCatalogService.normalize(extracted.bundleQuery()).strip());
+            boolean sameDestination = trip.countries.isEmpty()
+                    && trip.region == null && Objects.equals(trip.bundleQuery, newBundle);
             trip.countries = Set.of();
-            trip.bundleQuery = ProductQueryParser.boundedBundleQuery(ProductCatalogService.normalize(extracted.bundleQuery()).strip());
+            trip.bundleQuery = newBundle;
             trip.region = null;
-            resetSelectionForDestination(trip);
+            if (!sameDestination) {
+                resetSelectionForDestination(trip);
+                return true;
+            }
+            return false;
         } else if (extracted.region() != null) {
+            boolean sameDestination = trip.countries.isEmpty()
+                    && trip.bundleQuery == null && Objects.equals(trip.region, extracted.region());
             trip.countries = Set.of();
             trip.region = extracted.region();
             trip.bundleQuery = null;
-            resetSelectionForDestination(trip);
+            if (!sameDestination) {
+                resetSelectionForDestination(trip);
+                return true;
+            }
+            return false;
         }
+        return false;
     }
 
     private static void resetSelectionForDestination(ProductQueryParser.TripContext trip) {
@@ -169,8 +234,11 @@ final class ProductHybridCoordinator {
     }
 
     private static void applyExtractedConstraints(ProductQueryParser.TripContext trip,
-                                                  ProductHybridExtractor.ExtractedQuery extracted) {
+                                                  ProductHybridExtractor.ExtractedQuery extracted,
+                                                  boolean orderIntent) {
         if (extracted.days() != null) {
+            boolean sameDuration = trip.durations.equals(List.of(extracted.days()))
+                    && trip.dates == null && !trip.month && !trip.durationAmbiguous;
             trip.durations = List.of(extracted.days());
             trip.durationAmbiguous = false;
             trip.month = false;
@@ -178,8 +246,10 @@ final class ProductHybridCoordinator {
             trip.dates = null;
             trip.departure = null;
             trip.returnDate = null;
-            trip.sku = null;
-            trip.selectionInvalid = false;
+            if (!sameDuration && !orderIntent) {
+                trip.sku = null;
+                trip.selectionInvalid = false;
+            }
         }
         if (extracted.budget() != null) {
             trip.budget.amount = extracted.budget().amount();
