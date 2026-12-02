@@ -28,8 +28,23 @@ final class ProductQueryParser {
             List<String> comparisonSkus,
             boolean ordinalSelected,
             String region,
-            String bundleQuery
+            String bundleQuery,
+            boolean orderSelection,
+            ProductSelection.Preference selectionPreference
     ) {
+        Query(boolean intent, Set<String> countries, Integer days, ProductCatalogService.Budget budget,
+              String sku, Set<ProductAdvisor.Detail> details, ProductTravelDates.Range dates,
+              ProductDataRequirement data, ProductConversationState continuation,
+              List<String> comparisonSkus, boolean ordinalSelected, String region, String bundleQuery) {
+            this(intent, countries, days, budget, sku, details, dates, data, continuation,
+                    comparisonSkus, ordinalSelected, region, bundleQuery,
+                    false, ProductSelection.Preference.NONE);
+        }
+
+        Query {
+            selectionPreference = selectionPreference == null ? ProductSelection.Preference.NONE : selectionPreference;
+        }
+
         ProductAdvisor.RequestInfo info() {
             return new ProductAdvisor.RequestInfo(countries, days, dates);
         }
@@ -142,6 +157,8 @@ final class ProductQueryParser {
         List<String> comparisonSkus = List.of();
         List<String> displayedSkus;
         boolean lastTurnWasOrdinal;
+        boolean orderSelection;
+        ProductSelection.Preference selectionPreference = ProductSelection.Preference.NONE;
 
         ParseState(TripContext trip, List<String> displayedSkus) {
             this.trip = trip;
@@ -186,6 +203,8 @@ final class ProductQueryParser {
     private void processUserTurn(String turn, ParseState state) {
         TripContext trip = state.trip;
         trip.browseEnd = false;
+        state.orderSelection = false;
+        state.selectionPreference = ProductSelection.Preference.NONE;
         String text = ProductCatalogService.normalize(turn);
         var dateInput = ProductTravelDates.parse(turn);
         String durationText = ProductQuantities.normalize(dateInput.durationText());
@@ -198,11 +217,14 @@ final class ProductQueryParser {
         Integer ordinal = ProductSelection.ordinal(turn);
         var skuMatch = SKU.matcher(turn);
         String exactSku = skuMatch.find() ? skuMatch.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*", "") : null;
+        ProductSelection.Preference preference = ProductSelection.preference(turn);
+        boolean orderSelected = ProductSelection.isOrderSelection(turn);
         var dataInput = ProductDataRequirement.parse(SKU.matcher(turn).replaceAll(" "));
         boolean browse = ProductSalesFlow.browse(text);
         boolean salesHint = browse || (PRODUCT.matcher(text).find() && (SALES.matcher(text).find()
                 || ProductSalesFlow.wantsAdvice(text) || ProductSalesFlow.availability(text)
                 || !durations.isEmpty() || month || dataInput.mentioned()
+                || preference != ProductSelection.Preference.NONE
                 || extractCanonicalRegion(text) != null || extractNamedBundle(turn, text) != null));
         boolean countrySlot = trip.active && trip.countries.isEmpty()
                 && trip.flow.mode() != ProductSalesFlow.Mode.BROWSE && trip.flow.candidateCountry() == null;
@@ -231,12 +253,21 @@ final class ProductQueryParser {
                 && (extractedBundle != null || extractedRegion != null || REGIONAL_OR_NAMED_BUNDLE.matcher(text).find() || NAMED_BUNDLE.matcher(turn).find());
         boolean sales = PRODUCT.matcher(text).find() && (SALES.matcher(text).find() || ProductSalesFlow.wantsAdvice(text)
                 || ProductSalesFlow.availability(text) || !durations.isEmpty() || month || dataInput.mentioned()
+                || preference != ProductSelection.Preference.NONE
                 || extractedBundle != null || extractedRegion != null);
         boolean purchaseWithSupport = support && sales && PURCHASE_WITH_SUPPORT_ACTION.matcher(text).find();
+        boolean hasSelectionContext = trip.active && (trip.sku != null || !state.displayedSkus.isEmpty());
+        boolean deicticOrBareClose = exactSku == null && ordinal == null && preference == ProductSelection.Preference.NONE
+                && !comparing && orderSelected
+                && (ProductSelection.isDeicticThisPlan(turn) || ProductSelection.isBareOrderClose(turn))
+                && !dataInput.mentioned() && !budgetInput && !requirementsInput
+                && durations.isEmpty() && !dateInput.mentioned() && !month && destinations.isEmpty() && !regionalOrNamedBundle;
         boolean followup = trip.active && (misplacedNumber || confirmed || denied || candidate != null || regionalOrNamedBundle || next
                 || dateInput.mentioned() || !durations.isEmpty() || durationAmbiguous || month || !destinations.isEmpty()
                 || !countries.excluded().isEmpty() || budgetInput || dataInput.mentioned() || requirementsInput || comparing
-                || destinationChange || SALES.matcher(text).find() || FOLLOWUP_MORE_DETAILS.matcher(text).find());
+                || destinationChange || SALES.matcher(text).find() || FOLLOWUP_MORE_DETAILS.matcher(text).find()
+                || preference != ProductSelection.Preference.NONE
+                || (deicticOrBareClose && hasSelectionContext));
         state.intent = (!support || purchaseWithSupport) && (sales || followup || browse || candidate != null || ordinal != null || exactSku != null);
         if (!state.intent) {
             if ((!support || trip.flow.awaiting() == ProductSalesFlow.Slot.NONE) && !ProductSalesFlow.acknowledgement(text)) {
@@ -248,6 +279,7 @@ final class ProductQueryParser {
         }
         boolean barePurchaseOpening = ProductSalesFlow.wantsAdvice(text) && PRODUCT.matcher(text).find()
                 && !browse && !next && !comparing && ordinal == null && exactSku == null
+                && preference == ProductSelection.Preference.NONE && !orderSelected
                 && destinations.isEmpty() && countries.excluded().isEmpty() && candidate == null
                 && !regionalOrNamedBundle && durations.isEmpty() && !durationAmbiguous && !month
                 && !dateInput.mentioned() && !budgetInput && !dataInput.mentioned()
@@ -268,6 +300,7 @@ final class ProductQueryParser {
             state.trip = trip;
             state.displayedSkus = List.of();
             trip.sku = exactSku;
+            state.orderSelection = orderSelected;
             destinations = ProductCountryMatcher.countryCodes(turn.substring(0, skuMatch.start()) + " " + turn.substring(skuMatch.end()));
         } else if (regionalOrNamedBundle && ordinal == null) {
             trip.countries = Set.of();
@@ -328,8 +361,10 @@ final class ProductQueryParser {
         } else if (next) {
             trip.browseEnd = !trip.flow.hasMore() || trip.flow.page() >= 100;
             if (!trip.browseEnd) trip.flow = trip.flow.page(trip.flow.page() + 1);
-        } else if (sales || !durations.isEmpty() || month || dateInput.mentioned()) {
+        } else if (sales || !durations.isEmpty() || month || dateInput.mentioned()
+                || preference != ProductSelection.Preference.NONE || orderSelected) {
             trip.flow = trip.flow.mode(ProductSalesFlow.availability(text) && durations.isEmpty() && !month && !dateInput.mentioned()
+                    && preference == ProductSelection.Preference.NONE && !orderSelected
                     ? ProductSalesFlow.Mode.AVAILABILITY
                     : ProductSalesFlow.Mode.ADVICE);
         }
@@ -369,6 +404,24 @@ final class ProductQueryParser {
         if (ordinal != null && exactSku == null && !comparing) {
             trip.selectionInvalid = ordinal < 1 || ordinal > state.displayedSkus.size();
             trip.sku = trip.selectionInvalid ? null : state.displayedSkus.get(ordinal - 1);
+            state.orderSelection = !trip.selectionInvalid && orderSelected;
+        } else if (preference != ProductSelection.Preference.NONE && exactSku == null && !comparing) {
+            trip.sku = null;
+            trip.selectionInvalid = false;
+            state.selectionPreference = preference;
+            state.orderSelection = orderSelected;
+        } else if (deicticOrBareClose && hasSelectionContext) {
+            if (trip.sku != null) {
+                trip.selectionInvalid = false;
+                state.orderSelection = true;
+            } else if (state.displayedSkus.size() == 1) {
+                trip.sku = state.displayedSkus.getFirst();
+                trip.selectionInvalid = false;
+                state.orderSelection = true;
+            } else if (state.displayedSkus.size() > 1) {
+                trip.selectionInvalid = true;
+                state.orderSelection = false;
+            }
         }
         state.lastTurnWasOrdinal = ordinal != null && exactSku == null && !comparing;
     }
@@ -516,6 +569,11 @@ final class ProductQueryParser {
         if (trip.flow.mode() == ProductSalesFlow.Mode.AVAILABILITY && days == null && trip.sku == null && !countries.isEmpty()) {
             details.add(ProductAdvisor.Detail.COUNTRY_AVAILABLE);
         }
+        boolean hasMissingDetailSlots = details.stream()
+                .anyMatch(d -> d != ProductAdvisor.Detail.SUPPORT_FOLLOWUP);
+        if (state.orderSelection && !trip.selectionInvalid && !hasMissingDetailSlots) {
+            details.add(ProductAdvisor.Detail.ORDER_SELECTION);
+        }
         if (!details.contains(ProductAdvisor.Detail.CONFIRM_COUNTRY)) {
             trip.flow = trip.flow.awaiting(
                     details.contains(ProductAdvisor.Detail.COUNTRY) || details.contains(ProductAdvisor.Detail.DESTINATION_CHANGE)
@@ -528,7 +586,8 @@ final class ProductQueryParser {
         return new Query(
                 true, Set.copyOf(countries), days, trip.requirements.perUnit(trip.budget.value()),
                 trip.sku, Set.copyOf(details), trip.dates, trip.data, trip.save(state.displayedSkus),
-                state.comparisonSkus, state.lastTurnWasOrdinal, trip.region, trip.bundleQuery
+                state.comparisonSkus, state.lastTurnWasOrdinal, trip.region, trip.bundleQuery,
+                state.orderSelection, state.selectionPreference
         );
     }
 
