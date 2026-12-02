@@ -125,8 +125,9 @@ public class ProductAdvisor {
         List<LlmChatMessage> safeHistory = history == null ? List.of() : history;
         Query query = query(safeQuestion, safeHistory, state);
         Grounding answer = finalizeGrounding(query, resolve(query, publicAccess));
-        if (shouldInvokeHybridFallback(safeQuestion, answer, publicAccess, state)) {
-            Optional<ProductHybridExtractor.ExtractedQuery> extracted = hybridExtractor.extract(safeQuestion, safeHistory, state);
+        if (shouldInvokeHybridFallback(safeQuestion, query, answer, publicAccess, state)) {
+            ProductConversationState extractorState = answer.continuation() != null ? answer.continuation() : state;
+            Optional<ProductHybridExtractor.ExtractedQuery> extracted = hybridExtractor.extract(safeQuestion, safeHistory, extractorState);
             if (extracted.isPresent()) {
                 return applyHybridExtraction(publicAccess, state, query, answer, extracted.get());
             }
@@ -155,7 +156,7 @@ public class ProductAdvisor {
         return answer.continuing(continuation);
     }
 
-    private boolean shouldInvokeHybridFallback(String question, Grounding answer, boolean publicAccess, ProductConversationState state) {
+    private boolean shouldInvokeHybridFallback(String question, Query query, Grounding answer, boolean publicAccess, ProductConversationState state) {
         if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
         String trimmed = question.trim();
@@ -167,6 +168,7 @@ public class ProductAdvisor {
             return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find();
         }
         if (answer.status() == Status.NEEDS_DETAILS) {
+            if (query != null && (query.bundleQuery() != null || query.region() != null)) return false;
             boolean missingCountryOrDays = answer.details().contains(Detail.COUNTRY) || answer.details().contains(Detail.DAYS);
             if (!missingCountryOrDays || trimmed.length() <= 15) return false;
             return answer.details().stream().noneMatch(ZONE_B_EXCLUDED_DETAILS::contains);
