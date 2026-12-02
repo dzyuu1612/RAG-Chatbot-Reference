@@ -4,6 +4,7 @@ import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import java.util.*;
@@ -47,7 +48,7 @@ public class ProductAdvisor {
         }
     }
     private record Query(boolean intent, Set<String> countries, Integer days, ProductCatalogService.Budget budget,
-                         String sku, Set<Detail> details, ProductTravelDates.Range dates, ProductDataRequirement data,ProductConversationState continuation,List<String> comparisonSkus,boolean ordinalSelected) {
+                         String sku, Set<Detail> details, ProductTravelDates.Range dates, ProductDataRequirement data,ProductConversationState continuation,List<String> comparisonSkus,boolean ordinalSelected,String region,String bundleQuery) {
         RequestInfo info() { return new RequestInfo(countries,days,dates); }
     }
     private record CountryMatch(int start, int end, String code) { }
@@ -60,6 +61,38 @@ public class ProductAdvisor {
     private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|refund|qr|signal|error|setup)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|check\\s*(?:thiet bi|may|dien thoai|iphone|samsung|eid|lock|unlock)|kiem tra\\s*(?:thiet bi|may|dien thoai|iphone|samsung|tuong thich|esim|eid|lock|unlock)|(?:thiet bi|may|dien thoai|iphone|samsung).{0,25}(?:co\\s+(?:ho tro|dung duoc|sai duoc|xai duoc|tuong thich)|dung duoc esim)|cach\\s*(?:kiem tra|check).{0,25}(?:thiet bi|may|esim|lock|unlock)|\\b(?:check\\s+(?:my\\s+)?(?:device|phone|compatibility|eid)|device\\s+compatibility|is\\s+my\\s+(?:phone|device)\\s+(?:compatible|unlocked|locked)|does\\s+my\\s+(?:phone|device)\\s+support\\s+esim|how\\s+to\\s+check\\s+(?:if\\s+)?(?:my\\s+)?(?:phone|device|esim))\\b|检查设备|检查手机|查询设备|设备兼容|是否支持esim|查看eid|기기\\s*(?:확인|호환)|단말기\\s*(?:확인|호환)|휴대폰\\s*(?:확인|호환)|esim\\s*지원\\s*(?:기기|여부|확인)|호환\\s*(?:기기|여부|확인)|端末\\s*(?:の)?(?:確認|互換)|機種\\s*(?:確認|対応)|対応機種|esim\\s*(?:対応確認|使えるか確認)|simロック確認|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제|インストール|アクティベート|開通|接続でき|使えない|圏外|データローミング|返金|不具合");
     private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|asia|southeast\\s+asia|north\\s+america|south\\s+america|latin\\s+america|middle\\s+east|africa|oceania|global|worldwide|regional|multi[- ]?country|multi[- ]?region)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセ아니아|グローバル|周遊|複数国");
     private static final Pattern NAMED_BUNDLE = Pattern.compile("\\b(?:gói|goi|package|plan)\\s+[A-Z]{2,}[A-Z0-9-]*\\s+[A-Z0-9]{1,4}\\b", Pattern.UNICODE_CASE);
+    private static final Pattern EXPLICIT_APAC_BUNDLE = Pattern.compile("(?<![A-Za-z0-9])(APAC(?:\\s+|-)([A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
+    private static final Pattern HYPHEN_APAC_BUNDLE = Pattern.compile("(?<![a-z0-9])(apac-[a-z0-9]{1,4})(?![a-z0-9-])");
+    private static final Pattern NAMED_BUNDLE_CODE = Pattern.compile("(?iu)(?<!\\p{L})(?:gói|goi|package|plan)\\s+((?-i:[A-Z]{2,}[A-Z0-9-]*(?:\\s+[A-Z0-9]{1,4})?|[A-Z][A-Za-z0-9-]+\\s+[A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
+    private static final Pattern TRAILING_UNIT_OR_DURATION = Pattern.compile("(?iu)^\\s*(?:ngày|ngay|days?|tuần|tuan|weeks?|tháng|thang|months?|gb|mb|tb|vnd|usd|eur|gbp|cny|jpy|krw)(?!\\p{L})");
+    private static final Set<String> NON_BUNDLE_CODES = Set.of(
+            "ESIM", "E-SIM", "SIM", "GB", "MB", "TB", "2G", "3G", "4G", "5G",
+            "QR", "EID", "SMS", "FUP", "AI", "SKU", "EU", "APAC", "ASEAN",
+            "VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW"
+    );
+    private static final List<Map.Entry<String, Pattern>> CANONICAL_REGIONS = List.of(
+            Map.entry("North America", Pattern.compile("(?<![a-z])(?:north\\s+america|bac\\s+my)(?![a-z])|北美洲|北美|북아메리카|북미|北アメリカ|北米")),
+            Map.entry("South America", Pattern.compile("(?<![a-z])(?:south\\s+america|nam\\s+my)(?![a-z])|南美洲|南美|남아메리카|남미|南アメリカ|南米")),
+            Map.entry("Global", Pattern.compile("(?<![a-z])(?:global|worldwide|toan\\s+cau)(?![a-z])|全球|글로벌|グローバル")),
+            Map.entry("Asia", Pattern.compile("(?<![a-z])(?:southeast\\s+asia|se\\s+asia|dong\\s+nam\\s+a|chau\\s+a|asia|asean|apac)(?![a-z])|东南亚|東南亞|亚洲|亞洲|亚太|亞太|동남아시아|동남아|아시아|아태|東南アジア|アジア太平洋|アジア")),
+            Map.entry("Europe", Pattern.compile("(?<![a-z])(?:europe|chau\\s+au|e\\.?u\\.?)(?![a-z])|欧洲|歐洲|유럽|ヨーロッパ|欧州")),
+            Map.entry("Africa", Pattern.compile("(?<![a-z])(?:africa|chau\\s+phi)(?![a-z])|非洲|아프리카|アフリカ")),
+            Map.entry("Oceania", Pattern.compile("(?<![a-z])(?:oceania|chau\\s+dai\\s+duong)(?![a-z])|大洋洲|오세아니아|オセアニア"))
+    );
+    private static final Set<Detail> ZONE_B_EXCLUDED_DETAILS = EnumSet.of(
+            Detail.TRANSACTION, Detail.CAPABILITIES, Detail.DATE_RANGE, Detail.ITINERARY,
+            Detail.ALTERNATIVES, Detail.BROWSE, Detail.SELECTION, Detail.COMPARISON,
+            Detail.TOPUP_UNCONFIRMED, Detail.CONFIRM_COUNTRY, Detail.MULTIPLE_DURATIONS, Detail.INVALID_DATES
+    );
+    private static final Pattern TRIVIAL_GREETING = Pattern.compile("^(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|你好|您好|早上好|晚上好|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
+    private static final Pattern HYBRID_SIGNAL = Pattern.compile(
+            "esim|e-sim|\\b(?:sim|data|wifi|internet|roaming|4g|5g|gb|mb|unlimited|hotspot|plan|plans|package|packages|goi|cuoc|mang|dung luong"
+                    + "|travel|trip|tour|flight|fly|flying|visit|visiting|going|vacation|holiday|abroad|overseas|buy|purchase|need|want|looking|recommend|suggest|advise|price|cost|budget|cheap|cheaper|cheapest|week|weeks|fortnight|month|days?|di|den|sang|du lich|cong tac|bay|mua|can|muon|tim|tu van|gia|bao nhieu|re|tuan|thang|ngay"
+                    + "|tokyo|osaka|kyoto|sapporo|fukuoka|nagoya|okinawa|narita|haneda|seoul|busan|incheon|jeju|sydney|melbourne|brisbane|perth|bangkok|phuket|chiang mai|pattaya|taipei|kaohsiung|taichung|shanghai|beijing|guangzhou|shenzhen|chengdu|london|manchester|paris|lyon|nice|rome|milan|venice|berlin|munich|frankfurt|madrid|barcelona|amsterdam|zurich|geneva|vienna|prague|new york|nyc|los angeles|san francisco|las vegas|chicago|miami|seattle|honolulu|hawaii|bali|jakarta|kuala lumpur|penang|manila|cebu|dubai|abu dhabi|doha|istanbul|toronto|vancouver|montreal|auckland|queenstown|siem reap|phnom penh|vientiane|luang prabang|hanoi|ha noi|ho chi minh|saigon|da nang|nha trang|phu quoc)\\b"
+                    + "|套餐|流量|上网|漫游|旅游|旅行|出差|出国|买|购买|推荐|价格|预算|星期|周|月|天"
+                    + "|요금제|유심|이심|데이터|로밍|와이파이|여행|출장|해외|추천|구매|가격|예산|주|달|일"
+                    + "|プラン|データ|ローミング|ギガ|旅行|出張|海外|買|購入|おすすめ|料金|価格|予算|週間|か月|ヶ月|日"
+                    + "|東京|大阪|京都|札幌|福岡|沖縄|ソウル|釜山|済州|제주|부산|서울|시드니|멜버른|シドニー|メルボルン|バンコク|台北|高雄|上海|北京|广州|深圳|伦敦|ロンドン|런던|巴黎|パリ|파리|纽约|ニューヨーク|뉴욕|洛杉矶|旧金山|夏威夷|ハワイ|하와이|バリ|발리|巴厘岛|迪拜|ドバイ|두바이");
     private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|goi|san pham)\\b|套餐|产品|產品|요금제|유심|이심|상품|패키지|플랜|プラン|商品|パッケージ");
     private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊|추천|구매|판매|여행|출장|가격|비용|예산|요금제|목록|저렴|유효기간|지원|가능|찾고|찾아|알려|얼마|おすすめ|購入|買|販売|利用可能|使える|料金|価格|予算|旅行|出張|有効期間|一覧|探|見せ|教えて");
     private static final Pattern RECOMMEND = Pattern.compile("\\b(?:recommend|travel|suitable|cheaper|cheapest)\\b|tu van|phu hop|du lich|推荐|推薦|适合|適合|旅行|旅游|旅遊|추천|여행|출장|저렴|찾고|찾아|おすすめ|旅行|出張|安い|探");
@@ -69,7 +102,13 @@ public class ProductAdvisor {
     private static final Map<String,String> COUNTRIES = countries();
     private final ProductCatalogService catalog;
     private final ObjectMapper mapper;
+    private ProductHybridExtractor hybridExtractor;
     public ProductAdvisor(ProductCatalogService catalog, ObjectMapper mapper) { this.catalog = catalog; this.mapper = mapper; }
+
+    @Autowired(required = false)
+    public void setHybridExtractor(ProductHybridExtractor hybridExtractor) {
+        this.hybridExtractor = hybridExtractor;
+    }
 
     public String context(String question, List<LlmChatMessage> history) { return grounding(question, history).context(); }
     public Grounding grounding(String question, List<LlmChatMessage> history) { return resolve(question, history, false); }
@@ -82,8 +121,20 @@ public class ProductAdvisor {
         return resolve(question,history,publicAccess,null);
     }
     private Grounding resolve(String question,List<LlmChatMessage> history,boolean publicAccess,ProductConversationState state) {
-        Query query = query(question == null ? "" : question, history == null ? List.of() : history,state);
-        Grounding answer=resolve(query,publicAccess);
+        String safeQuestion = question == null ? "" : question;
+        List<LlmChatMessage> safeHistory = history == null ? List.of() : history;
+        Query query = query(safeQuestion, safeHistory, state);
+        Grounding answer = finalizeGrounding(query, resolve(query, publicAccess));
+        if (shouldInvokeHybridFallback(safeQuestion, answer, publicAccess, state)) {
+            Optional<ProductHybridExtractor.ExtractedQuery> extracted = hybridExtractor.extract(safeQuestion, safeHistory, state);
+            if (extracted.isPresent()) {
+                return applyHybridExtraction(publicAccess, state, query, answer, extracted.get());
+            }
+        }
+        return answer;
+    }
+
+    private Grounding finalizeGrounding(Query query, Grounding answer) {
         boolean displayed=answer.status()==Status.MATCHES||answer.status()==Status.NEEDS_DETAILS&&answer.details().contains(Detail.DATE_RANGE)&&!answer.details().contains(Detail.SHORTER_VALIDITY);
         List<String> previousDisplayed=query.continuation()==null?List.of():query.continuation().displayedSkus();
         List<String> skus=query.ordinalSelected()&&!previousDisplayed.isEmpty()
@@ -96,12 +147,189 @@ public class ProductAdvisor {
             var flow=continuation.flow();
             if(flow!=null) {
                 if(answer.details().contains(Detail.COUNTRY_AVAILABLE))flow=flow.mode(ProductSalesFlow.Mode.ADVICE).awaiting(ProductSalesFlow.Slot.DAYS);
+                else if(answer.details().contains(Detail.COUNTRY))flow=flow.awaiting(ProductSalesFlow.Slot.COUNTRY);
                 continuation=continuation.withFlow(answer.status()==Status.NONE?flow:flow.more(answer.details().contains(Detail.BROWSE_MORE)));
             }
             continuation=continuation.withDisplayedSkus(skus);
         }
         return answer.continuing(continuation);
     }
+
+    private boolean shouldInvokeHybridFallback(String question, Grounding answer, boolean publicAccess, ProductConversationState state) {
+        if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
+        if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
+        String trimmed = question.trim();
+        if (trimmed.isEmpty()) return false;
+        String normalized = ProductCatalogService.normalize(trimmed);
+        if (answer.status() == Status.NONE) {
+            if (SUPPORT.matcher(normalized).find()) return false;
+            if (ProductSalesFlow.acknowledgement(normalized) || TRIVIAL_GREETING.matcher(normalized).matches()) return false;
+            return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find();
+        }
+        if (answer.status() == Status.NEEDS_DETAILS) {
+            boolean missingCountryOrDays = answer.details().contains(Detail.COUNTRY) || answer.details().contains(Detail.DAYS);
+            if (!missingCountryOrDays || trimmed.length() <= 15) return false;
+            return answer.details().stream().noneMatch(ZONE_B_EXCLUDED_DETAILS::contains);
+        }
+        return false;
+    }
+
+    private Grounding applyHybridExtraction(boolean publicAccess,
+                                            ProductConversationState state,
+                                            Query deterministicQuery,
+                                            Grounding deterministicAnswer,
+                                            ProductHybridExtractor.ExtractedQuery extracted) {
+        if (extracted.intent() == ProductHybridExtractor.Intent.SUPPORT) {
+            return result(Status.NONE, List.of(), Set.of()).continuing(state);
+        }
+        if (extracted.intent() == ProductHybridExtractor.Intent.OTHER) {
+            return deterministicAnswer.status() == Status.NONE
+                    ? deterministicAnswer
+                    : result(Status.NONE, List.of(), Set.of()).continuing(state);
+        }
+        TripContext trip = deterministicQuery.intent()
+                ? TripContext.load(deterministicQuery.continuation())
+                : TripContext.load(state);
+        trip.active = true;
+
+        if (!extracted.countries().isEmpty()) {
+            trip.countries = Set.copyOf(extracted.countries());
+            trip.region = null;
+            trip.bundleQuery = null;
+            trip.sku = null;
+            trip.selectionInvalid = false;
+            trip.flow = trip.flow.candidate(null);
+            trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION, false);
+        } else if (extracted.bundleQuery() != null) {
+            trip.countries = Set.of();
+            trip.bundleQuery = boundedBundleQuery(ProductCatalogService.normalize(extracted.bundleQuery()).strip());
+            trip.region = null;
+            trip.sku = null;
+            trip.selectionInvalid = false;
+            trip.flow = trip.flow.candidate(null);
+            trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION, false);
+        } else if (extracted.region() != null) {
+            trip.countries = Set.of();
+            trip.region = extracted.region();
+            trip.bundleQuery = null;
+            trip.sku = null;
+            trip.selectionInvalid = false;
+            trip.flow = trip.flow.candidate(null);
+            trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION, false);
+        }
+
+        if (extracted.days() != null) {
+            trip.durations = List.of(extracted.days());
+            trip.durationAmbiguous = false;
+            trip.month = false;
+            trip.invalidDates = false;
+            trip.dates = null;
+            trip.departure = null;
+            trip.returnDate = null;
+            trip.sku = null;
+            trip.selectionInvalid = false;
+        }
+        if (extracted.budget() != null) {
+            trip.budget.amount = extracted.budget().amount();
+            trip.budget.currency = extracted.budget().currencyCode();
+            trip.budget.pending = false;
+        }
+        if (extracted.data() != null) {
+            trip.data = extracted.data();
+            trip.dataPending = false;
+        }
+        if (!extracted.networks().isEmpty() || extracted.topUpRequired() != null) {
+            Set<String> networks = new LinkedHashSet<>(trip.requirements.networks());
+            networks.addAll(extracted.networks());
+            Boolean topUp = extracted.topUpRequired() != null ? extracted.topUpRequired() : trip.requirements.topUpRequired();
+            trip.requirements = new ProductSalesRequirements(
+                    topUp, networks, trip.requirements.quantity(), trip.requirements.groupBudget(),
+                    trip.requirements.pending(), trip.requirements.legs()
+            );
+        }
+
+        ProductSalesFlow.Mode mode = switch (extracted.intent()) {
+            case BROWSE -> ProductSalesFlow.Mode.BROWSE;
+            case AVAILABILITY -> ProductSalesFlow.Mode.AVAILABILITY;
+            default -> ProductSalesFlow.Mode.ADVICE;
+        };
+        trip.flow = trip.flow.mode(mode);
+        if (trip.sku == null) {
+            trip.requiresDuration = mode == ProductSalesFlow.Mode.ADVICE;
+        }
+
+        Integer days = trip.durations.size() == 1 ? trip.durations.getFirst()
+                : (trip.dates != null ? trip.dates.minimumDays() : null);
+        if (days != null && (days < 1 || days > 3650)) days = null;
+
+        Set<Detail> details = EnumSet.noneOf(Detail.class);
+        if (deterministicQuery.intent()) {
+            for (Detail detail : deterministicQuery.details()) {
+                if (detail != Detail.COUNTRY && detail != Detail.DAYS && detail != Detail.COUNTRY_AVAILABLE
+                        && detail != Detail.CONFIRM_COUNTRY && detail != Detail.BROWSE
+                        && !(detail == Detail.DESTINATION_CHANGE && (!trip.countries.isEmpty() || trip.region != null || trip.bundleQuery != null))) {
+                    details.add(detail);
+                }
+            }
+        }
+        boolean hasDestination = !trip.countries.isEmpty() || trip.region != null || trip.bundleQuery != null;
+        if (!hasDestination && trip.sku == null && mode != ProductSalesFlow.Mode.BROWSE) {
+            details.add(Detail.COUNTRY);
+        }
+        if (mode == ProductSalesFlow.Mode.BROWSE && trip.sku == null && !details.contains(Detail.COMPARISON)) {
+            details.add(Detail.BROWSE);
+        }
+        if (mode == ProductSalesFlow.Mode.AVAILABILITY && days == null && trip.sku == null) {
+            if (!trip.countries.isEmpty()) details.add(Detail.COUNTRY_AVAILABLE);
+            else if (hasDestination) details.add(Detail.DAYS);
+        } else if (days == null && trip.sku == null && mode == ProductSalesFlow.Mode.ADVICE && !trip.month) {
+            details.add(Detail.DAYS);
+        }
+        if (!details.contains(Detail.CONFIRM_COUNTRY)) {
+            trip.flow = trip.flow.awaiting(
+                    details.contains(Detail.COUNTRY) || details.contains(Detail.DESTINATION_CHANGE)
+                            ? ProductSalesFlow.Slot.COUNTRY
+                            : details.contains(Detail.DAYS) || details.contains(Detail.CALENDAR_MONTH) || details.contains(Detail.MULTIPLE_DURATIONS) || details.contains(Detail.COUNTRY_AVAILABLE)
+                                    ? ProductSalesFlow.Slot.DAYS
+                                    : ProductSalesFlow.Slot.NONE
+            );
+        }
+
+        List<String> displayedSkus = deterministicQuery.continuation() != null
+                ? deterministicQuery.continuation().displayedSkus()
+                : (state != null ? state.displayedSkus() : List.of());
+        Query mergedQuery = new Query(
+                true, Set.copyOf(trip.countries), days, trip.requirements.perUnit(trip.budget.value()),
+                trip.sku, Set.copyOf(details), trip.dates, trip.data, trip.save(displayedSkus),
+                deterministicQuery.comparisonSkus(), deterministicQuery.ordinalSelected(),
+                trip.region, trip.bundleQuery
+        );
+        return finalizeGrounding(mergedQuery, resolve(mergedQuery, publicAccess));
+    }
+
+    private ProductCatalogService.AdviceSnapshot fetchAdviceSnapshot(Query query, ProductSalesRequirements requirements) {
+        if (!query.comparisonSkus().isEmpty()) {
+            return catalog.comparisonSnapshot(query.comparisonSkus());
+        }
+        if (query.sku() == null && query.countries().isEmpty()) {
+            if (query.bundleQuery() != null) {
+                return catalog.adviceSnapshotByBundle(query.bundleQuery(), query.days(), query.budget(), query.data(), requirements);
+            }
+            if (query.region() != null) {
+                return catalog.adviceSnapshotByRegion(query.region(), query.days(), query.budget(), query.data(), requirements);
+            }
+        }
+        if (query.details().contains(Detail.BROWSE)) {
+            return catalog.browseSnapshot(query.countries(), query.days(), query.budget(), query.data(), requirements, query.continuation().flow().page());
+        }
+        if (requirements.filtersCatalogue()) {
+            return catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku(), query.data(), requirements);
+        }
+        return query.data() == null
+                ? catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku())
+                : catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku(), query.data());
+    }
+
     private Grounding resolve(Query query,boolean publicAccess) {
         if (!query.intent()) return result(Status.NONE, List.of(), Set.of());
         if(query.details().contains(Detail.TRANSACTION))return result(Status.NEEDS_DETAILS,List.of(),Set.of(Detail.TRANSACTION),query.info());
@@ -115,13 +343,12 @@ public class ProductAdvisor {
         ProductCatalogService.AdviceSnapshot snapshot;
         ProductSalesRequirements requirements=query.continuation()==null?ProductSalesRequirements.empty():query.continuation().requirements();
         if(requirements==null)requirements=ProductSalesRequirements.empty();
-        try { snapshot = query.details().contains(Detail.BROWSE)?catalog.browseSnapshot(query.countries(),query.days(),query.budget(),query.data(),requirements,query.continuation().flow().page())
-                :!query.comparisonSkus().isEmpty()?catalog.comparisonSnapshot(query.comparisonSkus())
-                :requirements.filtersCatalogue()?catalog.adviceSnapshot(query.countries(),query.days(),query.budget(),query.sku(),query.data(),requirements)
-                :query.data()==null?catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku())
-                :catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku(),query.data()); }
+        try { snapshot = fetchAdviceSnapshot(query, requirements); }
         catch (DataAccessException | com.blueai.auth.exception.ApiException unavailable) {
             return result(Status.UNAVAILABLE, List.of(), Set.of());
+        }
+        if (snapshot == null) {
+            snapshot = new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of());
         }
         if (snapshot.availability() == ProductCatalogService.Availability.UNAVAILABLE)
             return result(Status.UNAVAILABLE, List.of(), Set.of());
@@ -146,14 +373,8 @@ public class ProductAdvisor {
         if(verified.isEmpty() && Boolean.TRUE.equals(verifiedRequirements.topUpRequired()) && query.comparisonSkus().isEmpty()) {
             ProductSalesRequirements withoutTopUp=verifiedRequirements.withoutTopUp();
             try {
-                ProductCatalogService.AdviceSnapshot unconfirmedSnapshot = query.details().contains(Detail.BROWSE)
-                        ? catalog.browseSnapshot(query.countries(),query.days(),query.budget(),query.data(),withoutTopUp,query.continuation().flow().page())
-                        : (withoutTopUp.filtersCatalogue()
-                                ? catalog.adviceSnapshot(query.countries(),query.days(),query.budget(),query.sku(),query.data(),withoutTopUp)
-                                : query.data()==null
-                                        ? catalog.adviceSnapshot(query.countries(),query.days(),query.budget(),query.sku())
-                                        : catalog.adviceSnapshot(query.countries(),query.days(),query.budget(),query.sku(),query.data()));
-                if(unconfirmedSnapshot.availability()==ProductCatalogService.Availability.READY) {
+                ProductCatalogService.AdviceSnapshot unconfirmedSnapshot = fetchAdviceSnapshot(query, withoutTopUp);
+                if(unconfirmedSnapshot != null && unconfirmedSnapshot.availability()==ProductCatalogService.Availability.READY) {
                     boolean hasUnconfirmedTopUp = unconfirmedSnapshot.facts().stream()
                             .filter(ProductQuality::eligible)
                             .filter(withoutTopUp::matches)
@@ -166,6 +387,29 @@ public class ProductAdvisor {
                     }
                 }
             } catch (DataAccessException | com.blueai.auth.exception.ApiException ignored) { }
+        }
+        if (verified.isEmpty() && shorter.isEmpty() && query.sku() == null && query.countries().isEmpty()
+                && (query.region() != null || query.bundleQuery() != null)) {
+            boolean hasFilters = query.budget() != null || query.data() != null || verifiedRequirements.filtersCatalogue();
+            boolean regionOrBundleKnown = false;
+            if (hasFilters) {
+                try {
+                    ProductCatalogService.AdviceSnapshot probe = query.bundleQuery() != null
+                            ? catalog.adviceSnapshotByBundle(query.bundleQuery(), null, null, null, ProductSalesRequirements.empty())
+                            : catalog.adviceSnapshotByRegion(query.region(), null, null, null, ProductSalesRequirements.empty());
+                    regionOrBundleKnown = probe != null
+                            && probe.availability() == ProductCatalogService.Availability.READY
+                            && probe.facts().stream().anyMatch(ProductQuality::eligible);
+                } catch (DataAccessException | com.blueai.auth.exception.ApiException unavailable) {
+                    return result(Status.UNAVAILABLE, List.of(), Set.of());
+                }
+            }
+            if (!regionOrBundleKnown) {
+                Set<Detail> fallbackDetails = new HashSet<>(query.details());
+                fallbackDetails.remove(Detail.BROWSE);
+                fallbackDetails.add(Detail.COUNTRY);
+                return result(Status.NEEDS_DETAILS, List.of(), fallbackDetails, query.info());
+            }
         }
         Set<Detail> details=new HashSet<>(query.details());
         if(details.contains(Detail.BROWSE)&&verified.size()>6)details.add(Detail.BROWSE_MORE);
@@ -199,11 +443,11 @@ public class ProductAdvisor {
         ProductDataRequirement data;
         ProductSalesRequirements requirements=ProductSalesRequirements.empty();
         ProductSalesFlow flow=ProductSalesFlow.advice();
-        String sku;
+        String sku,region,bundleQuery;
         ProductConversationState save(List<String> displayed) {
             return !active?null:new ProductConversationState(1,countries,durations,month,requiresDuration,durationAmbiguous,invalidDates,
                     departure==null?null:departure.toString(),returnDate==null?null:returnDate.toString(),
-                    budget.amount==null?null:budget.amount.toPlainString(),budget.currency,budget.pending,data,dataPending,sku,selectionInvalid,displayed,requirements,flow);
+                    budget.amount==null?null:budget.amount.toPlainString(),budget.currency,budget.pending,data,dataPending,sku,selectionInvalid,displayed,requirements,flow,region,bundleQuery);
         }
         static TripContext load(ProductConversationState state) {
             TripContext trip=new TripContext();
@@ -220,6 +464,7 @@ public class ProductAdvisor {
                 }
                 trip.budget.amount=state.budgetAmount()==null?null:new java.math.BigDecimal(state.budgetAmount());trip.budget.currency=state.budgetCurrency();trip.budget.pending=state.budgetPending();
                 trip.data=state.data();trip.dataPending=state.dataPending();trip.sku=state.selectedSku();trip.selectionInvalid=state.selectionInvalid();
+                trip.region=state.region();trip.bundleQuery=state.bundleQuery();
                 return trip;
             }catch(IllegalArgumentException|java.time.DateTimeException invalid){return new TripContext();}
         }
@@ -234,7 +479,7 @@ public class ProductAdvisor {
         boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
                 && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧").matcher(current).find();
         TripContext trip=TripContext.load(saved);boolean intent=false;List<String> comparisonSkus=List.of();
-        if(transaction)return new Query(true,trip.countries,null,null,null,Set.of(Detail.TRANSACTION),null,null,trip.save(List.of()),List.of(),false);
+        if(transaction)return new Query(true,trip.countries,null,null,null,Set.of(Detail.TRANSACTION),null,null,trip.save(List.of()),List.of(),false,trip.region,trip.bundleQuery);
         List<String> displayedSkus=trip.active?saved.displayedSkus():List.of();
         List<LlmChatMessage> turns=new ArrayList<>(trip.active?List.of():history);
         turns.add(new LlmChatMessage("user",question));
@@ -265,7 +510,7 @@ public class ProductAdvisor {
             String withoutSku=SKU.matcher(turn).replaceAll(" ");
             var dataInput=ProductDataRequirement.parse(withoutSku);
             boolean browse=ProductSalesFlow.browse(text);
-            boolean salesHint=browse||(PRODUCT.matcher(text).find()&&(SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned()));
+            boolean salesHint=browse||(PRODUCT.matcher(text).find()&&(SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned()||extractCanonicalRegion(text)!=null||extractNamedBundle(turn,text)!=null));
             boolean countrySlot=trip.active&&trip.countries.isEmpty()&&trip.flow.mode()!=ProductSalesFlow.Mode.BROWSE&&trip.flow.candidateCountry()==null;
             var countries=countryInput(turn,trip.active||salesHint,countrySlot);
             Set<String> destinations=countries.included();
@@ -286,8 +531,11 @@ public class ProductAdvisor {
             boolean support=SUPPORT.matcher(text).find();
             boolean next=trip.active&&trip.flow.mode()==ProductSalesFlow.Mode.BROWSE&&ProductSalesFlow.next(text);
             boolean misplacedNumber=trip.active&&trip.flow.awaiting()==ProductSalesFlow.Slot.COUNTRY&&text.matches("[0-9０-９]{1,4}");
-            boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned());
-            boolean regionalOrNamedBundle = destinations.isEmpty() && exactSku == null && (REGIONAL_OR_NAMED_BUNDLE.matcher(text).find() || NAMED_BUNDLE.matcher(turn).find());
+            String extractedBundle = (destinations.isEmpty() && exactSku == null && !comparing) ? extractNamedBundle(turn, text) : null;
+            String extractedRegion = (destinations.isEmpty() && exactSku == null && !comparing && extractedBundle == null) ? extractCanonicalRegion(text) : null;
+            boolean regionalOrNamedBundle = destinations.isEmpty() && exactSku == null
+                    && (extractedBundle != null || extractedRegion != null || REGIONAL_OR_NAMED_BUNDLE.matcher(text).find() || NAMED_BUNDLE.matcher(turn).find());
+            boolean sales=PRODUCT.matcher(text).find() && (SALES.matcher(text).find()||ProductSalesFlow.wantsAdvice(text)||ProductSalesFlow.availability(text)||!durations.isEmpty()||month||dataInput.mentioned()||extractedBundle!=null||extractedRegion!=null);
             boolean purchaseWithSupport=support && sales && Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧").matcher(text).find();
             boolean followup=trip.active && (misplacedNumber||confirmed||denied||candidate!=null||regionalOrNamedBundle||next||dateInput.mentioned()||!durations.isEmpty()||durationAmbiguous||month||!destinations.isEmpty()||!countries.excluded().isEmpty()
                     || budgetInput||dataInput.mentioned()||requirementsInput||comparing||destinationChange||SALES.matcher(text).find()
@@ -309,23 +557,25 @@ public class ProductAdvisor {
                 var codes=SKU.matcher(turn);List<String> requested=new ArrayList<>();
                 while(codes.find()&&requested.size()<6)requested.add(codes.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*",""));
                 comparisonSkus=requested.size()>=2?List.copyOf(new LinkedHashSet<>(requested)):displayedSkus.stream().limit(2).toList();
-                exactSku=null;trip.sku=null;trip.selectionInvalid=false;
+                exactSku=null;trip.sku=null;trip.selectionInvalid=false;trip.region=null;trip.bundleQuery=null;
             } else if(exactSku!=null) {
                 trip=new TripContext();displayedSkus=List.of();trip.sku=exactSku;
                 destinations=countryCodes(turn.substring(0,skuMatch.start())+" "+turn.substring(skuMatch.end()));
             } else if(regionalOrNamedBundle && ordinal == null) {
                 trip.countries=Set.of();trip.sku=null;trip.selectionInvalid=false;displayedSkus=List.of();
-            } else if(barePurchaseOpening && trip.active && (trip.flow.awaiting()==ProductSalesFlow.Slot.NONE && !trip.countries.isEmpty() || trip.countries.isEmpty() && !trip.durations.isEmpty())) {
+                trip.region=extractedRegion;trip.bundleQuery=boundedBundleQuery(extractedBundle);
+            } else if(barePurchaseOpening && trip.active && (trip.flow.awaiting()==ProductSalesFlow.Slot.NONE && (!trip.countries.isEmpty() || trip.region!=null || trip.bundleQuery!=null) || trip.countries.isEmpty() && (!trip.durations.isEmpty() || trip.region!=null || trip.bundleQuery!=null))) {
                 trip=new TripContext();displayedSkus=List.of();
             } else if(sales && ordinal==null && !destinations.isEmpty() && !trip.countries.isEmpty() && !trip.countries.equals(destinations)) {
                 trip=new TripContext();displayedSkus=List.of();
             }
-            if(browse){Set<String> previous=trip.countries;trip=new TripContext();trip.countries=previous;displayedSkus=List.of();}
+            if(barePurchaseOpening){trip.region=null;trip.bundleQuery=null;}
+            if(browse){Set<String> previous=trip.countries;String prevRegion=trip.region;String prevBundle=trip.bundleQuery;trip=new TripContext();trip.countries=previous;trip.region=prevRegion;trip.bundleQuery=prevBundle;displayedSkus=List.of();}
             trip.active=true;
             if(confirmed){if(destinations.isEmpty())destinations=Set.of(candidateBeforeReset);trip.flow=trip.flow.candidate(null);}
-            if(denied){trip.countries=Set.of();trip.flow=trip.flow.candidate(null);displayedSkus=List.of();}
-            if(!destinations.isEmpty())trip.flow=trip.flow.candidate(null);
-            else if(candidate!=null)trip.flow=trip.flow.candidate(candidate);
+            if(denied){trip.countries=Set.of();trip.region=null;trip.bundleQuery=null;trip.flow=trip.flow.candidate(null);displayedSkus=List.of();}
+            if(!destinations.isEmpty()){trip.flow=trip.flow.candidate(null);trip.region=null;trip.bundleQuery=null;}
+            else if(candidate!=null){trip.flow=trip.flow.candidate(candidate);trip.region=null;trip.bundleQuery=null;}
             if(browse)trip.flow=trip.flow.mode(ProductSalesFlow.Mode.BROWSE);
             else if(next) {
                 trip.browseEnd=!trip.flow.hasMore()||trip.flow.page()>=100;
@@ -336,7 +586,7 @@ public class ProductAdvisor {
             trip.requirements=ProductSalesRequirements.update(trip.requirements,turn,budgetInput||trip.budget.amount!=null);
             if(!destinations.isEmpty())trip.requirements=trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION,false);
             else if(destinationChange&&!Pattern.compile("tieng (?:anh|viet|trung|han)|english|vietnamese|chinese|korean|中文|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語").matcher(text).find()) {
-                trip.countries=Set.of();trip.sku=null;
+                trip.countries=Set.of();trip.region=null;trip.bundleQuery=null;trip.sku=null;
                 trip.requirements=trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION,true);
             }
             boolean alternatives=destinations.size()>1&&Pattern.compile("\\b(?:or|hoac)\\b|或者|还是|還是|或|또는|혹은|または|それとも|あるいは").matcher(text).find();
@@ -398,11 +648,12 @@ public class ProductAdvisor {
             }
             lastTurnWasOrdinal=ordinal!=null&&exactSku==null&&!comparing;
         }
-        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null,null,trip.save(displayedSkus),List.of(),false);
+        if (!intent) return new Query(false, Set.of(), null, null, null, Set.of(),null,null,trip.save(displayedSkus),List.of(),false,null,null);
         Set<Detail> details = EnumSet.noneOf(Detail.class);
         if (mixed) details.add(Detail.SUPPORT_FOLLOWUP);
         Set<String> countries=trip.countries;
-        if (countries.isEmpty() && trip.sku == null&&trip.flow.mode()!=ProductSalesFlow.Mode.BROWSE) details.add(Detail.COUNTRY);
+        boolean hasRegionOrBundle = trip.region != null || trip.bundleQuery != null;
+        if (countries.isEmpty() && !hasRegionOrBundle && trip.sku == null && trip.flow.mode()!=ProductSalesFlow.Mode.BROWSE) details.add(Detail.COUNTRY);
         if(trip.flow.candidateCountry()!=null) {
             details.remove(Detail.COUNTRY);details.add(Detail.CONFIRM_COUNTRY);
             trip.flow=trip.flow.awaiting(ProductSalesFlow.Slot.CONFIRM_COUNTRY);
@@ -415,7 +666,7 @@ public class ProductAdvisor {
         else if(!trip.invalidDates&&trip.departure!=null)details.add(Detail.RETURN_DATE);
         else if(!trip.invalidDates&&trip.returnDate!=null)details.add(Detail.DEPARTURE_DATE);
         else if (trip.month && days == null) details.add(Detail.CALENDAR_MONTH);
-        else if (days == null && trip.sku == null && trip.flow.mode()==ProductSalesFlow.Mode.ADVICE) details.add(Detail.DAYS);
+        else if (days == null && trip.sku == null && (trip.flow.mode()==ProductSalesFlow.Mode.ADVICE || (trip.flow.mode()==ProductSalesFlow.Mode.AVAILABILITY && countries.isEmpty() && hasRegionOrBundle))) details.add(Detail.DAYS);
         if (days != null && (days < 1 || days > 3650)) { details.add(Detail.DAYS); days = null; }
         if(trip.budget.pending)details.add(Detail.BUDGET_CURRENCY);
         if(trip.selectionInvalid)details.add(Detail.SELECTION);
@@ -427,10 +678,64 @@ public class ProductAdvisor {
         if(!comparisonSkus.isEmpty())details.remove(Detail.DAYS);
         if(trip.flow.mode()==ProductSalesFlow.Mode.BROWSE&&trip.sku==null&&!details.contains(Detail.COMPARISON))details.add(Detail.BROWSE);
         if(trip.browseEnd)details.add(Detail.BROWSE_END);
-        if(trip.flow.mode()==ProductSalesFlow.Mode.AVAILABILITY&&days==null&&trip.sku==null)details.add(Detail.COUNTRY_AVAILABLE);
+        if(trip.flow.mode()==ProductSalesFlow.Mode.AVAILABILITY&&days==null&&trip.sku==null&&!countries.isEmpty())details.add(Detail.COUNTRY_AVAILABLE);
         if(!details.contains(Detail.CONFIRM_COUNTRY))trip.flow=trip.flow.awaiting(details.contains(Detail.COUNTRY)||details.contains(Detail.DESTINATION_CHANGE)?ProductSalesFlow.Slot.COUNTRY
                 :details.contains(Detail.DAYS)||details.contains(Detail.CALENDAR_MONTH)||details.contains(Detail.MULTIPLE_DURATIONS)?ProductSalesFlow.Slot.DAYS:ProductSalesFlow.Slot.NONE);
-        return new Query(true, Set.copyOf(countries), days, trip.requirements.perUnit(trip.budget.value()), trip.sku, Set.copyOf(details),trip.dates,trip.data,trip.save(displayedSkus),comparisonSkus,lastTurnWasOrdinal);
+        return new Query(true, Set.copyOf(countries), days, trip.requirements.perUnit(trip.budget.value()), trip.sku, Set.copyOf(details),trip.dates,trip.data,trip.save(displayedSkus),comparisonSkus,lastTurnWasOrdinal,trip.region,trip.bundleQuery);
+    }
+
+    private static String extractCanonicalRegion(String normalizedText) {
+        if (normalizedText == null || normalizedText.isBlank()) return null;
+        for (Map.Entry<String, Pattern> entry : CANONICAL_REGIONS) {
+            if (entry.getValue().matcher(normalizedText).find()) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static String extractNamedBundle(String originalTurn, String normalizedText) {
+        if (originalTurn == null || originalTurn.isBlank()) return null;
+        var apacMatcher = EXPLICIT_APAC_BUNDLE.matcher(originalTurn);
+        if (apacMatcher.find()) {
+            String tail = originalTurn.substring(apacMatcher.end());
+            if (!TRAILING_UNIT_OR_DURATION.matcher(apacMatcher.group(2) + tail).find()) {
+                return ProductCatalogService.normalize(apacMatcher.group(1)).replaceAll("\\s+", " ").strip();
+            }
+        }
+        if (normalizedText != null) {
+            var hyphenApac = HYPHEN_APAC_BUNDLE.matcher(normalizedText);
+            if (hyphenApac.find()) {
+                return hyphenApac.group(1);
+            }
+        }
+        var codeMatcher = NAMED_BUNDLE_CODE.matcher(originalTurn);
+        if (codeMatcher.find()) {
+            String rawCode = codeMatcher.group(1).trim().replaceAll("\\s+", " ");
+            String[] parts = rawCode.split(" ");
+            if (parts.length > 1) {
+                String lastToken = parts[parts.length - 1];
+                String tail = originalTurn.substring(codeMatcher.end());
+                if (TRAILING_UNIT_OR_DURATION.matcher(lastToken + tail).find()) {
+                    rawCode = String.join(" ", Arrays.copyOf(parts, parts.length - 1));
+                }
+            }
+            String upper = rawCode.toUpperCase(Locale.ROOT);
+            String normalized = ProductCatalogService.normalize(rawCode).strip();
+            if (!normalized.isEmpty()
+                    && !NON_BUNDLE_CODES.contains(upper)
+                    && !Set.of(Locale.getISOCountries()).contains(upper)
+                    && extractCanonicalRegion(normalized) == null) {
+                return normalized;
+            }
+        }
+        return null;
+    }
+
+    private static String boundedBundleQuery(String bundleQuery) {
+        if (bundleQuery == null || bundleQuery.isBlank()) return null;
+        String trimmed = bundleQuery.strip();
+        return trimmed.length() <= 64 ? trimmed : trimmed.substring(0, 64).strip();
     }
 
     private static List<Integer> durationValues(String text) {
