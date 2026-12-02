@@ -186,16 +186,16 @@ class CompletionUsageTest(unittest.TestCase):
         self.assertEqual(422, response.status_code)
         self.factory.assert_not_called()
 
-    def test_http_default_chat_models_use_gemini_3_5_flash_and_3_6_fallback(self):
+    def test_http_default_chat_models_use_gemini_3_flash_preview_and_flash_lite_fallback(self):
         unavailable = Mock()
         unavailable.invoke.side_effect = RuntimeError("503 UNAVAILABLE")
         self.factory.side_effect = [unavailable, self.llm]
         with patch.dict("os.environ", {"JAVA_WORKER_API_KEY": "test-only-private-worker-key"}, clear=True):
             response = self.ask()
         self.assertEqual(200, response.status_code)
-        self.assertEqual("gemini-3.6-flash", response.json()["model"])
+        self.assertEqual("gemini-3.5-flash-lite", response.json()["model"])
         self.assertEqual(
-            ["gemini-3.5-flash", "gemini-3.6-flash"],
+            ["gemini-3-flash-preview", "gemini-3.5-flash-lite"],
             [call.kwargs["model"] for call in self.factory.call_args_list],
         )
 
