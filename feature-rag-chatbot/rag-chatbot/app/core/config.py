@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_DIR / ".env", override=True)
 
-DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_CHAT_MODEL = "gemini-3.5-flash"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 INDEX_METADATA_FILENAME = "index_meta.json"
 
