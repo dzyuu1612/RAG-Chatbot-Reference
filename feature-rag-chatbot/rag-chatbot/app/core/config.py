@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_DIR / ".env", override=True)
 
-DEFAULT_CHAT_MODEL = "gemini-3.5-flash"
+DEFAULT_CHAT_MODEL = "gemini-3-flash-preview"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 DEFAULT_COMPLETION_TIMEOUT_SECONDS = 30
 INDEX_METADATA_FILENAME = "index_meta.json"
@@ -45,7 +45,7 @@ def _completion_timeout_seconds() -> int:
 
 def _chat_models() -> list[str]:
     primary = os.getenv("GEMINI_CHAT_MODEL", DEFAULT_CHAT_MODEL).strip()
-    fallbacks = os.getenv("GEMINI_CHAT_FALLBACK_MODELS", "gemini-3.6-flash")
+    fallbacks = os.getenv("GEMINI_CHAT_FALLBACK_MODELS", "gemini-3.5-flash-lite")
     configured = [primary, *(item.strip() for item in fallbacks.split(","))]
     # 30s default provider timeout fits within Java's 45s read timeout.
     # Java owns request retries; nesting SDK retries would multiply cost.

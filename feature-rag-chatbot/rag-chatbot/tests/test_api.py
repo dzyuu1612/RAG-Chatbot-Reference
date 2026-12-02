@@ -606,10 +606,10 @@ class RagApiTest(unittest.TestCase):
                 runtime_module.RagRuntime().complete(schemas.ChatCompletionRequest(messages=[schemas.ChatMessage(role="user", content="test")]))
         self.assertEqual(1, factory.call_count)
 
-    def test_default_chat_models_use_gemini_3_5_flash_and_3_6_fallback(self):
-        self.assertEqual("gemini-3.5-flash", config.DEFAULT_CHAT_MODEL)
+    def test_default_chat_models_use_gemini_3_flash_preview_and_flash_lite_fallback(self):
+        self.assertEqual("gemini-3-flash-preview", config.DEFAULT_CHAT_MODEL)
         with patch.dict("os.environ", {}, clear=True):
-            self.assertEqual(["gemini-3.5-flash", "gemini-3.6-flash"], config._chat_models())
+            self.assertEqual(["gemini-3-flash-preview", "gemini-3.5-flash-lite"], config._chat_models())
 
     def test_completion_json_mode_sets_response_mime_type_and_preserves_text_default(self):
         self.assertIn("response_mime_type", completion_service.ChatGoogleGenerativeAI.model_fields)

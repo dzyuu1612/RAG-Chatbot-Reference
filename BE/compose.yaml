@@ -6,8 +6,8 @@ services:
       context: ../feature-rag-chatbot/rag-chatbot
     environment:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
-      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-3.5-flash}
-      GEMINI_CHAT_FALLBACK_MODELS: ${GEMINI_CHAT_FALLBACK_MODELS:-gemini-3.6-flash}
+      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-3-flash-preview}
+      GEMINI_CHAT_FALLBACK_MODELS: ${GEMINI_CHAT_FALLBACK_MODELS:-gemini-3.5-flash-lite}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-models/gemini-embedding-001}
       JAVA_API_BASE_URL: http://auth-api:8080
       JAVA_WORKER_API_KEY: ${APP_WORKER_API_KEY:?Set APP_WORKER_API_KEY to a unique random secret}
@@ -114,7 +114,7 @@ services:
       APP_RAG_WORKER_ORIGIN: ${APP_RAG_WORKER_ORIGIN:-http://rag-ai:8000}
       APP_LLM_CHAT_PATH: ${APP_LLM_CHAT_PATH:-/v1/chat/completions}
       APP_LLM_API_KEY: ${APP_LLM_API_KEY:-internal-rag-service}
-      APP_LLM_MODEL: ${APP_LLM_MODEL:-gemini-3.5-flash}
+      APP_LLM_MODEL: ${APP_LLM_MODEL:-gemini-3-flash-preview}
       APP_LLM_MAX_ATTEMPTS: ${APP_LLM_MAX_ATTEMPTS:-3}
       APP_LLM_RETRY_INITIAL_DELAY: ${APP_LLM_RETRY_INITIAL_DELAY:-250ms}
       APP_LLM_RETRY_MAX_DELAY: ${APP_LLM_RETRY_MAX_DELAY:-2s}
@@ -122,7 +122,7 @@ services:
       APP_AI_QUOTA_FIVE_HOUR_TOKENS: ${APP_AI_QUOTA_FIVE_HOUR_TOKENS:-100000}
       APP_AI_QUOTA_WEEKLY_TOKENS: ${APP_AI_QUOTA_WEEKLY_TOKENS:-1000000}
       APP_AI_QUOTA_MAX_OUTPUT_TOKENS: ${APP_AI_QUOTA_MAX_OUTPUT_TOKENS:-2048}
-      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-3.5-flash}
+      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-gemini-3-flash-preview}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-models/gemini-embedding-001}
       APP_AI_QUOTA_CHAT_RPM: ${APP_AI_QUOTA_CHAT_RPM:-15}
       APP_AI_QUOTA_CHAT_TPM: ${APP_AI_QUOTA_CHAT_TPM:-250000}
