@@ -106,31 +106,77 @@ public class ProductCatalogService {
     }
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdviceSnapshot adviceSnapshot(Set<String> countries,Integer days,Budget budget,String exactSku,ProductDataRequirement data,ProductSalesRequirements requirements) {
+        return filteredAdviceSnapshot(days, budget, data, requirements, exactSku == null, (root, cb) -> {
+            var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            if (countries != null) {
+                for (String country : countries) predicates.add(cb.like(root.get("locationCodes"), "%|" + country + "|%"));
+            }
+            if (exactSku != null) predicates.add(cb.equal(cb.upper(root.get("sku")), exactSku.toUpperCase(Locale.ROOT)));
+            return predicates;
+        });
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot adviceSnapshotByRegion(String region, Integer days, Budget budget, ProductDataRequirement data, ProductSalesRequirements requirements) {
+        if (region == null || region.isBlank()) {
+            return filteredAdviceSnapshot(days, budget, data, requirements, false, null);
+        }
+        String normalizedRegion = region.strip().toLowerCase(Locale.ROOT);
+        return filteredAdviceSnapshot(days, budget, data, requirements, true,
+                (root, cb) -> List.of(cb.equal(cb.lower(root.get("region")), normalizedRegion)));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot adviceSnapshotByBundle(String bundleQuery, Integer days, Budget budget, ProductDataRequirement data, ProductSalesRequirements requirements) {
+        String normalized = bundleQuery == null ? "" : normalize(bundleQuery).strip();
+        if (normalized.isEmpty()) {
+            return filteredAdviceSnapshot(days, budget, data, requirements, false, null);
+        }
+        String escaped = escapeLike(normalized);
+        return filteredAdviceSnapshot(days, budget, data, requirements, true,
+                (root, cb) -> List.of(cb.like(root.get("searchText"), "%" + escaped + "%", '\\')));
+    }
+
+    @FunctionalInterface
+    private interface ExtraPredicates {
+        List<jakarta.persistence.criteria.Predicate> build(
+                jakarta.persistence.criteria.Root<Product> root,
+                jakarta.persistence.criteria.CriteriaBuilder cb);
+    }
+
+    private AdviceSnapshot filteredAdviceSnapshot(
+            Integer days,
+            Budget budget,
+            ProductDataRequirement data,
+            ProductSalesRequirements requirements,
+            boolean allowShorter,
+            ExtraPredicates extraPredicates) {
         if (!properties.adviceConfigured()) return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         if (budget != null && !properties.isSellingPriceCurrencyConfirmed())
             return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         Product latest = currentSourceLatest();
         if (latest == null || latest.getSnapshotId() == null) return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         if (!fresh(latest)) return new AdviceSnapshot(Availability.STALE, List.of());
+        if (extraPredicates == null) return new AdviceSnapshot(Availability.READY, List.of());
+        ProductSalesRequirements effectiveRequirements = requirements == null ? ProductSalesRequirements.empty() : requirements;
         Specification<Product> base = currentSourceSpec().and((root, query, cb) -> {
             var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
             predicates.add(cb.equal(root.get("snapshotId"), latest.getSnapshotId()));
-            for (String country : countries) predicates.add(cb.like(root.get("locationCodes"), "%|" + country + "|%"));
+            predicates.addAll(extraPredicates.build(root, cb));
             if (budget != null) {
                 predicates.add(cb.equal(root.get("currencyCode"), budget.currencyCode()));
                 predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), budget.amount()));
             }
-            if (exactSku != null) predicates.add(cb.equal(cb.upper(root.get("sku")), exactSku.toUpperCase(Locale.ROOT)));
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
-        Specification<Product> spec=days==null ? base : base.and((root,query,cb)->cb.greaterThanOrEqualTo(root.get("durationDays"),days));
-        List<ProductFacts> eligible=eligible(spec,Sort.by("currencyCode","sellingPrice","sku"),data,requirements);
-        List<ProductFacts> shorter=List.of();
-        if(eligible.isEmpty() && days!=null && days>0 && exactSku==null) {
-            var shorterSpec=base.and((root,query,cb)->cb.and(cb.greaterThan(root.get("durationDays"),0),cb.lessThan(root.get("durationDays"),days)));
-            shorter=eligible(shorterSpec,Sort.by(Sort.Order.desc("durationDays"),Sort.Order.asc("currencyCode"),Sort.Order.asc("sellingPrice"),Sort.Order.asc("sku")),data,requirements);
+        Specification<Product> spec = days == null ? base : base.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
+        List<ProductFacts> eligible = eligible(spec, Sort.by("currencyCode", "sellingPrice", "sku"), data, effectiveRequirements);
+        List<ProductFacts> shorter = List.of();
+        if (eligible.isEmpty() && days != null && days > 0 && allowShorter) {
+            var shorterSpec = base.and((root, query, cb) -> cb.and(cb.greaterThan(root.get("durationDays"), 0), cb.lessThan(root.get("durationDays"), days)));
+            shorter = eligible(shorterSpec, Sort.by(Sort.Order.desc("durationDays"), Sort.Order.asc("currencyCode"), Sort.Order.asc("sellingPrice"), Sort.Order.asc("sku")), data, effectiveRequirements);
         }
-        return new AdviceSnapshot(Availability.READY,eligible,shorter);
+        return new AdviceSnapshot(Availability.READY, eligible, shorter);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -198,7 +244,7 @@ public class ProductCatalogService {
             if (currency != null && !currency.isBlank()) predicates.add(cb.equal(root.get("currencyCode"), currency.strip().toUpperCase(Locale.ROOT)));
             if (budget != null) predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), budget));
             if (query != null && !query.isBlank()) {
-                String term = normalize(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+                String term = escapeLike(normalize(query));
                 predicates.add(cb.like(root.get("searchText"), "%" + term + "%", '\\'));
             }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
@@ -294,6 +340,10 @@ public class ProductCatalogService {
                 && Set.of("DAY","DAYS").contains(unit.toUpperCase(Locale.ROOT)) ? value.intValue() : null;
     }
     private BigDecimal decimal(JsonNode item,String field) { return item.path(field).isNumber() ? item.path(field).decimalValue() : null; }
+    private static String escapeLike(String normalized) {
+        return normalized.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
     public static String normalize(String value) {
         return Normalizer.normalize(Normalizer.normalize(Normalizer.normalize(value,Normalizer.Form.NFKC),Normalizer.Form.NFD)
                 .replaceAll("(?<=\\p{IsLatin})\\p{M}+", "")

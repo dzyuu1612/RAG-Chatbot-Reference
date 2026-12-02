@@ -217,4 +217,73 @@ class ProductSnapshotIntegrationTest {
                 new ProductSalesRequirements(null,Set.of("5G"),null,false,Set.of(),List.of())).facts();
         assertThat(found).extracting(ProductFacts::sku).containsExactly("JP-5G-TARGET");
     }
+    @Test void adviceSnapshotByRegionSupportsAsiaGlobalMissingShorterAndStale() {
+        var asia7 = plan("ASIA-7", "JP,KR,SG", 7, "10", "USD").put("regional", "Asia");
+        var asia30 = plan("ASIA-30", "JP,KR,SG", 30, "25", "USD").put("regional", "Asia");
+        var global30 = plan("GLOBAL-30", "US,JP,FR", 30, "40", "USD").put("regional", "Global");
+        var europe30 = plan("EU-30", "FR,DE", 30, "20", "USD").put("regional", "Europe");
+        sync(asia7, asia30, global30, europe30);
+
+        var asia = catalog.adviceSnapshotByRegion("  asia ", 7, null, null, null);
+        assertThat(asia.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(asia.facts()).extracting(ProductFacts::sku).containsExactly("ASIA-7", "ASIA-30");
+
+        var global = catalog.adviceSnapshotByRegion("Global", 30, new ProductCatalogService.Budget(new BigDecimal("45"), "USD"), null, null);
+        assertThat(global.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(global.facts()).extracting(ProductFacts::sku).containsExactly("GLOBAL-30");
+
+        var missing = catalog.adviceSnapshotByRegion("Oceania", 7, null, null, null);
+        assertThat(missing.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(missing.facts()).isEmpty();
+        assertThat(missing.shorterPlans()).isEmpty();
+
+        var blank = catalog.adviceSnapshotByRegion("   ", 7, null, null, null);
+        assertThat(blank.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(blank.facts()).isEmpty();
+
+        var shorter = catalog.adviceSnapshotByRegion("Asia", 45, null, null, null);
+        assertThat(shorter.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(shorter.facts()).isEmpty();
+        assertThat(shorter.shorterPlans()).extracting(ProductFacts::sku).containsExactly("ASIA-30", "ASIA-7");
+
+        properties.setSellingPriceCurrencyConfirmed(false);
+        assertThat(catalog.adviceSnapshotByRegion("Asia", 7, new ProductCatalogService.Budget(BigDecimal.TEN, "USD"), null, null).availability())
+                .isEqualTo(ProductCatalogService.Availability.UNAVAILABLE);
+        properties.setSellingPriceCurrencyConfirmed(true);
+
+        Instant staleAt = Instant.now().minus(Duration.ofHours(2));
+        products.findAll().forEach(p -> ReflectionTestUtils.setField(p, "syncedAt", staleAt));
+        products.flush();
+        assertThat(catalog.adviceSnapshotByRegion("Asia", 7, null, null, null).availability())
+                .isEqualTo(ProductCatalogService.Availability.STALE);
+    }
+    @Test void adviceSnapshotByBundleMatchesNormalizedEscapedTermsAndRespectsGuards() {
+        var apacPro = plan("APAC-PRO-15", "JP,SG", 15, "18", "USD").put("regional", "Asia").put("name", "APAC Pro 100% 15 Days");
+        var apacLite = plan("APAC-LITE-7", "JP,TH", 7, "8", "USD").put("regional", "Asia").put("name", "APAC_Lite 7 Days");
+        var europe = plan("EU-PASS-30", "FR,DE", 30, "30", "USD").put("regional", "Europe").put("name", "Europe Explorer 30");
+        sync(apacPro, apacLite, europe);
+
+        var proMatch = catalog.adviceSnapshotByBundle("APAC Pro", 10, null, null, null);
+        assertThat(proMatch.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(proMatch.facts()).extracting(ProductFacts::sku).containsExactly("APAC-PRO-15");
+
+        var percentEscaped = catalog.adviceSnapshotByBundle("100%", 1, null, null, null);
+        assertThat(percentEscaped.facts()).extracting(ProductFacts::sku).containsExactly("APAC-PRO-15");
+
+        var underscoreEscaped = catalog.adviceSnapshotByBundle("apac_lite", 1, null, null, null);
+        assertThat(underscoreEscaped.facts()).extracting(ProductFacts::sku).containsExactly("APAC-LITE-7");
+
+        var shorter = catalog.adviceSnapshotByBundle("APAC", 30, null, null, null);
+        assertThat(shorter.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(shorter.facts()).isEmpty();
+        assertThat(shorter.shorterPlans()).extracting(ProductFacts::sku).containsExactly("APAC-PRO-15", "APAC-LITE-7");
+
+        assertThat(catalog.adviceSnapshotByBundle("   ", 1, null, null, null).facts()).isEmpty();
+
+        Instant staleAt = Instant.now().minus(Duration.ofHours(2));
+        products.findAll().forEach(p -> ReflectionTestUtils.setField(p, "syncedAt", staleAt));
+        products.flush();
+        assertThat(catalog.adviceSnapshotByBundle("APAC", 1, null, null, null).availability())
+                .isEqualTo(ProductCatalogService.Availability.STALE);
+    }
 }
