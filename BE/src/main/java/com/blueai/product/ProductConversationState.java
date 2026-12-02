@@ -51,6 +51,10 @@ public record ProductConversationState(
         durations=durations==null?List.of():List.copyOf(durations);
         displayedSkus=displayedSkus==null?List.of():List.copyOf(displayedSkus);
     }
+    public ProductConversationState withSelectedSku(String sku) {
+        return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,sku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery);
+    }
     public ProductConversationState withDisplayedSkus(List<String> skus) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
                 departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements,flow,region,bundleQuery);

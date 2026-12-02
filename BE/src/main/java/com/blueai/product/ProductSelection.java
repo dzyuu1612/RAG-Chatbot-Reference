@@ -6,9 +6,92 @@ import java.util.regex.Pattern;
 /** A choice points to an earlier displayed SKU, never to an earlier price or mutable result order. */
 final class ProductSelection {
     private ProductSelection() { }
+
+    enum Preference { NONE, CHEAPEST, HIGHEST_DATA }
+
     private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)");
-    private static final Pattern ORDINAL=Pattern.compile("(?:(?:goi|cai|lua chon|san pham)\\s*(?:(dau)(?:\\s+tien)?|(?:thu|so)?\\s*(mot|nhat|hai|ba|bon|tu|nam|sau|\\d{1,2}))|(?:(?<![a-z0-9])so\\s*(\\d{1,2})(?![a-z0-9.]))|(?:the\\s+)?(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th)?)\\s+(?:option|plan|package)|(?:option|plan|package)\\s*(?:number|no\\.?|#)?\\s*(\\d{1,2})|第\\s*([一二三四五六两兩\\d]{1,2})\\s*(?:个|個|款|种|種)?(?:套餐)?)");
+    private static final Pattern ORDINAL=Pattern.compile("(?:(?:goi|cai|lua chon|san pham)\\s*(?:(dau)(?:\\s+tien)?|(?:thu|so)?\\s*(mot|nhat|hai|ba|bon|tu|nam|sau|\\d{1,2}))|(?:(?<![a-z0-9])so\\s*(\\d{1,2})(?![a-z0-9.]))|(?:the\\s+)?(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th)?)\\s+(?:option|plan|package|one)|(?:option|plan|package)\\s*(?:number|no\\.?|#)?\\s*(\\d{1,2})|第\\s*([一二三四五六两兩\\d]{1,2})\\s*(?:个|個|款|种|種)?(?:套餐)?)");
     private static final Pattern LIST_ITEM=Pattern.compile("(?m)^- ([A-Za-z0-9][A-Za-z0-9 ._-]{0,159}) — ");
+    private static final Pattern SKU_CODE=Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159}|[a-z][a-z0-9]{1,31}(?=[a-z0-9-]*\\d)(?:-[a-z0-9]{1,32}){1,6}(?![a-z0-9-]))");
+    private static final Pattern CHEAPEST_PREFERENCE=Pattern.compile(
+            "\\b(?:cheapest|lowest\\s+price|least\\s+expensive)\\b"
+            +"|re\\s+nhat|gia\\s+(?:thap|re)\\s+nhat|it\\s+tien\\s+nhat"
+            +"|最便宜|价格最低|價格最低|价钱最低|價錢最低"
+            +"|제일\\s*싼|가장\\s*(?:저렴|싼)|최저가"
+            +"|一番安[いく]|最も安[いく]|最安");
+    private static final Pattern HIGHEST_DATA_PREFERENCE=Pattern.compile(
+            "\\b(?:highest\\s+data|most\\s+data|largest\\s+data|biggest\\s+data|max(?:imum)?\\s+data)\\b"
+            +"|nhieu\\s+(?:data|du\\s+lieu|dung\\s+luong)\\s+nhat|(?:data|du\\s+lieu|dung\\s+luong)\\s+(?:nhieu|lon|cao)\\s+nhat"
+            +"|流量最多|流量最大|数据最多|數據最多"
+            +"|데이터(?:가|이)?\\s*(?:제일|가장)\\s*많|가장\\s*많은\\s*데이터|최대\\s*데이터"
+            +"|データ(?:が|の)?\\s*一番多|最大データ|容量(?:が|の)?\\s*一番多");
+    private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
+            "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
+            +"|\\b(?:this|that)\\s+(?:one|plan|package|option|esim)\\b"
+            +"|这个|這個|这款|這款|这一款|這一款|那个|那個|那款"
+            +"|이걸로|이걸|이것|이\\s*요금제|이\\s*상품|그걸로|그\\s*요금제|그\\s*상품"
+            +"|これに|これを|このプラン|これにする|これにしま|この商品|それに|それを|そのプラン");
+    private static final Pattern EXPLICIT_CLOSE_VERB=Pattern.compile(
+            "\\b(?:chot\\s+(?:don|goi|cai|lua\\s+chon|luon|nhe|nha|di|giup|cho)|chot\\s+don|^chot[!., ]*$|dat\\s*(?:mua|hang|don|goi)|len\\s*don|dat\\s+(?:cho\\s+(?:minh|toi)|luon))\\b"
+            +"|\\b(?:place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:this|that|the|my)?\\s*(?:order|plan|package|selection|choice)|i(?:'ll|\\s+will)\\s+take\\s+(?:it|this|that)|go\\s+with\\s+(?:this|that)\\s+(?:one|plan|package|option))\\b"
+            +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單|立即订购|立即訂購|就订这|就訂這|就选这|就選這|就买这|就買這"
+            +"|주문할게|주문하겠|주문하고\\s*싶|주문할래|주문\\s*(?:해\\s*주|진행|확정)|이걸로\\s*(?:할게|주세|구매|주문|결정)|(?:요금제|상품)으로\\s*(?:할게|주세|주문)"
+            +"|注文したい|注文します|注文お願い|申し込|これに(?:します|する|決めた)|この(?:プラン|商品)に(?:します|する)|購入したい|購入します");
+    private static final Pattern PURE_PRICE_OR_INFO_QUESTION=Pattern.compile(
+            "gia\\s+bao\\s+nhieu|bao\\s+nhieu\\s+tien|\\b(?:gia|chi\\s+tiet|thong\\s+tin)\\s+(?:cua\\s+)?(?:goi|sku)|xem\\s+(?:lai|chi\\s+tiet|them)|\\bgoi\\s+nao\\b|co\\s+goi\\s+nao|so\\s+sanh"
+            +"|\\b(?:how\\s+much|price\\s+(?:for|of)|what(?:'s|\\s+is)\\s+the\\s+price|cost\\s+of|tell\\s+me\\s+(?:more|about)|details\\s+(?:of|for|about)|which\\s+(?:one|plan|package)|what\\s+(?:one|plan|package)|compare|show\\s+(?:me\\s+)?(?:again|details))\\b"
+            +"|价格是多少|價格是多少|多少钱|多少錢|什么价格|什麼價格|怎么卖|怎麼賣|哪款|哪个|哪個|详情|詳情|详细|詳細|比较|比較|呢[？?]?$"
+            +"|가격이\\s*얼마|가격은\\s*얼마|얼마인가요|얼마예요|얼마에요|가격\\s*알려|상세\\s*정보|자세히|어떤\\s*(?:요금제|상품)|뭐가\\s*(?:제일|가장)|비교"
+            +"|価格を教えて|いくらです|料金を教えて|値段を教えて|詳細を教えて|詳しく|どのプラン|どれが|比較|について教えて");
+    private static final Pattern ORDER_SELECTION_VERB=Pattern.compile(
+            "\\b(?:lay|chon|dat|mua|chot|cho\\s+(?:minh|toi|em|anh|chi))\\b"
+            +"|\\b(?:take|choose|pick|select|buy|order|book|get|want|prefer|go\\s+with|confirm|would\\s+like|'d\\s+like)\\b"
+            +"|我要|我选|我選|我买|我買|选择|選擇|选用|選用|购买|購買|买|買|订购|訂購|预订|預訂|拿|就用|就这|就這"
+            +"|주세|할게|하겠|할래|선택|고르|골라|구매|주문|살게|사겠|사고\\s*싶|원해|원합|필요"
+            +"|くださ|頂|いただ|選び|選ん|選択|購入|買|注文|申し込|欲し|ほし|にしま|にする|がいい|でお願い");
+
+    private static final Pattern BARE_ORDER_CLOSE=Pattern.compile(
+            "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|我要|我想|请|我|네|예|그럼|はい|じゃ|では)\\s*)*"
+            +"(?:chot(?:\\s+(?:don|luon|nha|nhe|di|a))?|dat\\s*(?:mua|hang|don)(?:\\s+luon)?|len\\s*don"
+            +"|place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:the\\s+|my\\s+)?order|checkout"
+            +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單"
+            +"|주문할게(?:요)?|주문하겠(?:습니다|어요)?|주문할래(?:요)?|주문해\\s*주세(?:요)?|주문\\s*진행(?:할게요|해\\s*주세요)?"
+            +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます)"
+            +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|吧|了|요|ください|お願いします))*"
+            +"[!.,? ]*$");
+
+    static boolean isBareOrderClose(String text) {
+        if (text == null || text.isBlank()) return false;
+        return BARE_ORDER_CLOSE.matcher(ProductCatalogService.normalize(text)).matches();
+    }
+
+    static Preference preference(String text) {
+        if (text == null || text.isBlank()) return Preference.NONE;
+        String normalized = ProductCatalogService.normalize(text);
+        boolean cheapest = CHEAPEST_PREFERENCE.matcher(normalized).find();
+        boolean highestData = HIGHEST_DATA_PREFERENCE.matcher(normalized).find();
+        if (cheapest && !highestData) return Preference.CHEAPEST;
+        if (highestData && !cheapest) return Preference.HIGHEST_DATA;
+        return Preference.NONE;
+    }
+
+    static boolean isDeicticThisPlan(String text) {
+        if (text == null || text.isBlank()) return false;
+        return DEICTIC_THIS_PLAN.matcher(ProductCatalogService.normalize(text)).find();
+    }
+
+    static boolean isOrderSelection(String text) {
+        if (text == null || text.isBlank()) return false;
+        String normalized = ProductCatalogService.normalize(text);
+        if (EXPLICIT_CLOSE_VERB.matcher(normalized).find()) return true;
+        if (PURE_PRICE_OR_INFO_QUESTION.matcher(normalized).find() || ProductQueryParser.isSupportQuery(normalized)) return false;
+        if (!ORDER_SELECTION_VERB.matcher(normalized).find()) return false;
+        return isDeicticThisPlan(text)
+                || ordinal(text) != null
+                || preference(text) != Preference.NONE
+                || SKU_CODE.matcher(text).find();
+    }
+
     static Integer ordinal(String text) {
         String normalized=ProductCatalogService.normalize(text);
         if(PLURAL_CHOICE.matcher(normalized).find())return null;
@@ -24,8 +107,19 @@ final class ProductSelection {
         return switch(value){case "first","nhat","dau"->1;case "second"->2;case "third"->3;case "fourth","tu"->4;case "fifth"->5;case "sixth"->6;default->ProductQuantities.number(value.replaceFirst("(?:st|nd|rd|th)$",""));};
     }
     static List<String> displayedSkus(String content) {
+        if (content == null || content.isBlank()) return List.of();
         String normalized=ProductCatalogService.normalize(content);
-        if(!normalized.contains("plans in the synchronized catalogue")&&!normalized.contains("cac goi trong ban danh muc da dong bo")&&!content.contains("已同步目录中的套餐")&&!normalized.contains("동기화된 상품 목록")&&!normalized.contains("同期済みの商品一覧"))return List.of();
+        boolean listHeader = normalized.contains("plans in the synchronized catalogue")
+                || normalized.contains("cac goi trong ban danh muc da dong bo")
+                || content.contains("已同步目录中的套餐")
+                || normalized.contains("동기화된 상품 목록")
+                || normalized.contains("同期済みの商品一覧");
+        boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
+                || normalized.contains("ban da chon goi esim sau tu ban danh muc da dong bo")
+                || content.contains("已同步目录中的eSIM套餐")
+                || normalized.contains("동기화된 상품 목록에서 다음 esim 요금제를 선택하셨습니다")
+                || normalized.contains("同期済みの商品一覧から以下のesimプランを選択しました");
+        if (!listHeader && !orderHeader) return List.of();
         var rows=LIST_ITEM.matcher(content);List<String> skus=new ArrayList<>();
         while(rows.find()&&skus.size()<6)skus.add(rows.group(1));
         return List.copyOf(skus);
