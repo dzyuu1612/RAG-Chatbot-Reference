@@ -6,7 +6,7 @@ import uuid
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from app.core.config import _chat_models
+from app.core.config import _chat_models, _completion_timeout_seconds
 from app.models.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -90,7 +90,7 @@ class CompletionService:
                     "temperature": request.temperature,
                     "max_tokens": request.max_tokens or 2048,
                     "max_retries": 0 if request.operation_id else 1,
-                    "timeout": 12,
+                    "timeout": _completion_timeout_seconds(),
                 }
                 if (
                     request.response_format is not None
