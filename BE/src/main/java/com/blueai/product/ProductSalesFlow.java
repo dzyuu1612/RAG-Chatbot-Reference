@@ -24,7 +24,7 @@ public record ProductSalesFlow(Mode mode, Slot awaiting,
 
     static boolean browse(String text){return Pattern.compile("xem.*(?:tat ca|toan bo|danh muc)|(?:tat ca|toan bo).*(?:goi|san pham)|(?:show|list|view).*\\ball\\b|browse.*(?:catalog|plans|packages)|(?:全部|所有).*(?:套餐|产品|產品)|(?:套餐|产品|產品).*(?:全部|所有)|(?:전체|모든).*(?:요금제|상품|목록)|(?:すべて|全て|全).*(?:プラン|商品|一覧)|(?:カタログ).*(?:見せ|表示)").matcher(text).find();}
     static boolean next(String text){return Pattern.compile("^(?:xem )?(?:tiep|tiep theo|trang tiep|xem them)|^(?:next(?: page)?|show more|more plans|more packages)|^(?:下一页|下一頁|更多套餐|继续|繼續)|^(?:다음|더 보기)|^(?:次のページ|次へ|もっと見せ|続きを)").matcher(text).find();}
-    static boolean availability(String text){return Pattern.compile("(?:co|ban).*(?:esim|e-sim|sim).*(?:khong|ko)[ ?.!]*$|(?:do you|can i).*(?:have|offer|sell|support|get)|(?:有没有|有沒有|是否).*(?:esim|套餐)|(?:esim|요금제).*(?:있나요|있어요|지원하나요)|(?:esim|プラン).*(?:ありますか|扱っていますか|対応していますか)").matcher(text).find();}
+    static boolean availability(String text){return Pattern.compile("(?:co|ban).*(?:esim|e-sim|sim).*(?:khong|ko)[ ?.!]*$|(?:esim|e-sim|sim|goi)\\b.{0,40}\\b(?:co(?:\\s+ban)?|con)\\s*(?:khong|ko)[ ?.!]*$|(?:do you|can i).*(?:have|offer|sell|support|get)|(?:有没有|有沒有|是否).*(?:esim|套餐)|(?:esim|요금제).*(?:있나요|있어요|지원하나요)|(?:esim|プラン).*(?:ありますか|扱っていますか|対応していますか)").matcher(text).find();}
     static boolean wantsAdvice(String text){return Pattern.compile("\\b(?:need|want|looking for|mua)\\b|\\b(?:can|muon) (?:dung|tim)\\b|需要|想买|想買|필요|사고|구입|欲しい|ほしい|探しています").matcher(text).find();}
     private static final Pattern DESTINATION_WORD=Pattern.compile("(?<![a-z])(?:nuoc|quoc gia|country|countries|destination|diem den|noi den)(?![a-z])|国家|國家|국가|목적지|여행지|国|行き先|渡航先|目的地");
     private static final Pattern YES=Pattern.compile("^(?:"

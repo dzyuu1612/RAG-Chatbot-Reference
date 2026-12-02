@@ -210,4 +210,109 @@ class ProductSalesQualificationTest {
                 new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(plan(1),plan(2))));
         assertThat(turn("so sánh hai gói đầu").facts()).extracting(ProductFacts::sku).containsExactly("TW-1","TW-2");
     }
+    @ParameterizedTest @ValueSource(strings={
+            "check thiết bị","kiểm tra thiết bị","eSIM bị lỗi","chuẩn bị đi du lịch",
+            "SIM ảo","eSIM ảo","mặc áo khoác","giải pháp eSIM","phương pháp cài đặt",
+            "biện pháp xử lý","pháp lý","đạo đức","Thủ Đức","lao động","Lào Cai",
+            "ngã tư","thiên nga","tiếng Pháp","tiếng Đức","tiếng Nga","tiếng Bỉ",
+            "gói Châu Mỹ","Bắc Mỹ","Nam Mỹ"})
+    void vietnameseDiacriticSensitiveCountryTrapsNeverFalseMatch(String text)throws Exception {
+        turn("Tư vấn eSIM Đài Loan 7 ngày");
+        var fresh=advisor.grounding("Tư vấn eSIM "+text+" 7 ngày",List.of(),false,null);
+        assertThat(fresh.request().countries()).isEmpty();
+        var activeTurn=turn(text);
+        assertThat(activeTurn.request().countries()).isEmpty();
+    }
+    @ParameterizedTest @CsvSource(delimiter='|',value={
+            "đi Bỉ 7 ngày|BE","eSIM Bỉ 7 ngày|BE","Bỉ|BE",
+            "đi Áo 7 ngày|AT","eSIM Áo 7 ngày|AT","Áo|AT",
+            "đi Pháp 7 ngày|FR","Pháp|FR","eSIM Pháp 7 ngày|FR",
+            "đi Đức 7 ngày|DE","Đức|DE","đi Lào 5 ngày|LA","Lào|LA",
+            "đi Nga 7 ngày|RU","eSIM Nga 7 ngày|RU","Nga|RU",
+            "đi Síp 7 ngày|CY","Síp|CY","đi Séc 7 ngày|CZ","Séc|CZ"})
+    void legitimateVietnameseCountriesResolveAccurately(String input,String expectedCode)throws Exception {
+        turn("Tôi muốn mua eSIM");
+        var slotTurn=turn(input);
+        assertThat(slotTurn.request().countries()).containsExactly(expectedCode);
+        state=null;
+        if (input.contains("ngày")) {
+            var direct=turn(input.toLowerCase(Locale.ROOT).contains("esim") ? input : "Tư vấn eSIM " + input);
+            assertThat(direct.request().countries()).containsExactly(expectedCode);
+            assertThat(direct.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        }
+    }
+    @ParameterizedTest @ValueSource(strings={
+            "02:50 PM","9 AM","DD/MM/YYYY","N/A","QA test","PR #27","check BE",
+            "NG","VI","SD card","I/O","HR","DM","WF","YT"})
+    void highCollisionTwoLetterCodesNeverMatchWithoutContext(String text) {
+        var result=advisor.grounding("Tư vấn eSIM "+text,List.of(),false,null);
+        assertThat(result.request().countries()).isEmpty();
+    }
+    @ParameterizedTest @ValueSource(strings={
+            "check thiết bị","kiểm tra thiết bị","kiểm tra máy có hỗ trợ eSIM không",
+            "check device compatibility","does my phone support eSIM","检查设备",
+            "기기 호환 확인","対応機種確認"})
+    void deviceCheckSupportQueriesRouteToRagEvenDuringActiveSalesTrip(String query)throws Exception {
+        turn("Mình dùng máy Unlock đi nhật 7 ngày thì chọn gói nào");
+        var support=turn(query);
+        assertThat(support.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(support.request().countries()).isEmpty();
+    }
+    @ParameterizedTest @ValueSource(strings={
+            "Gói APAC B có gói 7 ngày không","Gói Châu Âu 7 ngày","Gói Đông Nam Á 10 ngày",
+            "Global eSIM 7 days","Europe eSIM 15 days"})
+    void regionalAndNamedBundlesNeverInheritPreviousCountry(String query)throws Exception {
+        turn("Tư vấn eSIM Nhật Bản 7 ngày");
+        clearInvocations(catalog);
+        var regional=turn(query);
+        assertThat(regional.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(regional.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        assertThat(regional.request().countries()).isEmpty();
+        verify(catalog,never()).adviceSnapshot(eq(Set.of("JP")),any(),any(),any());
+        var clarified=turn("Nhật Bản và Singapore");
+        assertThat(clarified.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(clarified.request().countries()).containsExactlyInAnyOrder("JP","SG");
+    }
+    @Test void screenshotConversationReplayAvoidsStaleAndBelgiumHijackInBothCatalogStates()throws Exception {
+        when(catalog.adviceSnapshot(eq(Set.of("JP")),eq(7),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.STALE,List.of()));
+        var turn1=turn("Mình dùng máy Unlock đi nhật 7 ngày thì chọn gói nào");
+        assertThat(turn1.status()).isEqualTo(ProductAdvisor.Status.STALE);
+        assertThat(state.countries()).containsExactly("JP");
+        clearInvocations(catalog);
+        var turn2=turn("Gói APAC B có gói 7 ngày không");
+        assertThat(turn2.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(turn2.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        assertThat(turn2.request().countries()).isEmpty();
+        var turn3=turn("check thiết bị");
+        assertThat(turn3.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(turn3.request().countries()).isEmpty();
+        var turn4=turn("muốn mua esim");
+        assertThat(turn4.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(turn4.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        assertThat(turn4.request().countries()).isEmpty();
+        verify(catalog,never()).adviceSnapshot(anySet(),any(),any(),any());
+        state=null;
+        turn("Tư vấn eSIM Nhật Bản 7 ngày");
+        var freshReopen=turn("muốn mua esim");
+        assertThat(freshReopen.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(freshReopen.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        assertThat(freshReopen.request().countries()).isEmpty();
+    }
+    @ParameterizedTest @CsvSource(delimiter='|',value={
+            "esim Úc có không|AU","eSIM đi Úc có không?|AU",
+            "eSIM Nhật có bán không|JP","gói eSIM Mỹ còn không|US"})
+    void naturalVietnameseAvailabilityQuestionsAskDaysForTargetCountry(String question,String expectedCountry)throws Exception {
+        var answer=turn(question);
+        assertThat(answer.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(answer.details()).contains(ProductAdvisor.Detail.COUNTRY_AVAILABLE);
+        assertThat(answer.request().countries()).containsExactly(expectedCountry);
+        assertThat(state.flow().awaiting()).isEqualTo(ProductSalesFlow.Slot.DAYS);
+    }
+    @ParameterizedTest @ValueSource(strings={
+            "esim có dùng được cho máy lock không ?",
+            "esim có hỗ trợ nạp thêm không?"})
+    void capabilityAndSupportQuestionsNeverTriggerAvailabilityFlow(String question) {
+        assertThat(ProductSalesFlow.availability(ProductCatalogService.normalize(question))).isFalse();
+    }
 }
