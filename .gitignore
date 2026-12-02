@@ -1,4 +1,6 @@
 .gitnexus
+.codegraph/
+.swarm-dod/
 
 # Generated build and local runtime output
 target/
