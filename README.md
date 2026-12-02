@@ -28,6 +28,9 @@
 > [!IMPORTANT]
 > Sales là phạm vi nghiệp vụ được demo và kiểm thử hiện tại, không phải giới hạn kiến trúc của sản phẩm. Mở rộng sang bộ phận khác cần xác định tài liệu được phép chia sẻ, quyền truy cập và kịch bản sử dụng. **Bản hiện tại chưa có phân quyền kho tri thức theo phòng ban và chưa được duyệt deploy production.**
 
+> [!TIP]
+> **Mới vào codebase?** Xem [Bản đồ Kiến trúc & Hướng dẫn Đọc Code](docs/ARCHITECTURE_MAP.md) để nắm sơ đồ luồng hệ thống, danh sách file trọng tâm sau refactor (FE, BE, Python RAG) và lưu ý service RAG thật nằm ở `feature-rag-chatbot/rag-chatbot/`.
+
 ## Mục lục
 
 - [1. Tổng quan](#1-tổng-quan)
