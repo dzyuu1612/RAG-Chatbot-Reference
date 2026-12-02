@@ -315,4 +315,173 @@ class ProductSalesQualificationTest {
     void capabilityAndSupportQuestionsNeverTriggerAvailabilityFlow(String question) {
         assertThat(ProductSalesFlow.availability(ProductCatalogService.normalize(question))).isFalse();
     }
+
+    @ParameterizedTest @CsvSource(delimiter='|',value={
+            "Gói Đông Nam Á 10 ngày|Asia|ASIA-10",
+            "Southeast Asia eSIM 10 days|Asia|ASIA-10",
+            "东南亚eSIM 10天|Asia|ASIA-10",
+            "동남아 eSIM 10일|Asia|ASIA-10",
+            "東南アジアeSIM 10日|Asia|ASIA-10",
+            "Gói Châu Á 10 ngày|Asia|ASIA-10",
+            "Gói APAC 7 ngày|Asia|ASIA-10",
+            "APAC 7 days|Asia|ASIA-10",
+            "亚洲eSIM 10天|Asia|ASIA-10",
+            "아시아 eSIM 10일|Asia|ASIA-10",
+            "アジアeSIM 10日|Asia|ASIA-10",
+            "eSIM toàn cầu 7 ngày|Global|GLOBAL-7",
+            "Global eSIM 7 days|Global|GLOBAL-7",
+            "全球eSIM 7天|Global|GLOBAL-7",
+            "글로벌 eSIM 7일|Global|GLOBAL-7",
+            "グローバルeSIM 7日|Global|GLOBAL-7"
+    })
+    void canonicalAsiaAndGlobalRegionsMatchWithoutPreviousCountryCarryover(String query,String region,String expectedSku)throws Exception {
+        ProductFacts regionalPlan=new ProductFacts(expectedSku,region+" plan",Set.of("JP","SG"),10,null,BigDecimal.valueOf(250),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        when(catalog.adviceSnapshotByRegion(eq(region),any(),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(regionalPlan)));
+        turn("Tư vấn eSIM Nhật Bản 7 ngày");
+        clearInvocations(catalog);
+        var answer=turn(query);
+        assertThat(answer.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(answer.facts()).extracting(ProductFacts::sku).containsExactly(expectedSku);
+        assertThat(answer.request().countries()).isEmpty();
+        assertThat(state.region()).isEqualTo(region);
+        assertThat(state.bundleQuery()).isNull();
+        verify(catalog,never()).adviceSnapshot(eq(Set.of("JP")),any(),any(),any());
+        var countrySwitch=turn("Tư vấn eSIM Đài Loan 7 ngày");
+        assertThat(countrySwitch.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.region()).isNull();
+        assertThat(state.countries()).containsExactly("TW");
+    }
+
+    @Test void twoTurnRegionalFlowAsksDaysFirstAndNeverCountry()throws Exception {
+        ProductFacts asiaPlan=new ProductFacts("ASIA-10","Asia plan",Set.of("JP","KR","SG"),10,null,BigDecimal.valueOf(250),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        when(catalog.adviceSnapshotByRegion(eq("Asia"),eq(10),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(asiaPlan)));
+        var first=turn("Gói Châu Á");
+        assertThat(first.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(first.details()).contains(ProductAdvisor.Detail.DAYS).doesNotContain(ProductAdvisor.Detail.COUNTRY);
+        assertThat(state.region()).isEqualTo("Asia");
+        var second=turn("10 ngày");
+        assertThat(second.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(second.facts()).extracting(ProductFacts::sku).containsExactly("ASIA-10");
+    }
+
+    @Test void namedBundleMatchesWhenCataloguedAndUncataloguedFallsBackToCountry()throws Exception {
+        ProductFacts bundlePlan=new ProductFacts("APAC-B-7","APAC B 7 days",Set.of("JP","SG"),7,null,BigDecimal.valueOf(190),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        when(catalog.adviceSnapshotByBundle(eq("apac b"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(bundlePlan)));
+        turn("Tư vấn eSIM Nhật Bản 7 ngày");
+        clearInvocations(catalog);
+        var matched=turn("Gói APAC B có gói 7 ngày không");
+        assertThat(matched.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(matched.facts()).extracting(ProductFacts::sku).containsExactly("APAC-B-7");
+        assertThat(state.bundleQuery()).isEqualTo("apac b");
+        assertThat(state.region()).isNull();
+        verify(catalog,never()).adviceSnapshotByRegion(eq("Asia"),any(),any(),any(),any());
+
+        state=null;
+        var matchedWithDays=turn("Gói APAC B 7 ngày");
+        assertThat(matchedWithDays.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("apac b");
+        assertThat(state.region()).isNull();
+
+        when(catalog.adviceSnapshotByBundle(eq("apac 1"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(bundlePlan)));
+        state=null;
+        var matchedNumericBundle=turn("Gói APAC 1 7 ngày");
+        assertThat(matchedNumericBundle.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("apac 1");
+        assertThat(state.region()).isNull();
+
+        when(catalog.adviceSnapshotByBundle(eq("mega"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(bundlePlan)));
+        state=null;
+        var matchedMega=turn("Gói MEGA 7 ngày");
+        assertThat(matchedMega.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(state.bundleQuery()).isEqualTo("mega");
+        assertThat(state.region()).isNull();
+
+        when(catalog.adviceSnapshotByBundle(eq("apac b"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of()));
+        when(catalog.adviceSnapshotByRegion(eq("Europe"),eq(7),any(),any(),any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of()));
+        state=null;
+        var uncataloguedBundle=turn("Gói APAC B có gói 7 ngày không");
+        assertThat(uncataloguedBundle.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(uncataloguedBundle.details()).contains(ProductAdvisor.Detail.COUNTRY);
+        state=null;
+        var uncataloguedEurope=turn("Gói Châu Âu 7 ngày");
+        assertThat(uncataloguedEurope.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(uncataloguedEurope.details()).contains(ProductAdvisor.Detail.COUNTRY);
+    }
+
+    @Test void hybridFallbackResolvesZoneAAndZoneBCitiesAndColloquialDaysAndSupportOverride()throws Exception {
+        RagCompletionClient completion=mock(RagCompletionClient.class);
+        ProductHybridExtractor disabledExtractor=new ProductHybridExtractor(completion,mapper,false);
+        ProductAdvisor disabledAdvisor=new ProductAdvisor(catalog,mapper);
+        disabledAdvisor.setHybridExtractor(disabledExtractor);
+        assertThat(disabledAdvisor.grounding("I'm flying to Tokyo for a week",List.of(),false,null).status()).isEqualTo(ProductAdvisor.Status.NONE);
+        verifyNoInteractions(completion);
+
+        ProductHybridExtractor enabledExtractor=new ProductHybridExtractor(completion,mapper,true);
+        ProductAdvisor hybridAdvisor=new ProductAdvisor(catalog,mapper);
+        hybridAdvisor.setHybridExtractor(enabledExtractor);
+
+        ProductFacts jp7=new ProductFacts("JP-7","Japan 7d",Set.of("JP"),7,null,BigDecimal.valueOf(86000),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        ProductFacts kr15=new ProductFacts("KR-15","Korea 15d",Set.of("KR"),15,null,BigDecimal.valueOf(150000),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        ProductFacts au14=new ProductFacts("AU-14","Australia 14d",Set.of("AU"),14,null,BigDecimal.valueOf(210000),"VND",
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1","SANDBOX","qualification",Instant.now()));
+        when(catalog.adviceSnapshot(eq(Set.of("JP")),eq(7),any(),any())).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(jp7)));
+        when(catalog.adviceSnapshot(eq(Set.of("KR")),eq(15),any(),any())).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(kr15)));
+        when(catalog.adviceSnapshot(eq(Set.of("AU")),eq(14),any(),any())).thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,List.of(au14)));
+
+        // Trivial greeting, explicit support, and ambiguous duration must never invoke completion even when enabled.
+        assertThat(hybridAdvisor.grounding("hello how are you",List.of(),false,null).status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(hybridAdvisor.grounding("How do I install my eSIM?",List.of(),false,null).status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(hybridAdvisor.grounding("7 or 10",List.of(),false,new ProductConversationState(1,Set.of("TW"),List.of(),false,true,false,false,null,null,null,null,false,null,false,null,false,List.of(),ProductSalesRequirements.empty(),ProductSalesFlow.advice().awaiting(ProductSalesFlow.Slot.DAYS))).status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        verifyNoInteractions(completion);
+
+        // Zone A: Tokyo + colloquial week
+        when(completion.completeJson(anyList(),anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"confidence":0.95}
+                """);
+        var tokyo=hybridAdvisor.grounding("I'm flying to Tokyo for a week",List.of(),false,null);
+        assertThat(tokyo.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(tokyo.facts()).extracting(ProductFacts::sku).containsExactly("JP-7");
+        assertThat(tokyo.continuation().countries()).containsExactly("JP");
+
+        // Zone A: Sydney + 2 weeks
+        when(completion.completeJson(anyList(),anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["AU"],"region":null,"bundle_name":null,"days":14,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"confidence":0.92}
+                """);
+        var sydney=hybridAdvisor.grounding("Going to Sydney for two weeks",List.of(),false,null);
+        assertThat(sydney.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(sydney.facts()).extracting(ProductFacts::sku).containsExactly("AU-14");
+
+        // Zone B: >15 chars NEEDS_DETAILS missing country/days (Seoul + nửa tháng)
+        when(completion.completeJson(anyList(),anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["KR"],"region":null,"bundle_name":null,"days":15,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"confidence":0.93}
+                """);
+        var seoul=hybridAdvisor.grounding("Tôi muốn mua eSIM đi Seoul khoảng nửa tháng",List.of(),false,null);
+        assertThat(seoul.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(seoul.facts()).extracting(ProductFacts::sku).containsExactly("KR-15");
+
+        // Zone B SUPPORT override: clears wrong transient state when deterministic picked NEEDS_DETAILS
+        when(completion.completeJson(anyList(),anyInt())).thenReturn("""
+                {"intent":"SUPPORT","countries":[],"region":null,"bundle_name":null,"days":null,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"confidence":0.91}
+                """);
+        var supportFresh=hybridAdvisor.grounding("Tôi cần eSIM hướng dẫn quét mã lúc nhận máy",List.of(),false,null);
+        assertThat(supportFresh.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(supportFresh.continuation()).isNull();
+
+        ProductConversationState priorTwState=new ProductConversationState(1,Set.of("TW"),List.of(),false,true,false,false,null,null,null,null,false,null,false,null,false,List.of(),ProductSalesRequirements.empty(),ProductSalesFlow.advice().awaiting(ProductSalesFlow.Slot.DAYS));
+        var supportActive=hybridAdvisor.grounding("Tôi cần eSIM hướng dẫn quét mã lúc nhận máy",List.of(),false,priorTwState);
+        assertThat(supportActive.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(supportActive.continuation()).isEqualTo(priorTwState);
+    }
 }

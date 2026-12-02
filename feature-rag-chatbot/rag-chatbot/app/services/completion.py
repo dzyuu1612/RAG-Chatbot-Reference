@@ -85,13 +85,19 @@ class CompletionService:
                 # The Java client sends an OpenAI-compatible model name, which
                 # may not be a valid Gemini model. This service owns the model
                 # choices and only fails over on temporary provider errors.
-                llm = ChatGoogleGenerativeAI(
-                    model=model_name,
-                    temperature=request.temperature,
-                    max_tokens=request.max_tokens or 2048,
-                    max_retries=0 if request.operation_id else 1,
-                    timeout=12,
-                )
+                llm_kwargs: dict[str, object] = {
+                    "model": model_name,
+                    "temperature": request.temperature,
+                    "max_tokens": request.max_tokens or 2048,
+                    "max_retries": 0 if request.operation_id else 1,
+                    "timeout": 12,
+                }
+                if (
+                    request.response_format is not None
+                    and request.response_format.type == "json_object"
+                ):
+                    llm_kwargs["response_mime_type"] = "application/json"
+                llm = ChatGoogleGenerativeAI(**llm_kwargs)
                 response = llm.invoke(messages)
                 content = _extract_text(response.content)
                 if not content.strip():

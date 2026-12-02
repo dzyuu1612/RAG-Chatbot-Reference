@@ -163,6 +163,42 @@ class CompletionUsageTest(unittest.TestCase):
         self.assertEqual(893, second["usage"]["total_tokens"])
         self.assertNotEqual(first["id"], second["id"])
 
+    def test_http_response_format_json_object_enables_json_mime_type(self):
+        self.llm.invoke.return_value = SimpleNamespace(
+            content='{"intent": "SALES", "confidence": 0.95}',
+            usage_metadata={"input_tokens": 50, "output_tokens": 12, "total_tokens": 62},
+        )
+        response = self.ask(response_format={"type": "json_object"})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual('{"intent": "SALES", "confidence": 0.95}', response.json()["choices"][0]["message"]["content"])
+        self.assertEqual("application/json", self.factory.call_args.kwargs["response_mime_type"])
+
+    def test_http_response_format_omitted_or_text_omits_json_mime_type(self):
+        for payload in ({}, {"response_format": None}, {"response_format": {"type": "text"}}):
+            with self.subTest(payload=payload):
+                self.factory.reset_mock()
+                response = self.ask(**payload)
+                self.assertEqual(200, response.status_code)
+                self.assertNotIn("response_mime_type", self.factory.call_args.kwargs)
+
+    def test_http_invalid_response_format_returns_422_without_calling_gemini(self):
+        response = self.ask(response_format={"type": "xml"})
+        self.assertEqual(422, response.status_code)
+        self.factory.assert_not_called()
+
+    def test_http_default_chat_models_use_gemini_3_5_flash_and_3_6_fallback(self):
+        unavailable = Mock()
+        unavailable.invoke.side_effect = RuntimeError("503 UNAVAILABLE")
+        self.factory.side_effect = [unavailable, self.llm]
+        with patch.dict("os.environ", {"JAVA_WORKER_API_KEY": "test-only-private-worker-key"}, clear=True):
+            response = self.ask()
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("gemini-3.6-flash", response.json()["model"])
+        self.assertEqual(
+            ["gemini-3.5-flash", "gemini-3.6-flash"],
+            [call.kwargs["model"] for call in self.factory.call_args_list],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
