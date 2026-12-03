@@ -282,13 +282,21 @@
         response = await sendRuntimeMessage(createRequestId(), message);
       }
       if (!response.ok && response.status === 429) {
-        throw new Error(`Bạn đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau ${readRetryAfterSeconds(response)} giây.`);
+        const seconds = readRetryAfterSeconds(response);
+        if (response.headers.get('Content-Language') === 'ru-RU') {
+          throw new Error(`Достигнут лимит запросов. Повторите попытку через ${seconds} сек.`);
+        }
+        throw new Error(`Bạn đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau ${seconds} giây.`);
       }
       if (response.status === 401 || response.status === 410) {
         resetSession();
         throw new Error('Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.');
       }
-      if (!response.ok) throw new Error('Không thể gửi tin nhắn.');
+      if (!response.ok) {
+        throw new Error(response.headers.get('Content-Language') === 'ru-RU'
+          ? 'Не удалось отправить сообщение. Попробуйте позже.'
+          : 'Không thể gửi tin nhắn.');
+      }
       const payload = await response.json();
       if (input.value === draft) input.value = '';
       addMessage('user', message);

@@ -86,6 +86,18 @@ describe('standalone widget IME submission', () => {
     expect(JSON.parse(submitted()[0][1].body).message).toBe('你好 — Tôi muốn hỏi giá.');
   });
 
+  it('shows the Russian rate-limit retry time and keeps the draft', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'ru-RU', 'Retry-After': '17' },
+    }));
+    input.value = 'на 7 дней';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('через 17 сек.'));
+    expect(input.value).toBe('на 7 дней');
+    expect(submitted()).toHaveLength(1);
+  });
+
   it('auto-reinitializes on HTTP 410 SESSION_EXPIRED without page reload and preserves draft on failure', async () => {
     let sessionSeq = 1;
     let firstMessage = true;

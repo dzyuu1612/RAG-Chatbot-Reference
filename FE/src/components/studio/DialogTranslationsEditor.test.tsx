@@ -75,7 +75,7 @@ describe('Dialog translation language selection', () => {
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['ru-RU', 'Tiếng Nga'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
@@ -121,10 +121,27 @@ describe('Dialog translation language selection', () => {
     expect(current.translations?.en.responseText).toBe('Hello');
   });
 
+  it('shows one Russian option and keeps Dialog variables when editing', async () => {
+    current = { ...node, translations: { ru: { responseText: 'Пакеты для {{location}}', missingEntityPrompt: 'На сколько дней?' } } };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value.startsWith('ru'))
+      .map(option => [option.value, option.textContent])).toEqual([['ru-RU', 'Tiếng Nga']]);
+    await selectLocale('ru-RU');
+    const textarea = host.querySelector('textarea')!;
+    expect(textarea.value).toContain('{{location}}');
+    expect(textarea.labels?.[0].textContent).toContain('Tiếng Nga');
+    await editText(textarea, 'Пакет eSIM для {{location}}');
+    expect(current.translations?.['ru-RU']).toEqual({
+      responseText: 'Пакет eSIM для {{location}}', missingEntityPrompt: 'На сколько дней?',
+    });
+    expect(current.translations?.ru).toBeUndefined();
+  });
+
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'ko-KR', 'ja-JP', 'fr-FR']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'ko-KR', 'ja-JP', 'fr-FR', 'ru-RU']);
     await selectLocale('ja-JP');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');

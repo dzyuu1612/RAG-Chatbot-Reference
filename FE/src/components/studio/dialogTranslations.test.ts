@@ -70,6 +70,19 @@ describe('Dialog language dictionaries', () => {
     expect(dialogReply(original, 'zh-CN')).toEqual({});
   });
 
+  it('reads the Russian alias and upgrades it when the translation is edited', () => {
+    const ru = { responseText: 'Здравствуйте', missingEntityPrompt: 'На сколько дней?' };
+    const original = { ...node, translations: { ru, 'fr-FR': { responseText: 'Bonjour' } } };
+    expect(dialogReply(original, 'ru-RU')).toEqual(ru);
+    const edit = patchDialogReply(original, 'ru-RU', { responseText: 'Чем могу помочь?' });
+    expect(edit.translations).toEqual({
+      'fr-FR': { responseText: 'Bonjour' },
+      'ru-RU': { ...ru, responseText: 'Чем могу помочь?' },
+    });
+    expect(dialogReply({ ...original, translations: { ...original.translations, 'ru-RU': { responseText: '' } } }, 'ru-RU'))
+      .toEqual({ responseText: '' });
+  });
+
   it('uses the French alias only when the canonical translation is absent', () => {
     const fr = { responseText: 'Bonjour', missingEntityPrompt: 'Quel appareil ?' };
     const locales = ['en', 'ja', 'ko', 'zh-CN', 'de', 'es', 'pt', 'it', 'id', 'fil', 'ms', 'th', 'ar', 'ru', 'nl'];

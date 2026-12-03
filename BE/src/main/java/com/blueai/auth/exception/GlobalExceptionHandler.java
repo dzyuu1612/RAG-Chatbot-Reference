@@ -19,16 +19,19 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApiException(ApiException exception, HttpServletRequest request) {
+        String language = request.getAttribute(com.blueai.rag.chat.service.BilingualReplyService.LANGUAGE_ATTRIBUTE)
+                instanceof String code ? code : null;
         ApiError body = ApiError.of(
                 exception.getStatus(),
                 exception.getCode(),
-                com.blueai.rag.chat.service.BilingualReplyService.localizedError(exception.getCode(), exception.getMessage(),
-                        request.getAttribute(com.blueai.rag.chat.service.BilingualReplyService.LANGUAGE_ATTRIBUTE)
-                                instanceof String languageCode ? languageCode : null),
+                com.blueai.rag.chat.service.BilingualReplyService.localizedError(exception.getCode(), exception.getMessage(), language),
                 request,
                 Map.of()
         );
         ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.getStatus());
+        if ("ru-RU".equals(com.blueai.rag.chat.service.ReplyLanguages.canonical(language))) {
+            response.header(HttpHeaders.CONTENT_LANGUAGE, "ru-RU");
+        }
         if (exception.getStatus() == HttpStatus.TOO_MANY_REQUESTS) {
             long retryAfter = exception.getRetryAfterSeconds() == null
                     ? 60

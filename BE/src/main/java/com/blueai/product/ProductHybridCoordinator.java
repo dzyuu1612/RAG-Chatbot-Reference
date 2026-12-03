@@ -75,11 +75,12 @@ final class ProductHybridCoordinator {
         if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
         String trimmed = question.trim();
-        if (trimmed.isEmpty() || com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)) return false;
+        if (trimmed.isEmpty() || com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (ProductQueryParser.isSupportQuery(normalized)) return false;
-            if (TRIVIAL_GREETING.matcher(normalized).matches()) return false;
+            if (TRIVIAL_GREETING.matcher(normalized).matches() || RussianSalesInput.greeting(normalized)) return false;
             if (ProductSalesFlow.acknowledgement(normalized)
                     && !HYBRID_SIGNAL.matcher(normalized).find()
                     && !ProductSelection.isDeicticThisPlan(trimmed)
@@ -87,7 +88,8 @@ final class ProductHybridCoordinator {
                     && ProductSelection.preference(trimmed) == ProductSelection.Preference.NONE) {
                 return false;
             }
-            return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find();
+            return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find()
+                    || RussianSalesInput.hybridSignal(normalized);
         }
         if (answer.status() == ProductAdvisor.Status.NEEDS_DETAILS) {
             // PR #32: never fall back to hybrid extraction when a deterministic bundle or region query is already present.

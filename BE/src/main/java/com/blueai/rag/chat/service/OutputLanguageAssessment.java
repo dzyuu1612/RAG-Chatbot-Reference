@@ -52,6 +52,16 @@ public final class OutputLanguageAssessment {
 
         boolean frenchTarget = "fr-FR".equals(language.code());
         boolean matched = kana;
+        if (ReplyLanguages.russianEnabled() && RussianLanguage.hasCyrillic(prose)) {
+            if (RussianLanguage.isOtherCyrillicLanguage(prose)) {
+                if ("ru-RU".equals(language.code())) return Result.MISMATCH;
+            } else if (RussianLanguage.isRussian(prose) || RussianLanguage.isSlot(prose.strip().toLowerCase(Locale.ROOT))) {
+                if (!"ru-RU".equals(language.code())) return Result.MISMATCH;
+                matched = true;
+            }
+        } else if ("ru-RU".equals(language.code())) {
+            return Result.MISMATCH;
+        }
         boolean uncertain = false;
         if (prose.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL)) {
             if (!"ko-KR".equals(language.code())) return Result.MISMATCH;

@@ -25,7 +25,7 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
     private static final Pattern REMOVE=Pattern.compile("(?:remove|no|without)\\s+(?:the\\s+)?(?:data minimum|minimum data requirement)|bo (?:gioi han|yeu cau) dung luong|khong yeu cau dung luong toi thieu|取消流量限制|取消流量要求|(?:데이터|용량)(?:의)?\\s*(?:최소\\s*)?(?:제한|조건|요구)(?:은|는|을|이)?\\s*(?:없|제거|취소|빼)|データ(?:容量)?の?(?:条件|制限|指定)(?:は|を)?(?:なし|不要|解除|取り消し)");
     public record Input(boolean mentioned,boolean remove,boolean ambiguous,ProductDataRequirement requirement) { }
     static Input parse(String text) {
-        String value=ProductQuantities.normalize(text);
+        String value=RussianSalesInput.dataUnits(ProductQuantities.normalize(text));
         var frenchUnits=FRENCH_UNIT.matcher(value);
         if(frenchUnits.find()&&"fr-FR".equals(ReplyLanguagePolicy.detect(text))) {
             value=frenchUnits.replaceAll(match -> "go".equals(match.group(1)) ? " gb" : " mb");
@@ -50,7 +50,7 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
         boolean exact=Pattern.compile("(?:exact(?:ly)?|chinh xac|dung|正好|恰好|刚好|剛好|정확히|딱|ちょうど|ぴったり|exactement)"+optionalData).matcher(before).find();
         boolean ambiguous=negated||negativeNumber||Pattern.compile("\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)(?:の|は|も)?(?:データ)?(?:不要|いらない|必要ない)|(?:不要|いらない|必要ない).*\\d+\\s*(?:gb|mb)").matcher(value).find()||values.size()>1||unlimited&&!values.isEmpty()||values.stream().anyMatch(v->v.signum()<=0||v.compareTo(new BigDecimal("1000000000"))>0);
         return new Input(true,false,ambiguous,ambiguous?null:new ProductDataRequirement(unlimited?null:values.getFirst(),
-                DAILY.matcher(ProductCatalogService.normalize(text)).find()?ProductFacts.DataAllowance.Period.DAILY:ProductFacts.DataAllowance.Period.TOTAL,unlimited,
+                DAILY.matcher(RussianSalesInput.dataUnits(ProductCatalogService.normalize(text))).find()?ProductFacts.DataAllowance.Period.DAILY:ProductFacts.DataAllowance.Period.TOTAL,unlimited,
                 exact?Relation.EXACT:maximum?Relation.MAXIMUM:Relation.MINIMUM));
     }
     public boolean matches(ProductFacts fact) {

@@ -141,6 +141,8 @@ public class BilingualReplyService {
             "Không có nhánh hội thoại phù hợp để tiếp tục.", "details",
             "Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.", "insufficient");
 
+    private static final Locale RUSSIAN = Locale.forLanguageTag("ru-RU");
+
     private static String japanese(String key) {
         return localizedMessage(Locale.JAPANESE, key);
     }
@@ -211,6 +213,7 @@ public class BilingualReplyService {
     public static String localizedError(String code, String original, String languageCode) {
         String canonical = ReplyLanguages.canonical(languageCode);
         if ("fr-FR".equals(canonical)) return localizedMessage(Locale.FRENCH, localizedErrorKey(code));
+        if ("ru-RU".equals(canonical)) return localizedMessage(RUSSIAN, localizedErrorKey(code));
         if ("ja-JP".equals(canonical)) return japanese(localizedErrorKey(code));
         if ("en".equals(languageCode)) return englishError(code, original);
         if ("zh-CN".equals(languageCode)) return CHINESE_ERRORS.getOrDefault(code, original);
@@ -237,9 +240,11 @@ public class BilingualReplyService {
         boolean korean = "ko-KR".equals(language.code());
         boolean japanese = "ja-JP".equals(language.code());
         boolean french = "fr-FR".equals(language.code());
+        boolean russian = "ru-RU".equals(language.code());
+        if (russian && BUILTIN_KEYS.containsKey(text)) return localizedMessage(RUSSIAN, BUILTIN_KEYS.get(text));
         if (french && BUILTIN_KEYS.containsKey(text)) return localizedMessage(Locale.FRENCH, BUILTIN_KEYS.get(text));
         String sourceProse = withoutEntityValues(text, variables);
-        if (korean || japanese || french) {
+        if (korean || japanese || french || russian) {
             if (OutputLanguageAssessment.assess(sourceProse, language, languageTerms(sourceProse)) == OutputLanguageAssessment.Result.MATCH
                     || !PROTECTED.matcher(sourceProse).replaceAll(" ").matches("(?s).*\\p{L}.*")) return text;
         } else if (chinese) {
@@ -255,6 +260,7 @@ public class BilingualReplyService {
             case "ko-KR" -> "이 요청은 상담원의 도움이 필요합니다. 한국어 상담을 계속하려면 고객센터에 문의해 주세요.";
             case "ja-JP" -> japanese("handoff");
             case "fr-FR" -> localizedMessage(Locale.FRENCH, "handoff");
+            case "ru-RU" -> localizedMessage(RUSSIAN, "handoff");
             default -> "Yêu cầu này cần nhân viên hỗ trợ. Bạn vui lòng liên hệ hỗ trợ để tiếp tục bằng tiếng Việt.";
         };
         try {
@@ -288,7 +294,7 @@ public class BilingualReplyService {
                     || variables.values().stream().filter(value -> value != null && !value.isBlank()).distinct()
                             .anyMatch(value -> occurrences(text, value) != occurrences(translated, value))
                     || (chinese ? !ReplyLanguagePolicy.isChineseAnswer(translatedProse)
-                            : korean || japanese || french ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
+                            : korean || japanese || french || russian ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
                             : detected != null && !language.code().equals(detected))) throw failed(language);
             return translated;
         } catch (JsonProcessingException exception) {
@@ -303,6 +309,7 @@ public class BilingualReplyService {
             if (translated == null && "ko-KR".equals(language.code())) translated = node.replyTranslations().get("ko");
             if (translated == null && "ja-JP".equals(language.code())) translated = node.replyTranslations().get("ja");
             if (translated == null && "fr-FR".equals(language.code())) translated = node.replyTranslations().get("fr");
+            if (translated == null && "ru-RU".equals(language.code())) translated = node.replyTranslations().get("ru");
             if (translated == null) return node;
             return new DialogNodeInput(
                 node.name(), node.type(), node.parentNode(), node.matchIntent(), node.matchEntityName(), node.matchEntityValue(),
@@ -393,6 +400,7 @@ public class BilingualReplyService {
             case "ko-KR" -> KOREAN_ERRORS.get("REPLY_TRANSLATION_FAILED");
             case "ja-JP" -> japanese("translationFailed");
             case "fr-FR" -> localizedMessage(Locale.FRENCH, "translationFailed");
+            case "ru-RU" -> localizedMessage(RUSSIAN, "translationFailed");
             default -> "Mình chưa thể dịch chính xác câu trả lời này. Bạn vui lòng thử lại hoặc liên hệ hỗ trợ.";
         });
     }

@@ -21,7 +21,8 @@ final class DialogMessagePolicy {
     }
 
     static boolean isIndependentRequest(String message, String normalized, boolean hasRecognizedEntity) {
-        if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)) return false;
+        if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)) return false;
         int words = normalized.isBlank() ? 0 : normalized.split(" ").length;
         long han = normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
         boolean chineseRequest = han >= 4 && !isGreetingOnly(normalized)

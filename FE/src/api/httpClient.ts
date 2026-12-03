@@ -29,6 +29,7 @@ export class BlueAiApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     public readonly retryAfterSeconds?: number,
+    public readonly contentLanguage?: string,
   ) {
     super(message);
     this.name = 'BlueAiApiError';
@@ -64,7 +65,8 @@ async function readApiError(response: Response): Promise<BlueAiApiError> {
   const retryAfter = Number.isFinite(numericRetry) ? numericRetry
     : retryHeader ? Math.ceil((Date.parse(retryHeader) - Date.now()) / 1000) : NaN;
   return new BlueAiApiError(message, response.status, code,
-    Number.isFinite(retryAfter) ? Math.max(1, retryAfter) : undefined);
+    Number.isFinite(retryAfter) ? Math.max(1, retryAfter) : undefined,
+    response.headers.get('Content-Language') || undefined);
 }
 
 /**

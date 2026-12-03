@@ -1,5 +1,9 @@
 package com.blueai.product;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -7,7 +11,26 @@ import java.util.regex.Pattern;
 final class ProductSelection {
     private ProductSelection() { }
 
-    enum Preference { NONE, CHEAPEST, HIGHEST_DATA }
+    enum Preference { NONE, CHEAPEST, HIGHEST_DATA, HIGHEST_PRICE }
+
+    record PriceChoice(BigDecimal amount, String currency) {
+        boolean matches(ProductFacts fact) {
+            return amount != null && currency.equals(fact.currencyCode()) && fact.sellingPrice() != null
+                    && amount.compareTo(fact.sellingPrice()) == 0;
+        }
+    }
+
+    private static final Pattern RUSSIAN_CHOICE = Pattern.compile(
+            "^(?:тогда\\s+)?(?:я\\s+)?(?:беру|возьму|выбираю|выберу|заказываю)(?!\\p{L})");
+    private static final Pattern RUSSIAN_PRICE_CHOICE = Pattern.compile(
+            "(?<!\\p{L})за\\h+(?=[\\d$€¥]|(?:vnd|usd|eur|gbp|cny|jpy|krw)\\h)(.*)$");
+    private static final Pattern RUSSIAN_HIGHEST_PRICE = Pattern.compile(
+            "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+дорог(?:ой|ая|ое|ую)(?!\\p{L})|самая\\h+высокая\\h+цена");
+    private static final Pattern RUSSIAN_CHEAPEST = Pattern.compile(
+            "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+д[её]ш[её]в(?:ый|ая|ое|ую)(?!\\p{L})|самая\\h+низкая\\h+цена");
+    private static final Pattern RUSSIAN_ORDINAL = Pattern.compile(
+            "(?<!\\p{L})(первый|второй|третий|четв[её]ртый|пятый|шестой)(?!\\p{L})|(?:пакет|вариант|тариф)\\h*(?:no|№|номер)\\h*([1-6])(?!\\d)");
+
 
     private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)");
     private static final Pattern ORDINAL=Pattern.compile("(?:(?:goi|cai|lua chon|san pham)\\s*(?:(dau)(?:\\s+tien)?|(?:thu|so)?\\s*(mot|nhat|hai|ba|bon|tu|nam|sau|\\d{1,2}))|(?:(?<![a-z0-9])so\\s*(\\d{1,2})(?![a-z0-9.]))|(?:the\\s+)?(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th)?)\\s+(?:option|plan|package|one)|(?:option|plan|package)\\s*(?:number|no\\.?|#)?\\s*(\\d{1,2})|第\\s*([一二三四五六两兩\\d]{1,2})\\s*(?:个|個|款|种|種)?(?:套餐)?)");
@@ -71,22 +94,56 @@ final class ProductSelection {
     static Preference preference(String text) {
         if (text == null || text.isBlank()) return Preference.NONE;
         String normalized = ProductCatalogService.normalize(text);
-        boolean cheapest = CHEAPEST_PREFERENCE.matcher(normalized).find();
+        boolean russian = RussianSalesInput.enabled(normalized);
+        if (russian && RUSSIAN_HIGHEST_PRICE.matcher(normalized).find()) return Preference.HIGHEST_PRICE;
+        boolean cheapest = CHEAPEST_PREFERENCE.matcher(normalized).find()
+                || russian && RUSSIAN_CHEAPEST.matcher(normalized).find();
         boolean highestData = HIGHEST_DATA_PREFERENCE.matcher(normalized).find();
         if (cheapest && !highestData) return Preference.CHEAPEST;
         if (highestData && !cheapest) return Preference.HIGHEST_DATA;
         return Preference.NONE;
     }
 
+    static PriceChoice priceChoice(String text) {
+        String normalized = ProductCatalogService.normalize(text);
+        if (!RussianSalesInput.enabled(normalized) || !RUSSIAN_CHOICE.matcher(normalized).find()) return null;
+        var price = RUSSIAN_PRICE_CHOICE.matcher(normalized);
+        if (!price.find()) return null;
+        String amountText = RussianSalesInput.money(normalized);
+        if (amountText.contains(RussianSalesInput.UNCONFIRMED_CURRENCY)) return new PriceChoice(null, null);
+        var converted = RUSSIAN_PRICE_CHOICE.matcher(amountText);
+        var value = new ProductBudgetInput.State();
+        value.apply(converted.find() ? converted.group(1) : price.group(1));
+        var budget = value.value();
+        return budget == null ? new PriceChoice(null, null) : new PriceChoice(budget.amount(), budget.currencyCode());
+    }
+
+    static String quoteSignature(ProductFacts fact) {
+        if (fact.sellingPrice() == null || fact.currencyCode() == null) return null;
+        String quote = fact.sku() + "\n" + fact.currencyCode() + "\n" + fact.sellingPrice().stripTrailingZeros().toPlainString();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(quote.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is required by the Java platform", impossible);
+        }
+    }
+
     static boolean isDeicticThisPlan(String text) {
         if (text == null || text.isBlank()) return false;
-        return DEICTIC_THIS_PLAN.matcher(ProductCatalogService.normalize(text)).find();
+        String normalized = ProductCatalogService.normalize(text);
+        return DEICTIC_THIS_PLAN.matcher(normalized).find()
+                || RussianSalesInput.enabled(normalized) && normalized.matches(".*(?<!\\p{L})(?:этот|тот) (?:пакет|тариф|вариант)(?!\\p{L}).*");
     }
 
     static boolean isOrderSelection(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
         if (FRENCH_REFUSAL.matcher(normalized).find()) return false;
+        if (RussianSalesInput.enabled(normalized)) {
+            return RUSSIAN_CHOICE.matcher(normalized).find()
+                    && (priceChoice(text) != null || isDeicticThisPlan(text) || ordinal(text) != null
+                        || preference(text) != Preference.NONE || SKU_CODE.matcher(text).find());
+        }
         if (EXPLICIT_CLOSE_VERB.matcher(normalized).find()) return true;
         if (PURE_PRICE_OR_INFO_QUESTION.matcher(normalized).find() || ProductQueryParser.isSupportQuery(normalized)) return false;
         if (!ORDER_SELECTION_VERB.matcher(normalized).find()) return false;
@@ -99,6 +156,20 @@ final class ProductSelection {
     static Integer ordinal(String text) {
         String normalized=ProductCatalogService.normalize(text);
         if(PLURAL_CHOICE.matcher(normalized).find())return null;
+        if (RussianSalesInput.enabled(normalized)) {
+            var russian = RUSSIAN_ORDINAL.matcher(normalized);
+            if (russian.find()) {
+                if (russian.group(2) != null) return Integer.valueOf(russian.group(2));
+                return switch (russian.group(1)) {
+                    case "первый" -> 1;
+                    case "второй" -> 2;
+                    case "третий" -> 3;
+                    case "пятый" -> 5;
+                    case "шестой" -> 6;
+                    default -> 4;
+                };
+            }
+        }
         var french=Pattern.compile("\\b(?:le\\s+(premier|deuxieme|second|troisieme|quatrieme|cinquieme|sixieme)(?:\\s+forfait)?"
                 + "|(?:forfait|option)\\s*(?:numero\\s*)?([1-6]))\\b(?!\\s*(?:jours?|semaines?|mois|go|mo|eur)\\b)").matcher(normalized);
         if (french.find()) {
@@ -131,12 +202,14 @@ final class ProductSelection {
                 || content.contains("已同步目录中的套餐")
                 || normalized.contains("동기화된 상품 목록")
                 || normalized.contains("同期済みの商品一覧")
-                || normalized.contains("forfaits du catalogue synchronise");
+                || normalized.contains("forfaits du catalogue synchronise")
+                || normalized.contains("пакеты из синхронизированного каталога");
         boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
                 || normalized.contains("ban da chon goi esim sau tu ban danh muc da dong bo")
                 || content.contains("已同步目录中的eSIM套餐")
                 || normalized.contains("동기화된 상품 목록에서 다음 esim 요금제를 선택하셨습니다")
-                || normalized.contains("同期済みの商品一覧から以下のesimプランを選択しました");
+                || normalized.contains("同期済みの商品一覧から以下のesimプランを選択しました")
+                || normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога");
         if (!listHeader && !orderHeader) return List.of();
         var rows=LIST_ITEM.matcher(content);List<String> skus=new ArrayList<>();
         while(rows.find()&&skus.size()<6)skus.add(rows.group(1));

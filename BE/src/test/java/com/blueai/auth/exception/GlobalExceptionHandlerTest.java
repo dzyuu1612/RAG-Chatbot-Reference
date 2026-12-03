@@ -18,6 +18,27 @@ class GlobalExceptionHandlerTest {
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
     @Test
+    void russianRateLimitCarriesTheLanguageWithoutChangingTheRetryContract() {
+        String key = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(key);
+        System.setProperty(key, "true");
+        try {
+            var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+            request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, "ru");
+            var response = handler.handleApiException(
+                    new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "original", 17L), request);
+            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+            assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo("ru-RU");
+            assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("17");
+            assertThat(response.getBody().code()).isEqualTo("RAG_RATE_LIMITED");
+            assertThat(response.getBody().message()).contains("Подождите").doesNotContain("original");
+        } finally {
+            if (previous == null) System.clearProperty(key);
+            else System.setProperty(key, previous);
+        }
+    }
+
+    @Test
     void requestBoundChineseLocalizesQuotaErrorsWithoutChangingStatusCodeOrRetryAfter() {
         var request = new MockHttpServletRequest("POST", "/api/rag/ask");
         var previous = RequestContextHolder.getRequestAttributes();
