@@ -21,11 +21,17 @@ const docker = (...args) => {
 };
 const waitFor = async (operation, label) => {
   const deadline = Date.now() + 60000;
+  let lastError;
   while (Date.now() < deadline) {
-    try { const value = await operation(); if (value) return value; } catch { /* startup */ }
+    try {
+      const value = await operation();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  throw new Error(`Timed out: ${label}`);
+  throw new Error(`Timed out: ${label}`, { cause: lastError });
 };
 try {
   docker('network', 'create', '--label', `blueai.qa.run=${project}`, network);
@@ -35,7 +41,20 @@ try {
     'grafana/loki:3.4.2', '-config.file=/etc/loki/config.yml');
   const port = JSON.parse(docker('inspect', loki))[0].NetworkSettings.Ports['3100/tcp'][0].HostPort;
   const base = `http://127.0.0.1:${port}`;
-  await waitFor(async () => (await fetch(base + '/ready')).status === 200, 'Loki ready');
+  const requestLoki = async (path, readResponse) => {
+    const controller = new AbortController();
+    // A referenced timer keeps Node alive and bounds both the request and body read.
+    const deadline = setTimeout(() => controller.abort(), 5000);
+    try {
+      return await readResponse(await fetch(base + path, { signal: controller.signal }));
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
+  await waitFor(() => requestLoki('/ready', async response => {
+    await response.text();
+    return response.status === 200;
+  }), 'Loki ready');
   const records = [
     {marker: project, log: {level: 'INFO', logger: 'qa.nested'}, password: 'QA-DO-NOT-SHIP-PASSWORD with spaces and "QA-SPACE-PASSWORD-LEAK"', authorization: 'Bearer QA-DO-NOT-SHIP-BEARER'},
     {marker: project, 'log.level': 'WARN', 'log.logger': 'qa.flat', api_key: 'QA-DO-NOT-SHIP-KEY', refreshToken: 'QA-DO-NOT-SHIP-REFRESH'},
@@ -48,11 +67,13 @@ try {
   docker('run', '-d', '--name', alloy, '--label', `blueai.qa.run=${project}`, '--network', network,
     '-v', `${configPath}:/etc/alloy/config.alloy:ro`, '-v', '/var/run/docker.sock:/var/run/docker.sock:ro',
     image, 'run', '/etc/alloy/config.alloy', '--storage.path=/tmp/qa-alloy', '--server.http.listen-addr=127.0.0.1:12345');
-  const query = async expression => {
-    const response = await fetch(base + '/loki/api/v1/query_range?' + new URLSearchParams({ query: expression, limit: '100' }));
-    assert.equal(response.status, 200);
-    return (await response.json()).data.result;
-  };
+  const query = expression => requestLoki(
+    '/loki/api/v1/query_range?' + new URLSearchParams({ query: expression, limit: '100' }),
+    async response => {
+      assert.equal(response.status, 200);
+      return (await response.json()).data.result;
+    },
+  );
   const streams = await waitFor(async () => {
     const result = await query(`{compose_project="${project}"}`);
     return result.length >= 2 && result.every(stream => stream.stream.level && stream.stream.logger) ? result : null;
