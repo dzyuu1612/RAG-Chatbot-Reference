@@ -1,5 +1,7 @@
 package com.blueai.product;
 
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -17,12 +19,17 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
             throw new IllegalArgumentException("Data requirement must have a verified allocation basis and positive bounded amount or unlimited flag");
     }
     private static final Pattern AMOUNT=Pattern.compile("(?i)(?<![a-z0-9.])(\\d+(?:[.,]\\d{1,6})?)\\s*(gb|mb)(?![a-z])");
-    private static final Pattern DAILY=Pattern.compile("/\\s*(?:day|ngay|天|일)|per day|each day|daily|moi ngay|每天|每日|매일|하루(?:에|당)?|일일|毎日|(?<!\\d)1日(?:(?:あたり|当たり|につき)|\\s*(?=\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)))|/日");
-    private static final Pattern UNLIMITED=Pattern.compile("unlimited (?:data|internet)|(?:data|internet) unlimited|khong gioi han (?:data|du lieu|dung luong)|(?:data|du lieu|dung luong) khong gioi han|无限流量|無限流量|不限流量|무제한\\s*(?:데이터|인터넷)|(?:데이터|인터넷)\\s*무제한|データ無制限|無制限データ|容量無制限");
+    private static final Pattern FRENCH_UNIT=Pattern.compile("(?<=\\d)\\s*(go|mo)\\b");
+    private static final Pattern DAILY=Pattern.compile("/\\s*(?:day|ngay|天|일)|per day|each day|daily|moi ngay|每天|每日|매일|하루(?:에|당)?|일일|毎日|(?<!\\d)1日(?:(?:あたり|当たり|につき)|\\s*(?=\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)))|/日|/\\s*jour\\b|par jour|chaque jour|quotidien(?:ne)?");
+    private static final Pattern UNLIMITED=Pattern.compile("unlimited (?:data|internet)|(?:data|internet) unlimited|khong gioi han (?:data|du lieu|dung luong)|(?:data|du lieu|dung luong) khong gioi han|无限流量|無限流量|不限流量|무제한\\s*(?:데이터|인터넷)|(?:데이터|인터넷)\\s*무제한|データ無制限|無制限データ|容量無制限|donnees illimitees|internet illimite");
     private static final Pattern REMOVE=Pattern.compile("(?:remove|no|without)\\s+(?:the\\s+)?(?:data minimum|minimum data requirement)|bo (?:gioi han|yeu cau) dung luong|khong yeu cau dung luong toi thieu|取消流量限制|取消流量要求|(?:데이터|용량)(?:의)?\\s*(?:최소\\s*)?(?:제한|조건|요구)(?:은|는|을|이)?\\s*(?:없|제거|취소|빼)|データ(?:容量)?の?(?:条件|制限|指定)(?:は|を)?(?:なし|不要|解除|取り消し)");
     public record Input(boolean mentioned,boolean remove,boolean ambiguous,ProductDataRequirement requirement) { }
     static Input parse(String text) {
         String value=ProductQuantities.normalize(text);
+        var frenchUnits=FRENCH_UNIT.matcher(value);
+        if(frenchUnits.find()&&"fr-FR".equals(ReplyLanguagePolicy.detect(text))) {
+            value=frenchUnits.replaceAll(match -> "go".equals(match.group(1)) ? " gb" : " mb");
+        }
         if(REMOVE.matcher(value).find())return new Input(true,true,false,null);
         boolean unlimited=UNLIMITED.matcher(value).find();
         var amounts=AMOUNT.matcher(value);List<BigDecimal> values=new ArrayList<>();int firstStart=-1,firstEnd=-1;
@@ -34,13 +41,13 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
         }
         boolean unsupported=Pattern.compile("\\d+\\s*tb\\b|(?:data|dung luong|流量).*(?:at least|toi thieu|至少)|(?:데이터|용량).*(?:최소|이상)|최소.*(?:데이터|용량)").matcher(value).find();
         if(!unlimited&&values.isEmpty())return new Input(unsupported,false,unsupported,null);
-        boolean negated=Pattern.compile("(?:khong can|khong muon|khong lay|do not need|don't need|do not want|don't want|not need|不需要|不要|필요\\s*없|원하지).*\\d|\\d.*(?:필요\\s*없|원하지)").matcher(value).find();
-        boolean negativeNumber=Pattern.compile("-\\s*\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)|\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)?\\s*(?:〜|~|から|または)\\s*\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)").matcher(value).find();
+        boolean negated=Pattern.compile("(?:khong can|khong muon|khong lay|do not need|don't need|do not want|don't want|not need|不需要|不要|필요\\s*없|원하지|(?:pas besoin de|je ne veux pas)).*\\d|\\d.*(?:필요\\s*없|원하지)").matcher(value).find();
+        boolean negativeNumber=Pattern.compile("-\\s*\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)|\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)?\\s*(?:〜|~|から|または|\\bou\\b|\\ba\\b)\\s*\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)").matcher(value).find();
         String before=firstStart<0?"":value.substring(0,firstStart),after=firstEnd<0?"":value.substring(firstEnd);
         String optionalData="\\s*(?:(?:total|data|tong(?: dung luong)?|du lieu|총|데이터|流量)\\s*)?$";
-        boolean maximum=Pattern.compile("(?:at most|no more than|maximum|max|up to|toi da|khong qua|不超过|不超過|最多|至多|최대)"+optionalData).matcher(before).find()
+        boolean maximum=Pattern.compile("(?:at most|no more than|maximum|max|up to|toi da|khong qua|不超过|不超過|最多|至多|최대|au maximum|au plus|pas plus de)"+optionalData).matcher(before).find()
                 ||Pattern.compile("^\\s*(?:이하|이내|以内|以下|まで)").matcher(after).find();
-        boolean exact=Pattern.compile("(?:exact(?:ly)?|chinh xac|dung|正好|恰好|刚好|剛好|정확히|딱|ちょうど|ぴったり)"+optionalData).matcher(before).find();
+        boolean exact=Pattern.compile("(?:exact(?:ly)?|chinh xac|dung|正好|恰好|刚好|剛好|정확히|딱|ちょうど|ぴったり|exactement)"+optionalData).matcher(before).find();
         boolean ambiguous=negated||negativeNumber||Pattern.compile("\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)(?:の|は|も)?(?:データ)?(?:不要|いらない|必要ない)|(?:不要|いらない|必要ない).*\\d+\\s*(?:gb|mb)").matcher(value).find()||values.size()>1||unlimited&&!values.isEmpty()||values.stream().anyMatch(v->v.signum()<=0||v.compareTo(new BigDecimal("1000000000"))>0);
         return new Input(true,false,ambiguous,ambiguous?null:new ProductDataRequirement(unlimited?null:values.getFirst(),
                 DAILY.matcher(ProductCatalogService.normalize(text)).find()?ProductFacts.DataAllowance.Period.DAILY:ProductFacts.DataAllowance.Period.TOTAL,unlimited,

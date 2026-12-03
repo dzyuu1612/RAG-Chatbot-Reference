@@ -151,18 +151,22 @@ public class RagChatService {
                         context.sources(), AnswerOrigin.CORE, verified.status());
             }
         }
+        var checkout = activeConfiguration == null ? null : pendingCheckoutProduct(activeConfiguration.snapshot(), dialogContext, false);
         RagChatDialogCoordinator.DialogEvaluation evaluation = activeConfiguration == null
                 ? null
-                : dialogCoordinator.evaluateDialog(
-                        ownerId, conversation, activeConfiguration.snapshot(), dialogContext, question, context);
+                : dialogCoordinator.evaluateOrderSelectionDialog(
+                        ownerId, conversation, activeConfiguration.snapshot(), dialogContext, question, context,
+                        checkout == null ? Map.of() : checkout.selectedProductVariables(language));
         RuntimeResponse dialogResponse = evaluation == null ? null : evaluation.response();
 
         // Dialog routing runs before the shared RAG/LLM runtime. A pending slot
         // or irrelevant response is terminal for this turn.
         if (activeConfiguration != null
                 && dialogCoordinator.isDialogHandled(dialogResponse, activeConfiguration.snapshot().blueAiCoreEnabled())) {
-            dialogResponse = dialogCoordinator.localizeDialog(
-                    dialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled()).withProductState(null);
+            boolean continuesCheckout = checkout != null && dialogCoordinator.isOrderCheckoutHandled(activeConfiguration.snapshot(), dialogResponse);
+            dialogResponse = continuesCheckout
+                    ? checkoutDialogReply(dialogResponse, dialogContext, language, activeConfiguration.snapshot(), checkout)
+                    : dialogCoordinator.localizeDialog(dialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled()).withProductState(null);
             conversation.updateDialogState(dialogCoordinator.writeDialogState(
                     activeConfiguration, dialogResponse.context()));
             boolean usedContext = dialogResponse.trace() != null && dialogResponse.trace().contextSource() != null;
@@ -213,7 +217,8 @@ public class RagChatService {
                 ? new ResolvedConversationContext(request.message(), List.of(), "", List.of(), List.of(), List.of(), false)
                 : conversationContextService.resolve(
                         ownerId, selected, dialogCoordinator.contextLookupQuestion(request.message(), request.context()));
-        ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(request.message(), request.context(), base);
+        ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(
+                request.message(), request.context(), dialogCoordinator.boundPreviewContext(base, request.history()));
         BilingualReplyService.bindLanguage(language);
         if (!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
             List<LlmChatMessage> productHistory = new ArrayList<>();
@@ -236,15 +241,20 @@ public class RagChatService {
                         .withAnswerStatus(verified.status());
             }
         }
-        RagChatDialogCoordinator.DialogEvaluation evaluation = dialogCoordinator.evaluateDialog(
+        var checkout = pendingCheckoutProduct(snapshot, request.context(), false);
+        RagChatDialogCoordinator.DialogEvaluation evaluation = dialogCoordinator.evaluateOrderSelectionDialog(
                 ownerId, selected, snapshot,
                 dialogCoordinator.languageContext(request.context(), language),
-                request.message(), base);
+                request.message(), base, checkout == null ? Map.of() : checkout.selectedProductVariables(language));
         RuntimeResponse result = evaluation.response();
         List<ConversationContextSourceResponse> contextSources = evaluation.grounding().sources().stream()
                 .map(ConversationContextSourceResponse::from)
                 .toList();
         if (dialogCoordinator.isDialogHandled(result, snapshot.blueAiCoreEnabled())) {
+            if (checkout != null && dialogCoordinator.isOrderCheckoutHandled(snapshot, result)) {
+                return checkoutDialogReply(result, request.context(), language, snapshot, checkout)
+                        .withEvidence(checkout.sources(), contextSources);
+            }
             return dialogCoordinator.localizeDialog(result, language, snapshot.blueAiCoreEnabled())
                     .withProductState(null)
                     .withEvidence(List.of(), contextSources);
@@ -339,6 +349,37 @@ public class RagChatService {
 
     public record WidgetCoreReply(GroundedReplyComposer.Reply reply, ProductConversationState productState) {}
 
+    public ProductAdvisor.Grounding pendingCheckoutProduct(BotSnapshot snapshot, PreviewContext context, boolean publicAccess) {
+        if (productAdvisor == null || snapshot == null || !snapshot.isDialogEnabled()
+                || Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
+                || !dialogCoordinator.hasPendingOrderCheckout(snapshot, context)
+                || context.productState() == null || context.productState().selectedSku() == null) return null;
+        return productAdvisor.recheckCheckoutSelection(context.productState(), publicAccess);
+    }
+
+    public RuntimeResponse checkoutDialogReply(RuntimeResponse result, PreviewContext original,
+                                               ReplyLanguagePolicy.State language, BotSnapshot snapshot,
+                                               ProductAdvisor.Grounding checkout) {
+        if (!checkout.isOrderSelection()) {
+            var reply = replyBuilder.productReply(checkout, language);
+            return new RuntimeResponse(reply.text(), result.matchedIntent(), Map.of(), result.matchedNode(),
+                    original.withLanguage(language), true, true).withAnswerStatus(reply.status());
+        }
+        var variables = checkout.selectedProductVariables(language);
+        var localized = dialogCoordinator.localizeCheckoutDialog(result, language, snapshot.blueAiCoreEnabled(), variables)
+                .withProductState(checkout.continuation());
+        var fact = checkout.selectedProduct().orElseThrow();
+        var text = CheckoutQuoteText.hasSku(localized.message(), fact.sku())
+                ? CheckoutQuoteText.verified(localized.message(), fact, variables.get("selected_price"))
+                : java.util.Optional.<String>empty();
+        String note = variables.get("selected_sandbox_note");
+        String answer = text.map(verified -> note.isBlank() || verified.contains(note) ? verified : verified + "\n" + note)
+                .orElseGet(() -> checkout.orderSelectionFallbackReply(language).orElseThrow());
+        return new RuntimeResponse(answer, localized.matchedIntent(), localized.recognizedEntities(), localized.matchedNode(),
+                localized.context(), localized.fallback(), localized.dialogHandled(), localized.trace(),
+                localized.sources(), localized.contextSources(), localized.answerStatus());
+    }
+
     public ProductAdvisor.Grounding resolveProductForWidgetTurn(
             BotSnapshot snapshot,
             String question,
@@ -413,9 +454,8 @@ public class RagChatService {
                     product.selectedProductVariables(language));
             RuntimeResponse orderDialogResponse = orderEvaluation.response();
             if (dialogCoordinator.isOrderCheckoutHandled(activeConfiguration.snapshot(), orderDialogResponse)) {
-                RuntimeResponse localized = dialogCoordinator.localizeDialog(
-                        orderDialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled())
-                        .withProductState(product.continuation());
+                RuntimeResponse localized = checkoutDialogReply(
+                        orderDialogResponse, dialogContext, language, activeConfiguration.snapshot(), product);
                 conversation.updateDialogState(dialogCoordinator.writeDialogState(
                         activeConfiguration, localized.context()));
                 boolean usedContext = localized.trace() != null && localized.trace().contextSource() != null;
@@ -479,8 +519,7 @@ public class RagChatService {
                 List<ConversationContextSourceResponse> orderContextSources = orderEvaluation.grounding().sources().stream()
                         .map(ConversationContextSourceResponse::from)
                         .toList();
-                return dialogCoordinator.localizeDialog(orderResult, language, snapshot.blueAiCoreEnabled())
-                        .withProductState(product.continuation())
+                return checkoutDialogReply(orderResult, request.context(), language, snapshot, product)
                         .withEvidence(product.sources(), orderContextSources);
             }
         }

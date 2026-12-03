@@ -87,6 +87,132 @@ class OrderSelectionFlowTest {
     }
 
     @Test
+    void frenchAdviceAsksForDaysThenSelectsTheVerifiedSecondSku() {
+        var fr = new ReplyLanguagePolicy.State("fr-FR", false);
+        var start = advisor.grounding("Je voudrais une eSIM au Japon.", List.of(), true, null);
+        assertThat(start.details()).contains(ProductAdvisor.Detail.DAYS);
+        assertThat(start.deterministicReply(fr)).get().asString().contains("Combien de jours");
+
+        var offers = advisor.grounding("Une semaine", List.of(), true, start.continuation());
+        assertThat(offers.request().countries()).containsExactly("JP");
+        assertThat(offers.request().days()).isEqualTo(7);
+        assertThat(offers.facts()).extracting(ProductFacts::sku).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+
+        var choice = advisor.grounding("Je prends le deuxième forfait.", List.of(), true, offers.continuation());
+        assertThat(choice.isOrderSelection()).isTrue();
+        assertThat(choice.continuation().selectedSku()).isEqualTo("JP-MID");
+        assertThat(choice.orderSelectionFallbackReply(fr)).get().asString().contains("JP-MID", "150\u202f000 VND", "SANDBOX");
+        assertThat(advisor.recheckCheckoutSelection(choice.continuation(), true).isOrderSelection()).isTrue();
+        assertThat(ProductSelection.isOrderSelection("Combien coûte ce forfait ?")).isFalse();
+        assertThat(ProductSelection.isOrderSelection("Je ne prends pas le deuxième forfait.")).isFalse();
+        assertThat(ProductSelection.preference("Je prends le moins cher.")).isEqualTo(ProductSelection.Preference.CHEAPEST);
+    }
+
+    @Test
+    void frenchCalendarDatesWithAYearRemainSeparateFromDuration() {
+        var dates = ProductTravelDates.parse("Je pars le 1er juillet 2027 et je rentre le 8 juillet 2027.");
+        assertThat(dates.invalid()).isFalse();
+        assertThat(dates.range().minimumDays()).isEqualTo(7);
+        assertThat(dates.range().inclusiveDays()).isEqualTo(8);
+        assertThat(ProductTravelDates.parse("Je pars demain").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("Je pars le 31 février 2027").invalid()).isTrue();
+    }
+
+    @Test
+    void frenchCityAdviceUsesValidatedHybridSlotsAndFiltersTheCatalogue() {
+        var completion = mock(RagCompletionClient.class);
+        advisor.setHybridExtractor(new ProductHybridExtractor(completion, mapper, true));
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["JP"],"region":null,"bundle_name":null,"days":7,"budget_amount":null,"budget_currency":null,"data_gb":null,"data_period":null,"networks":[],"top_up_required":null,"selection_preference":null,"confidence":0.95}
+                """);
+        var offers = advisor.grounding("Mon déplacement professionnel à Tokyo dure une semaine.", List.of(), true, null);
+        assertThat(offers.request().countries()).containsExactly("JP");
+        assertThat(offers.request().days()).isEqualTo(7);
+        assertThat(offers.facts()).extracting(ProductFacts::sku).containsExactly("JP-CHEAP", "JP-MID", "JP-UNLIMITED");
+        verify(completion).completeJson(anyList(), anyInt());
+
+        var support = advisor.grounding("Comment activer mon eSIM sur iPhone ?", List.of(), true, offers.continuation());
+        assertThat(support.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        verifyNoMoreInteractions(completion);
+    }
+
+    @Test
+    void frenchNumericConstraintsPreserveDecimalsAndCurrency() {
+        var parser = new ProductQueryParser();
+        var query = parser.parse("Je voudrais une eSIM à Taïwan pour 7 jours, budget 1\u202f234,50 EUR et 1,5 Go/jour.",
+                List.of(), null);
+        assertThat(query.countries()).containsExactly("TW");
+        assertThat(query.days()).isEqualTo(7);
+        assertThat(query.budget().amount()).isEqualByComparingTo("1234.50");
+        assertThat(query.budget().currencyCode()).isEqualTo("EUR");
+        assertThat(query.data().minimumMb()).isEqualByComparingTo("1536");
+        assertThat(query.data().period()).isEqualTo(ProductFacts.DataAllowance.Period.DAILY);
+        var budget = new ProductBudgetInput.State();
+        budget.apply("budget de 12,50 € et il me faut 1,5 Go/jour");
+        assertThat(budget.value().amount()).isEqualByComparingTo("12.50");
+        assertThat(budget.value().currencyCode()).isEqualTo("EUR");
+        budget.apply("budget de 12,500 EUR");
+        assertThat(budget.value().amount()).isEqualByComparingTo("12500");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "under €1,500 | 1500 | EUR",
+            "budget de 200,000 VND | 200000 | VND",
+            "moins de 150,000 vnd | 150000 | VND",
+            "budget de 12,500 EUR | 12500 | EUR",
+            "budget de 15,5 EUR | 15.5 | EUR",
+            "budget de 12,50 € | 12.50 | EUR",
+            "budget de 15,000 JPY | 15000 | JPY",
+            "budget de 15,000 KRW | 15000 | KRW"
+    })
+    void budgetDistinguishesThousandsGroupsFromCentAmounts(String text, String amount, String currency) {
+        var history = List.of(new LlmChatMessage("user", "I need an eSIM for Japan for 7 days."));
+        var parsed = new ProductQueryParser().parse(text, history, null);
+        assertThat(parsed.budget()).isNotNull();
+        assertThat(parsed.budget().amount()).isEqualByComparingTo(amount);
+        assertThat(parsed.budget().currencyCode()).isEqualTo(currency);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"vnd", "jpy", "krw"})
+    void fractionalBudgetsForWholeUnitCurrenciesRemainPending(String currency) {
+        var budget = new ProductBudgetInput.State();
+        budget.apply("budget de 12,50 " + currency);
+        assertThat(budget.value()).isNull();
+        assertThat(budget.pending).isTrue();
+
+        var deferred = new ProductBudgetInput.State();
+        deferred.apply("budget de 12,50");
+        deferred.apply(currency);
+        assertThat(deferred.value()).isNull();
+        assertThat(deferred.pending).isTrue();
+    }
+
+    @Test
+    void englishMonthAbbreviationIsNotAFrenchDataUnit() {
+        var data = ProductDataRequirement.parse("3 mo plan for japan");
+        assertThat(data.mentioned()).isFalse();
+        assertThat(data.requirement()).isNull();
+
+        var parsed = new ProductQueryParser().parse("3 mo plan for japan", List.of(), null);
+        assertThat(parsed.data()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Je voudrais un forfait de 3 Go pour le Japon. | 3072 | TOTAL",
+            "Je voudrais 500 Mo par jour pour mon voyage. | 500 | DAILY",
+            "I need a 3 GB plan for Japan. | 3072 | TOTAL"
+    })
+    void dataUnitsRespectTheQuestionLanguage(String text, String amount, ProductFacts.DataAllowance.Period period) {
+        var data = ProductDataRequirement.parse(text);
+        assertThat(data.requirement()).isNotNull();
+        assertThat(data.requirement().minimumMb()).isEqualByComparingTo(amount);
+        assertThat(data.requirement().period()).isEqualTo(period);
+    }
+
+    @Test
     void screenshotFlow1_adviceThenCheapestQuestionThenDeicticClose() throws Exception {
         ReplyLanguagePolicy.State vi = new ReplyLanguagePolicy.State("vi", false);
         List<LlmChatMessage> history = new ArrayList<>();

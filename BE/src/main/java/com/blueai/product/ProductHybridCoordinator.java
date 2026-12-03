@@ -27,11 +27,11 @@ final class ProductHybridCoordinator {
     );
 
     private static final Pattern TRIVIAL_GREETING = Pattern.compile(
-            "^(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|你好|您好|早上好|晚上好|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
+            "^(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|你好|您好|早上好|晚上好|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
 
     private static final Pattern HYBRID_SIGNAL = Pattern.compile(
             "esim|e-sim|\\b(?:sim|data|wifi|internet|roaming|4g|5g|gb|mb|unlimited|hotspot|plan|plans|package|packages|goi|cuoc|mang|dung luong"
-                    + "|travel|trip|tour|flight|fly|flying|visit|visiting|going|vacation|holiday|abroad|overseas|buy|purchase|need|want|looking|recommend|suggest|advise|price|cost|budget|cheap|cheaper|cheapest|week|weeks|fortnight|month|days?|di|den|sang|du lich|cong tac|bay|mua|can|muon|tim|tu van|gia|bao nhieu|re|tuan|thang|ngay"
+                    + "|voyage|voyager|forfaits?|jours?|semaines?|donnees|partir|pars|acheter|recommandez|voyageur|travel|trip|tour|flight|fly|flying|visit|visiting|going|vacation|holiday|abroad|overseas|buy|purchase|need|want|looking|recommend|suggest|advise|price|cost|budget|cheap|cheaper|cheapest|week|weeks|fortnight|month|days?|di|den|sang|du lich|cong tac|bay|mua|can|muon|tim|tu van|gia|bao nhieu|re|tuan|thang|ngay"
                     + "|tokyo|osaka|kyoto|sapporo|fukuoka|nagoya|okinawa|narita|haneda|seoul|busan|incheon|jeju|sydney|melbourne|brisbane|perth|bangkok|phuket|chiang mai|pattaya|taipei|kaohsiung|taichung|shanghai|beijing|guangzhou|shenzhen|chengdu|london|manchester|paris|lyon|nice|rome|milan|venice|berlin|munich|frankfurt|madrid|barcelona|amsterdam|zurich|geneva|vienna|prague|new york|nyc|los angeles|san francisco|las vegas|chicago|miami|seattle|honolulu|hawaii|bali|jakarta|kuala lumpur|penang|manila|cebu|dubai|abu dhabi|doha|istanbul|toronto|vancouver|montreal|auckland|queenstown|siem reap|phnom penh|vientiane|luang prabang|hanoi|ha noi|ho chi minh|saigon|da nang|nha trang|phu quoc)\\b"
                     + "|套餐|流量|上网|漫游|旅游|旅行|出差|出国|买|购买|推荐|价格|预算|星期|周|月|天"
                     + "|요금제|유심|이심|데이터|로밍|와이파이|여행|출장|해외|추천|구매|가격|예산|주|달|일"
@@ -75,7 +75,7 @@ final class ProductHybridCoordinator {
         if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
         String trimmed = question.trim();
-        if (trimmed.isEmpty()) return false;
+        if (trimmed.isEmpty() || com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (ProductQueryParser.isSupportQuery(normalized)) return false;

@@ -386,8 +386,7 @@ public class BotRuntimeService {
                                     product.selectedProductVariables(language))
                             : null;
                     if (dialogResult != null && dialogRuntimeService.isOrderCheckoutResponse(snapshot, dialogResult)) {
-                        result = bilingualReplies.dialogReply(dialogResult, language, snapshot.blueAiCoreEnabled())
-                                .withProductState(product.continuation());
+                        result = ragChatService.checkoutDialogReply(dialogResult, state.dialogContext(), language, snapshot, product);
                     } else {
                         var turn = ragChatService.answerWidgetOrderSelection(
                                 snapshot, trimmedMessage, state.history(), language, product);
@@ -412,8 +411,10 @@ public class BotRuntimeService {
                                 reply.fallback())
                                 .withAnswerStatus(reply.status());
                     } else {
+                        var checkout = ragChatService.pendingCheckoutProduct(snapshot, state.dialogContext(), true);
                         result = dialogRuntimeService.evaluate(
-                                bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage);
+                                bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage,
+                                Map.of(), checkout == null ? Map.of() : checkout.selectedProductVariables(language));
                         boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
                         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
                             var turn = ragChatService.answerForWidgetTurn(
@@ -425,6 +426,8 @@ public class BotRuntimeService {
                                     result.context().withLanguage(language).withProductState(turn.productState()),
                                     reply.fallback())
                                     .withAnswerStatus(reply.status());
+                        } else if (checkout != null && dialogRuntimeService.isOrderCheckoutResponse(snapshot, result)) {
+                            result = ragChatService.checkoutDialogReply(result, state.dialogContext(), language, snapshot, checkout);
                         } else {
                             result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
                         }

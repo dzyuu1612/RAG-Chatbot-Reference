@@ -72,7 +72,7 @@ public class ProductCatalogService {
                             .append(item.path("name").textValue()).append(' ').append(item.path("regional").asText(""));
                     for (String code : countries) {
                         Locale country = new Locale.Builder().setRegion(code).build();
-                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.JAPANESE, Locale.KOREAN))
+                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.JAPANESE, Locale.KOREAN, Locale.FRENCH))
                             search.append(' ').append(country.getDisplayCountry(language));
                     }
                     String sku = item.path("sku").textValue();

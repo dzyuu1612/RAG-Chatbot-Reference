@@ -330,17 +330,23 @@ final class RagChatReplyBuilder {
             reply = null;
         }
         boolean sandbox = isSandbox(selected);
+        Optional<String> verifiedText = reply == null ? Optional.empty() : CheckoutQuoteText.verified(reply.text(), selected,
+                product.selectedProductVariables(language).get("selected_price"));
         boolean missingContract = reply == null
                 || reply.fallback()
-                || reply.text() == null
-                || !reply.text().contains(selected.sku())
+                || verifiedText.isEmpty()
+                || !CheckoutQuoteText.hasSku(reply.text(), selected.sku())
                 || (sandbox && !reply.text().toUpperCase(Locale.ROOT).contains("SANDBOX"));
         if (missingContract) {
             GroundedReplyComposer.Reply fallbackReply = GroundedReplyComposer.Reply.answered(
                     product.orderSelectionFallbackReply(language).orElseThrow());
             return new OrderSelectionResult(fallbackReply, product.sources());
         }
-        return new OrderSelectionResult(reply, sources);
+        String text = verifiedText.orElseThrow();
+        String note = product.selectedProductVariables(language).get("selected_sandbox_note");
+        if (sandbox && !text.contains(note)) text += "\n" + note;
+        var verifiedReply = new GroundedReplyComposer.Reply(text, reply.status(), reply.repaired());
+        return new OrderSelectionResult(verifiedReply, sources);
     }
 
     private static boolean isAiOrQuotaException(ApiException exception) {
@@ -357,6 +363,7 @@ final class RagChatReplyBuilder {
         String code = language == null ? "vi" : language.code();
         String enrichment = switch (code) {
             case "en" -> "sales consultation checkout purchase payment eSIM EID device compatibility *#06#";
+            case "fr-FR" -> "conseil vente procédure de commande paiement compatibilité eSIM EID *#06#";
             case "zh-CN" -> "购买下单流程 付款方式 eSIM 手机兼容性 EID *#06#";
             case "ko-KR" -> "구매 주문 결제 절차 eSIM 단말 호환성 EID *#06#";
             case "ja-JP" -> "購入 注文 支払い手順 eSIM 端末互換性 EID *#06#";

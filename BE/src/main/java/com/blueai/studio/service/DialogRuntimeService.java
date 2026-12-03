@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -77,7 +78,7 @@ public class DialogRuntimeService {
         }
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
-        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から").contains(normalizedMessage)) {
+        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から").contains(normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -103,9 +104,9 @@ public class DialogRuntimeService {
             current = new PreviewContext(current.pendingIntent(), current.pendingEntity(), current.lastIntent(),
                     current.variables(), current.waitingNode(), current.suggestedVariables(), liveSuggestion.source());
         }
-        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "是", "对", "确认", "正确", "同意", "네", "예", "맞아요", "확인", "동의합니다").contains(normalizedMessage);
+        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord", "是", "对", "确认", "正确", "同意", "네", "예", "맞아요", "확인", "동의합니다").contains(normalizedMessage);
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
-        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다").contains(normalizedMessage)) {
+        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "non", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다").contains(normalizedMessage)) {
             DialogNodeInput waiting = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
             return new RuntimeResponse(
                     render(missingEntityPrompt(waiting, current.pendingEntity()), mergeRenderVariables(safeSystemVariables, current.variables())),
@@ -243,11 +244,22 @@ public class DialogRuntimeService {
     }
 
     public boolean isOrderCheckoutResponse(BotSnapshot snapshot, RuntimeResponse response) {
-        if (snapshot == null || snapshot.dialogNodes() == null || response == null
-                || response.fallback() || isBlank(response.matchedNode())) {
+        if (response == null || response.fallback() && (response.context() == null
+                || response.context().pendingEntity() == null
+                || !Objects.equals(response.matchedNode(), response.context().waitingNode()))) {
             return false;
         }
-        DialogNodeInput node = findNodeByName(snapshot.dialogNodes(), response.matchedNode());
+        return isCheckoutRoute(snapshot, response.matchedNode(), response.matchedIntent());
+    }
+
+    public boolean hasPendingOrderCheckout(BotSnapshot snapshot, PreviewContext context) {
+        return context != null && context.pendingEntity() != null
+                && isCheckoutRoute(snapshot, context.waitingNode(), context.pendingIntent());
+    }
+
+    private boolean isCheckoutRoute(BotSnapshot snapshot, String nodeName, String intent) {
+        if (snapshot == null || snapshot.dialogNodes() == null || isBlank(nodeName)) return false;
+        DialogNodeInput node = findNodeByName(snapshot.dialogNodes(), nodeName);
         if (node == null || node.type() != DialogNodeType.ROUTE) {
             return false;
         }
@@ -255,7 +267,7 @@ public class DialogRuntimeService {
                 || (node.missingEntityPrompt() != null && node.missingEntityPrompt().contains("{{selected_"))) {
             return true;
         }
-        return response.matchedIntent() != null && ORDER_CHECKOUT_INTENT.matcher(response.matchedIntent()).matches();
+        return intent != null && ORDER_CHECKOUT_INTENT.matcher(intent).matches();
     }
 
     private PreviewContext emptyContext() {
