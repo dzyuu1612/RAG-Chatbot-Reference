@@ -39,6 +39,7 @@ final class ProductCountryMatcher {
             "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma)\\b|而是|但是|只去|只到");
     private static final Pattern NEGATIVE_PREFIX = Pattern.compile(
             "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru)\\b|instead of|rather than|thay vi|不去|不去往|不是|而不是|除了|不包括");
+    private static final Pattern NEGATIVE_RUSSIAN_PREFIX = Pattern.compile("(?<!\\p{L})(?:не\\s+(?:в|во|на|для)|кроме|без)\\s*$");
     private static final Pattern NEGATIVE_KOREAN_SUFFIX = Pattern.compile(
             "^\\s*(?:에는|에서는|은|는|이|가|을|를|에|으로|로)?\\s*(?:말고|제외|아니라|아니고|빼고|대신|안\\s*(?:가|갈)|가지\\s*않)");
     private static final Pattern NEGATIVE_JAPANESE_SUFFIX = Pattern.compile(
@@ -57,7 +58,7 @@ final class ProductCountryMatcher {
 
     static CountryInput countryInput(String text, boolean shorthandAllowed, boolean countrySlot) {
         String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        String base = Normalizer.normalize(JapaneseSalesInput.destinationText(nfkc), Normalizer.Form.NFC);
+        String base = Normalizer.normalize(RussianSalesInput.destination(JapaneseSalesInput.destinationText(nfkc)), Normalizer.Form.NFC);
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
         List<Integer> endMap = new ArrayList<>(base.length() + 8);
@@ -87,8 +88,10 @@ final class ProductCountryMatcher {
         List<CountryMatch> matches = new ArrayList<>();
         COUNTRIES.forEach((name, code) -> {
             if (name.isEmpty()) return;
-            String left = name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
-            String right = name.codePointBefore(name.length()) < 128 ? "(?![a-z])" : "";
+            boolean cyrillic = Character.UnicodeScript.of(name.codePointAt(0)) == Character.UnicodeScript.CYRILLIC;
+            if (cyrillic && !com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()) return;
+            String left = cyrillic ? "(?<!\\p{L})" : name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
+            String right = cyrillic ? "(?!\\p{L})" : name.codePointBefore(name.length()) < 128 ? "(?![a-z])" : "";
             var matcher = Pattern.compile(left + Pattern.quote(name) + right).matcher(folded);
             while (matcher.find()) {
                 matches.add(new CountryMatch(startMap.get(matcher.start()), endMap.get(matcher.end() - 1), code));
@@ -119,7 +122,8 @@ final class ProductCountryMatcher {
                 String before = ProductCatalogService.normalize(base.substring(0, Math.min(match.start(), base.length())));
                 String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\bnot\\s+only\\b", ""));
                 String clause = clauses.length == 0 ? "" : clauses[clauses.length - 1];
-                boolean negative = NEGATIVE_PREFIX.matcher(clause).find();
+                boolean negative = NEGATIVE_PREFIX.matcher(clause).find()
+                        || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find();
                 String after = ProductCatalogService.normalize(base.substring(Math.min(match.end(), base.length())));
                 negative |= NEGATIVE_KOREAN_SUFFIX.matcher(after).find();
                 negative |= NEGATIVE_JAPANESE_SUFFIX.matcher(after).find();
@@ -344,7 +348,7 @@ final class ProductCountryMatcher {
         Map<String, String> countries = new LinkedHashMap<>();
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH)) {
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.forLanguageTag("ru"))) {
                 String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
                 if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized)) {
                     countries.put(normalized, code);

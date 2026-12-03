@@ -29,7 +29,7 @@ final class ProductTravelDates {
     static Input parse(String text) {
         // Relative dates need the customer's timezone and an agreed calendar date.
         // Do not let Vietnamese "từ ngày" become the numeric quantity "tư ngày".
-        text=java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC);
+        text=RussianSalesInput.dates(java.text.Normalizer.normalize(text,java.text.Normalizer.Form.NFKC));
         String normalizedText=ProductCatalogService.normalize(text);
         if(Pattern.compile("ngay mai|ngay kia|tuan sau|cuoi tuan|\\b(?:tomorrow|tonight|next week|next weekend|this weekend)\\b|明天|后天|後天|下周|下週|周末|週末|내일|모레|다음\\s*주|이번\\s*주말|明日|明後日|来週|今週末|来月|\\b(?:demain|apres-demain|la semaine prochaine|le mois prochain)\\b").matcher(normalizedText).find())
             return new Input("",null,true,true,null,Endpoint.UNSPECIFIED);

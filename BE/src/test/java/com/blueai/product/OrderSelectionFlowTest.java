@@ -87,6 +87,137 @@ class OrderSelectionFlowTest {
     }
 
     @Test
+    void russianOrderUsesTheDisplayedExactPriceAndNeverSubstitutesACheaperSku() {
+        withRussian(() -> {
+            plans.add(fact("VN-DATA", Set.of("VN"), 30, BigDecimal.valueOf(20480), false, "12.20", "USD", "SANDBOX"));
+            plans.add(fact("VN-PRICE", Set.of("VN"), 30, BigDecimal.valueOf(3072), false, "19.95", "USD", "SANDBOX"));
+            plans.add(fact("VN-BASIC", Set.of("VN"), 30, BigDecimal.valueOf(2048), false, "7.30", "USD", "SANDBOX"));
+            var ru = new ReplyLanguagePolicy.State("ru-RU", false);
+            var start = advisor.grounding("Нужна eSIM", List.of(), true, null);
+            assertThat(start.details()).contains(ProductAdvisor.Detail.COUNTRY);
+            var destination = advisor.grounding("Во Вьетнам", List.of(), true, start.continuation());
+            assertThat(destination.request().countries()).containsExactly("VN");
+            assertThat(destination.details()).contains(ProductAdvisor.Detail.DAYS);
+            assertThat(destination.facts()).isEmpty();
+            assertThat(destination.deterministicReply(ru)).get().asString().contains("На сколько дней");
+            var offers = advisor.grounding("Тогда на 30 дней", List.of(), true, destination.continuation());
+            assertThat(offers.request().countries()).containsExactly("VN");
+            assertThat(offers.request().days()).isEqualTo(30);
+            assertThat(offers.facts()).extracting(ProductFacts::sku).containsExactly("VN-DATA", "VN-PRICE", "VN-BASIC");
+            var highest = advisor.grounding("Какой самый дорогой?", List.of(), true, offers.continuation());
+            assertThat(highest.isOrderSelection()).isFalse();
+            assertThat(highest.facts()).extracting(ProductFacts::sku).containsExactly("VN-PRICE");
+            var choice = advisor.grounding("Беру пакет за 19,95 USD", List.of(), true, offers.continuation());
+            assertThat(choice.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("VN-PRICE");
+            assertThat(choice.orderSelectionFallbackReply(ru)).get().asString().contains("19,95 USD", "VN-PRICE");
+            var explicitHighest = advisor.grounding("Беру самый дорогой", List.of(), true, offers.continuation());
+            assertThat(explicitHighest.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("VN-PRICE");
+
+            plans.removeIf(f -> f.sku().equals("VN-PRICE") || f.sku().equals("VN-DATA"));
+            plans.add(fact("VN-PRICE", Set.of("VN"), 30, BigDecimal.valueOf(3072), false, "23.00", "USD", "SANDBOX"));
+            plans.add(fact("VN-DATA", Set.of("VN"), 30, BigDecimal.valueOf(20480), false, "19.95", "USD", "SANDBOX"));
+            var changed = advisor.grounding("Беру пакет за 19,95 USD", List.of(), true, offers.continuation());
+            assertThat(changed.selectedProduct()).isEmpty();
+            assertThat(changed.details()).contains(ProductAdvisor.Detail.SELECTION);
+            assertThat(advisor.recheckCheckoutSelection(choice.continuation(), true).selectedProduct()).isEmpty();
+            var refreshed = advisor.grounding("Снова покажите список пакетов", List.of(), true, changed.continuation());
+            assertThat(refreshed.facts()).extracting(ProductFacts::sku).contains("VN-DATA", "VN-PRICE");
+            assertThat(advisor.grounding("Беру пакет за 19,95 USD", List.of(), true, refreshed.continuation())
+                    .selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("VN-DATA");
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Я хочу заказать первый пакет.|RU-CN-10D-5GB-160K",
+            "Хочу взять первую eSIM.|RU-CN-10D-5GB-160K",
+            "Пожалуйста, оформите первый пакет.|RU-CN-10D-5GB-160K",
+            "Первый пакет, пожалуйста.|RU-CN-10D-5GB-160K",
+            "Тогда я возьму первый пакет.|RU-CN-10D-5GB-160K",
+            "Я выбираю вторую опцию.|RU-CN-15D-10GB-210K",
+            "chốt gói đầu tiên|RU-CN-10D-5GB-160K"
+    })
+    void confirmsTheDisplayedRussianPlanForCommonPurchasePhrases(String message, String expectedSku) {
+        withRussian(() -> {
+            plans.add(fact("RU-CN-10D-5GB-160K", Set.of("CN"), 10, BigDecimal.valueOf(5120), false, "160000", "VND", "SANDBOX"));
+            plans.add(fact("RU-CN-15D-10GB-210K", Set.of("CN"), 15, BigDecimal.valueOf(10240), false, "210000", "VND", "SANDBOX"));
+            var offers = advisor.grounding("Нужна eSIM в Китай на 10 дней.", List.of(), true, null);
+            assertThat(offers.continuation().displayedSkus()).containsExactly("RU-CN-10D-5GB-160K", "RU-CN-15D-10GB-210K");
+
+            var reply = advisor.grounding(message, List.of(), true, offers.continuation());
+            assertThat(reply.isOrderSelection()).isTrue();
+            assertThat(reply.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo(expectedSku);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Можно заказать первый пакет?",
+            "Сколько стоит первый пакет?",
+            "Я не хочу заказать первый пакет.",
+            "Беру первый пакет, если он подходит для iPhone.",
+            "Беру первый или второй пакет.",
+            "Беру первый и второй пакет.",
+            "Хочу купить eSIM на первый день поездки в Китай.",
+            "Хочу заказать третий пакет."
+    })
+    void doesNotConfirmAQuestionConditionalOrUndisplayedRussianChoice(String message) {
+        withRussian(() -> {
+            plans.add(fact("RU-CN-10D-5GB-160K", Set.of("CN"), 10, BigDecimal.valueOf(5120), false, "160000", "VND", "SANDBOX"));
+            plans.add(fact("RU-CN-15D-10GB-210K", Set.of("CN"), 15, BigDecimal.valueOf(10240), false, "210000", "VND", "SANDBOX"));
+            var offers = advisor.grounding("Нужна eSIM в Китай на 10 дней.", List.of(), true, null);
+            var reply = advisor.grounding(message, List.of(), true, offers.continuation());
+            assertThat(reply.isOrderSelection()).isFalse();
+            assertThat(reply.selectedProduct()).isEmpty();
+        });
+    }
+
+    @Test
+    void russianPriceSelectionAsksForAnSkuWhenTwoDisplayedPlansHaveTheSamePrice() {
+        withRussian(() -> {
+            plans.add(fact("VN-1", Set.of("VN"), 7, BigDecimal.valueOf(1024), false, "19.95", "USD", "SANDBOX"));
+            plans.add(fact("VN-2", Set.of("VN"), 7, BigDecimal.valueOf(3072), false, "19.95", "USD", "SANDBOX"));
+            var offers = advisor.grounding("Нужна eSIM во Вьетнаме на 7 дней", List.of(), true, null);
+            var choice = advisor.grounding("Беру пакет за 19,95 USD", List.of(), true, offers.continuation());
+            assertThat(choice.details()).contains(ProductAdvisor.Detail.SELECTION);
+            assertThat(choice.selectedProduct()).isEmpty();
+        });
+    }
+
+    @Test
+    void russianDatesAndBudgetUseTheSameValidationAsOtherLanguages() {
+        withRussian(() -> {
+            var parser = new ProductQueryParser();
+            var budget = parser.parse("Нужна eSIM во Вьетнаме на 7 дней. Мой бюджет — 200\u202f000 VND.", List.of(), null);
+            assertThat(budget.countries()).containsExactly("VN");
+            assertThat(budget.days()).isEqualTo(7);
+            assertThat(budget.budget().amount()).isEqualByComparingTo("200000");
+            assertThat(budget.budget().currencyCode()).isEqualTo("VND");
+            var dates = ProductTravelDates.parse("Вылетаю 1 декабря 2026 года и возвращаюсь 1 января 2027 года.");
+            assertThat(dates.invalid()).isFalse();
+            assertThat(dates.range().elapsedDays()).isEqualTo(31);
+            assertThat(ProductTravelDates.parse("Вылетаю 31 февраля 2027").invalid()).isTrue();
+            assertThat(parser.parse("Нужна eSIM для Вьетнама на месяц.", List.of(), null).details())
+                    .contains(ProductAdvisor.Detail.CALENDAR_MONTH);
+            var awaiting = parser.parse("Нужна eSIM во Вьетнаме на 7 дней, бюджет 700 рублей.", List.of(), null);
+            assertThat(awaiting.budget()).isNull();
+            assertThat(awaiting.details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+        });
+    }
+
+    private static void withRussian(Runnable test) {
+        String key = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(key);
+        System.setProperty(key, "true");
+        try {
+            test.run();
+        } finally {
+            if (previous == null) System.clearProperty(key);
+            else System.setProperty(key, previous);
+        }
+    }
+
+    @Test
     void frenchAdviceAsksForDaysThenSelectsTheVerifiedSecondSku() {
         var fr = new ReplyLanguagePolicy.State("fr-FR", false);
         var start = advisor.grounding("Je voudrais une eSIM au Japon.", List.of(), true, null);

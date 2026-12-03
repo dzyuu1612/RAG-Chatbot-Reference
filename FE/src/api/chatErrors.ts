@@ -14,13 +14,27 @@ export function chatErrorMetadata(code?: string, status?: number): ChatError {
 }
 
 export function chatErrorToMessage(error: unknown): ChatMessage {
-  const details = error instanceof Error ? error as Error & { code?: unknown; status?: unknown; retryAfterSeconds?: unknown } : undefined;
+  const details = error instanceof Error ? error as Error & { code?: unknown; status?: unknown; retryAfterSeconds?: unknown; contentLanguage?: unknown } : undefined;
   const code = typeof details?.code === 'string' ? details.code : undefined;
   const status = typeof details?.status === 'number' ? details.status : error instanceof TypeError ? 0 : undefined;
   const metadata = chatErrorMetadata(code, status);
   const seconds = typeof details?.retryAfterSeconds === 'number' && Number.isFinite(details.retryAfterSeconds)
     && details.retryAfterSeconds > 0 ? Math.ceil(details.retryAfterSeconds) : undefined;
-  const messages: Record<ChatError['category'], string> = {
+  const messages: Record<ChatError['category'], string> = details?.contentLanguage === 'ru-RU' ? {
+    language: 'Не удалось подготовить ответ на нужном языке. Попробуйте позже или обратитесь в службу поддержки.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'Запрос слишком длинный. Сократите его или начните новый чат.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Достигнут лимит сообщений. Начните новый чат, чтобы продолжить.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'Лимит использования ИИ исчерпан. Повторите запрос после обновления лимита.'
+      : seconds
+      ? `Достигнут лимит запросов. Повторите попытку через ${seconds} сек.`
+      : 'Достигнут лимит запросов. Подождите немного и попробуйте снова.',
+    network: 'Не удалось подключиться. Проверьте интернет и попробуйте снова.',
+    access: 'Не удалось открыть чат. Войдите снова или обратитесь в службу поддержки.',
+    service: 'Сервис временно недоступен. Попробуйте позже или обратитесь в службу поддержки.',
+  } : {
     language: 'Chưa thể tạo phản hồi đúng ngôn ngữ. Vui lòng thử lại hoặc liên hệ hỗ trợ.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
       ? 'Câu hỏi hoặc ngữ cảnh quá dài. Hãy rút ngắn câu hỏi hoặc tạo hội thoại mới rồi gửi lại.'

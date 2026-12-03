@@ -24,7 +24,7 @@ final class ProductBudgetInput {
         String preserved=text
                 .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
                 .replaceAll("(?iu)^(\\s*(?:tiền\\s+tệ(?:\\s+là)?\\s*[:：]?\\s*)?)[đ₫]((?:\\s*(?:nhé|nhe|ạ|a|please))?[.!。 ]*)$","$1vnd$2");
-        String value=FrenchSalesInput.money(JapaneseSalesInput.money(preserved)).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
+        String value=RussianSalesInput.money(FrenchSalesInput.money(JapaneseSalesInput.money(preserved))).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");
         return value.replaceFirst("^원(?=[.!。 ]*$)","krw");
     }
@@ -33,7 +33,7 @@ final class ProductBudgetInput {
         ProductCatalogService.Budget value(){return !pending&&amount!=null&&currency!=null ? new ProductCatalogService.Budget(amount,currency) : null;}
         boolean accepts(String text) {
             text=currencyWords(text);
-            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY))return true;
+            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)||text.contains(RussianSalesInput.UNCONFIRMED_CURRENCY))return true;
             if(amount!=null && text.matches("^(?:(?:1|一)人あたり|グループ全体|全員|合計)(?:の)?予算(?:です|でお願いします)?[。.! ]*$"))return false;
             var marker=MARKER.matcher(text);
             boolean limit=false;
@@ -52,6 +52,7 @@ final class ProductBudgetInput {
         void apply(String text) {
             text=currencyWords(text);
             if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
+            if(text.contains(RussianSalesInput.UNCONFIRMED_CURRENCY)){amount=null;currency=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
             var currencyOnly=CURRENCY.matcher(text.strip());
             if((pending||amount!=null)&&currencyOnly.matches()){applyCurrency(normalizeCurrency(currencyOnly.group(1)));return;}

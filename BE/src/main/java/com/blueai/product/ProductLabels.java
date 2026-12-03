@@ -10,7 +10,8 @@ final class ProductLabels {
     static Locale locale(String language) {
         return language.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
                 : language.startsWith("en") ? Locale.US : language.startsWith("ko") ? Locale.KOREAN
-                : language.startsWith("ja") ? Locale.JAPAN : language.startsWith("fr") ? Locale.FRANCE : Locale.forLanguageTag("vi-VN");
+                : language.startsWith("ja") ? Locale.JAPAN : language.startsWith("fr") ? Locale.FRANCE
+                : language.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
         return ResourceBundle.getBundle("com.blueai.product.labels", locale(language),

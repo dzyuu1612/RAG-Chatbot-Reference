@@ -51,6 +51,7 @@ final class UiTerminology {
             case "zh-CN" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN);
             case "ko-KR" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL);
             case "fr-FR" -> LocalLanguageDetector.isFrench(outside);
+            case "ru-RU" -> RussianLanguage.isRussian(outside);
             case "vi","en" -> language.code().equals(LocalLanguageDetector.detect(outside));
             default -> false;
         };

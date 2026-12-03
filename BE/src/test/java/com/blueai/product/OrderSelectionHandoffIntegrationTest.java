@@ -338,6 +338,135 @@ class OrderSelectionHandoffIntegrationTest {
     }
 
     @Test
+    void russianSupportUsesApprovedVietnameseEvidenceAndPreservesTechnicalValues() {
+        String flag = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            botWithoutCheckoutNode();
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Russian eSIM support"));
+            expectKbRetrievalSuccess(1);
+            when(completion.complete(anyList())).thenAnswer(invocation -> {
+                List<LlmChatMessage> messages = invocation.getArgument(0);
+                assertThat(messages.getFirst().content()).contains("Russian (ru-RU)", "Quy trinh tu van ban hang");
+                return "Убедитесь, что ваш iPhone поддерживает eSIM. Наберите *#06#, чтобы проверить наличие EID.";
+            });
+            String question = "Как проверить, поддерживает ли мой iPhone eSIM?";
+            var answer = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(question));
+            assertThat(answer.assistantMessage().content()).contains("Убедитесь", "iPhone", "*#06#", "EID");
+            assertThat(capturedRetrievalQueries).containsExactly(question);
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag);
+            else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
+    void russianTravelDurationAndVerifiedCheckoutWorkAcrossAllThreeEntryPoints() throws Exception {
+        String flag = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("VN-LOW-121K", "VN", 30, 20, "121000"),
+                    plan("VN-MID-163K", "VN", 30, 5, "163000"),
+                    plan("VN-HIGH-275K", "VN", 30, 10, "275000")
+            ));
+            catalog.sync();
+            var config = botWithoutCheckoutNode();
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Russian eSIM"));
+            String address = "127.20.1.33";
+            var session = runtime.createSession(config.bot().publicKey(), address);
+            expectKbRetrievalSuccess(3);
+            when(completion.complete(anyList())).thenReturn(
+                    "Вы выбрали пакет VN-MID-163K по цене 121 000 VND. Данные из каталога SANDBOX.");
+            PreviewContext preview = null;
+            var turns = List.of("Нужна eSIM", "Во Вьетнам", "на 31 день",
+                    "Тогда на 30 дней", "Беру пакет за 163\u00a0000 VND");
+            for (int index = 0; index < turns.size(); index++) {
+                String turn = turns.get(index);
+                var previewReply = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(turn, preview));
+                preview = previewReply.context();
+                var chatReply = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(turn));
+                var widgetReply = runtime.message(session.sessionId(), session.accessToken(),
+                        new RuntimeMessageRequest(UUID.randomUUID().toString(), turn), address);
+                for (String text : List.of(previewReply.message(), chatReply.assistantMessage().content(), widgetReply.result().message())) {
+                    switch (index) {
+                        case 0 -> assertThat(text).contains("В какие страны");
+                        case 1 -> assertThat(text).contains("На сколько дней").doesNotContain("VN-MID-163K");
+                        case 2 -> assertThat(text).contains("30 дн.", "31 дн.");
+                        case 3 -> assertThat(text).contains("Пакеты из синхронизированного каталога", "VN-MID-163K");
+                        case 4 -> assertThat(text.replaceAll("\\h", " "))
+                                .contains("Вы выбрали", "VN-MID-163K", "163 000 VND", "SANDBOX")
+                                .doesNotContain("121 000 VND", "VN-LOW-121K", "[S1]");
+                        default -> throw new AssertionError("Unverified turn " + index);
+                    }
+                }
+            }
+            assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("VN-MID-163K");
+            assertThat(preview.productState().selectedSku()).isEqualTo("VN-MID-163K");
+            assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("VN-MID-163K");
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag);
+            else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
+    void russianFirstOptionStartsCheckoutForTheChinaTripAcrossAllThreeEntryPoints() throws Exception {
+        String flag = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            String sku = "RU-CN-10D-5GB-160K";
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("RU-CN-07D-3GB-130K", "CN", 7, 3, "130000"),
+                    plan(sku, "CN", 10, 5, "160000"),
+                    plan("RU-CN-15D-10GB-210K", "CN", 15, 10, "210000")
+            ));
+            catalog.sync();
+            var config = botWithoutCheckoutNode();
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Russian China checkout"));
+            String address = "127.20.1.34";
+            var session = runtime.createSession(config.bot().publicKey(), address);
+            expectKbRetrievalSuccess(3);
+            // A wrong quote in the generated reply must still yield the selected SKU and verified price.
+            when(completion.complete(anyList())).thenReturn("Вы выбрали пакет " + sku + " за 130 000 VND. SANDBOX.");
+
+            String trip = "Здравствуйте! Я планирую поехать в Китай на 10 дней. Не могли бы вы посоветовать мне eSIM?";
+            var previewOffers = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(trip, null));
+            var chatOffers = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(trip));
+            var widgetOffers = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), trip), address);
+            for (String offers : List.of(previewOffers.message(), chatOffers.assistantMessage().content(), widgetOffers.result().message())) {
+                assertThat(offers).contains("Пакеты из синхронизированного каталога", sku, "RU-CN-15D-10GB-210K")
+                        .doesNotContain("RU-CN-07D-3GB-130K");
+            }
+            assertThat(previewOffers.context().productState().displayedSkus()).startsWith(sku);
+
+            String choose = "Я хочу заказать первый пакет.";
+            var previewCheckout = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(choose, previewOffers.context()));
+            var chatCheckout = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(choose));
+            var widgetCheckout = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), choose), address);
+            for (String reply : List.of(previewCheckout.message(), chatCheckout.assistantMessage().content(), widgetCheckout.result().message())) {
+                assertThat(reply.replaceAll("\\h", " "))
+                        .contains("Вы выбрали", sku, "160 000 VND", "SANDBOX", "Проверьте, поддерживает ли ваш телефон eSIM")
+                        .doesNotContain("Пакеты из синхронизированного каталога", "130 000 VND", "RU-CN-15D-10GB-210K");
+            }
+            assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo(sku);
+            assertThat(previewCheckout.context().productState().selectedSku()).isEqualTo(sku);
+            assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo(sku);
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag);
+            else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
     void caseB_nonCheckoutBotHandsOffOrderSelectionToRagLlmWithProductAndKbSources() throws Exception {
         seedJapanPlans();
         var config = botWithoutCheckoutNode();

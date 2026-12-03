@@ -364,6 +364,7 @@ final class RagChatReplyBuilder {
         String enrichment = switch (code) {
             case "en" -> "sales consultation checkout purchase payment eSIM EID device compatibility *#06#";
             case "fr-FR" -> "conseil vente procédure de commande paiement compatibilité eSIM EID *#06#";
+            case "ru-RU" -> "покупка eSIM оформление заказа оплата совместимость телефона EID *#06#";
             case "zh-CN" -> "购买下单流程 付款方式 eSIM 手机兼容性 EID *#06#";
             case "ko-KR" -> "구매 주문 결제 절차 eSIM 단말 호환성 EID *#06#";
             case "ja-JP" -> "購入 注文 支払い手順 eSIM 端末互換性 EID *#06#";

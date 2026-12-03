@@ -64,7 +64,9 @@ public class GroundedReplyComposer {
         if(candidate.length()>MAX_TEXT_LENGTH)return safeFallback(language);
         if(NetworkControlAdvice.conflatesControls(candidate))return clarifyNetworkControls(language);
         var assessment = OutputLanguageAssessment.assess(candidate, language, names);
-        if (assessment != OutputLanguageAssessment.Result.MISMATCH) {
+        if (assessment != OutputLanguageAssessment.Result.MISMATCH
+                && (!"ru-RU".equals(language.code()) || RussianLanguage.isRussian(candidate)
+                    || assessment == OutputLanguageAssessment.Result.MATCH)) {
             return Reply.answered(candidate);
         }
         return repair(candidate, language, names);
@@ -153,6 +155,7 @@ public class GroundedReplyComposer {
     private static boolean hasTargetScript(String text, ReplyLanguagePolicy.State language) {
         if (text == null || language == null) return false;
         return switch (language.code()) {
+            case "ru-RU" -> RussianLanguage.isRussian(text);
             case "ja-JP" -> text.codePoints().anyMatch(cp -> {
                 var script = Character.UnicodeScript.of(cp);
                 return script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA;
@@ -180,6 +183,7 @@ public class GroundedReplyComposer {
 
     public static Reply safeFallback(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "ru-RU" -> "Сейчас не удалось подготовить надёжный ответ. Попробуйте позже или обратитесь в службу поддержки.";
             case "fr-FR" -> "Désolé, je ne peux pas fournir une réponse fiable pour le moment. Réessayez plus tard ou contactez le service client.";
             case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
             case "ko-KR" -> "현재 신뢰할 수 있는 답변을 준비하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.";
@@ -191,6 +195,7 @@ public class GroundedReplyComposer {
 
     public static Reply insufficient(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "ru-RU" -> "У меня недостаточно подтверждённых сведений для точного ответа. Уточните, пожалуйста, ваш вопрос.";
             case "fr-FR" -> "Je ne dispose pas d’informations vérifiées suffisantes pour répondre avec certitude. Pouvez-vous préciser votre demande ?";
             case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
             case "ko-KR" -> "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.";
@@ -202,6 +207,7 @@ public class GroundedReplyComposer {
 
     private static Reply clarifyNetworkControls(ReplyLanguagePolicy.State language) {
         return new Reply(switch(language.code()) {
+            case "ru-RU" -> "Укажите модель устройства и версию операционной системы, чтобы я мог подсказать нужную настройку.";
             case "fr-FR" -> "Pour vous indiquer le bon réglage, précisez le modèle de votre appareil et sa version du système.";
             case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
             case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";

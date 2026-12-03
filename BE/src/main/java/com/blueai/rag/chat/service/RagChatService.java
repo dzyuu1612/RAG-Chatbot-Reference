@@ -120,14 +120,21 @@ public class RagChatService {
 
     @Transactional
     public RagAnswerResponse ask(String ownerId, String conversationId, AskQuestionRequest request) {
-        BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(request.question(), null, List.of()));
-        requireActiveUser(ownerId);
-        checkUserQuota(ownerId);
-        Conversation conversation = findOwnedConversation(ownerId, conversationId);
         String question = request.question().trim();
+        BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
+        requireActiveUser(ownerId);
+        boolean needsLocaleForQuota = ReplyLanguages.russianEnabled()
+                && RussianLanguage.isSlot(question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", ""));
+        if (!needsLocaleForQuota) checkUserQuota(ownerId);
+        Conversation conversation = findOwnedConversation(ownerId, conversationId);
         RagChatDialogCoordinator.ActiveConfiguration activeConfiguration = dialogCoordinator.loadActiveConfiguration();
         PreviewContext dialogContext = dialogCoordinator.readDialogContext(
                 conversation.getDialogStateJson(), activeConfiguration);
+        if (needsLocaleForQuota) {
+            BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(
+                    question, dialogContext == null ? null : dialogContext.languageState(), List.of()));
+            checkUserQuota(ownerId);
+        }
         ResolvedConversationContext context = conversationContextService.resolve(
                 ownerId, conversation, dialogCoordinator.contextLookupQuestion(question, dialogContext));
         ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(question, dialogContext, context);

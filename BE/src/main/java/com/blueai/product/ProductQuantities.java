@@ -17,7 +17,7 @@ final class ProductQuantities {
     static String normalize(String text) {
         // Preserve this grammatical distinction before accent folding; bare "tu ngay" is ambiguous too.
         String source=text.replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
-        var matcher=WORD_QUANTITY.matcher(JapaneseSalesInput.quantities(KoreanNumbers.normalize(FrenchSalesInput.durations(ProductCatalogService.normalize(source)))));
+        var matcher=WORD_QUANTITY.matcher(JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(ProductCatalogService.normalize(source))))));
         StringBuilder result=new StringBuilder();
         while(matcher.find()) {
             Integer value=number(matcher.group());

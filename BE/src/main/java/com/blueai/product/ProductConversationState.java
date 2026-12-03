@@ -20,8 +20,19 @@ public record ProductConversationState(
         @Valid ProductSalesRequirements requirements,
         @Valid ProductSalesFlow flow,
         @Size(max=64) String region,
-        @Size(max=64) String bundleQuery
+        @Size(max=64) String bundleQuery,
+        @Size(max=6) Map<@Size(max=160) String, @Pattern(regexp="[a-f0-9]{64}") String> displayedQuoteSignatures
 ) {
+    public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
+            boolean calendarMonth,boolean requiresDuration,boolean durationAmbiguous,boolean invalidDates,
+            String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
+            ProductDataRequirement data,boolean dataPending,String selectedSku,boolean selectionInvalid,List<String> displayedSkus,
+            ProductSalesRequirements requirements,ProductSalesFlow flow,String region,String bundleQuery) {
+        this(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,departureDate,returnDate,
+                budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,
+                requirements,flow,region,bundleQuery,Map.of());
+    }
+
     public ProductConversationState(int version,Set<String> countries,List<Integer> durations,
             boolean calendarMonth,boolean requiresDuration,boolean durationAmbiguous,boolean invalidDates,
             String departureDate,String returnDate,String budgetAmount,String budgetCurrency,boolean budgetPending,
@@ -50,21 +61,35 @@ public record ProductConversationState(
         countries=countries==null?Set.of():Set.copyOf(countries);
         durations=durations==null?List.of():List.copyOf(durations);
         displayedSkus=displayedSkus==null?List.of():List.copyOf(displayedSkus);
+        Map<String, String> signatures = new LinkedHashMap<>();
+        if (displayedQuoteSignatures != null) {
+            for (String sku : displayedSkus) {
+                String signature = displayedQuoteSignatures.get(sku);
+                if (signature != null) signatures.put(sku, signature);
+            }
+        }
+        displayedQuoteSignatures = Map.copyOf(signatures);
     }
     public ProductConversationState withSelectedSku(String sku) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,sku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,sku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery,displayedQuoteSignatures);
     }
     public ProductConversationState withDisplayedSkus(List<String> skus) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements,flow,region,bundleQuery);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,skus,requirements,flow,region,bundleQuery,displayedQuoteSignatures);
     }
+    ProductConversationState withDisplayedQuoteSignatures(Map<String, String> signatures) {
+        return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,
+                displayedSkus,requirements,flow,region,bundleQuery,signatures);
+    }
+
     public ProductConversationState withFlow(ProductSalesFlow value) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,value,region,bundleQuery);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,value,region,bundleQuery,displayedQuoteSignatures);
     }
     public ProductConversationState withRegionAndBundle(String region, String bundleQuery) {
         return new ProductConversationState(version,countries,durations,calendarMonth,requiresDuration,durationAmbiguous,invalidDates,
-                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery);
+                departureDate,returnDate,budgetAmount,budgetCurrency,budgetPending,data,dataPending,selectedSku,selectionInvalid,displayedSkus,requirements,flow,region,bundleQuery,displayedQuoteSignatures);
     }
 }

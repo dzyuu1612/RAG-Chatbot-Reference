@@ -91,6 +91,7 @@ public final class ReplyLanguagePolicy {
     public static State resolve(String message, State previous, List<LlmChatMessage> history) {
         State state = previous;
         if (state != null && "fr-FR".equals(state.code()) && !ReplyLanguages.frenchEnabled()) state = null;
+        if (state != null && "ru-RU".equals(state.code()) && !ReplyLanguages.russianEnabled()) state = null;
         if (state == null) {
             for (LlmChatMessage item : history) {
                 if ("user".equals(item.role())) state = next(item.content(), state);
@@ -106,6 +107,7 @@ public final class ReplyLanguagePolicy {
         if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文)(?: please)?")) return new State("zh-CN", true);
         if (ReplyLanguages.koreanEnabled() && text.matches("(?:korean|tieng han|한국어|한국말)(?: please)?")) return new State("ko-KR", true);
         if (ReplyLanguages.japaneseEnabled() && text.matches("(?:japanese|tieng nhat|日本語)(?: please)?")) return new State("ja-JP", true);
+        if (ReplyLanguages.russianEnabled() && RussianLanguage.isLanguageName(text)) return new State("ru-RU", true);
         boolean frenchEnabled = ReplyLanguages.frenchEnabled();
         if (frenchEnabled && isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
             return new State("fr-FR", true);
@@ -117,6 +119,10 @@ public final class ReplyLanguagePolicy {
             if (clause.stripLeading().matches("^[\"'`“‘「『《].*")) continue;
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
+            if (ReplyLanguages.russianEnabled()) {
+                String russianPreference = RussianLanguage.requestedLanguage(command);
+                if (russianPreference != null) preference = russianPreference;
+            }
             if (frenchEnabled && FRENCH_REQUEST.matcher(command).lookingAt()) preference = "fr-FR";
             var frenchOther = FRENCH_OTHER_REQUEST.matcher(command);
             if (frenchOther.find()) {
@@ -169,11 +175,27 @@ public final class ReplyLanguagePolicy {
                 || text.matches("french|tieng phap|(?:en )?francais");
     }
 
+    public static boolean isRussianLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.russianEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String text = normalize(message).replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
+        return RussianLanguage.isLanguageName(text) || RussianLanguage.isLanguageCommand(text);
+    }
+
     public static String detect(String message) {
         String original = message == null ? "" : message;
         String sample = Normalizer.normalize(IDENTIFIERS.matcher(original).replaceAll(" "), Normalizer.Form.NFKC);
         String normalized = normalize(sample);
         if (normalized.isBlank() || NEUTRAL.contains(normalized)) return null;
+        if (RussianLanguage.hasCyrillic(sample)) {
+            String other = RussianLanguage.withoutCyrillic(sample);
+            long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+            if (latin > RussianLanguage.cyrillicCount(sample) * 2) {
+                String detected = detect(other);
+                if (detected != null) return detected;
+            }
+            return ReplyLanguages.russianEnabled() && !RussianLanguage.isSlot(normalized)
+                    && RussianLanguage.isRussian(sample) ? "ru-RU" : null;
+        }
         if (sample.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HIRAGANA
                 || Character.UnicodeScript.of(cp) == Character.UnicodeScript.KATAKANA)) {
             if (!ReplyLanguages.japaneseEnabled()) return null;
@@ -249,6 +271,9 @@ public final class ReplyLanguagePolicy {
 
     public static String instruction(State state) {
         return "\nReply language for this turn: " + state.name() + " (" + state.code() + "). "
+                + ("ru-RU".equals(state.code()) ? "Отвечайте по-русски, включая уточнения и сообщения об ошибках. "
+                    + "Сохраняйте исходные SKU, APN, URL, цены, валюты, объём данных, сроки и покрытие. "
+                    + "Переводите названия меню только по подтверждённой инструкции. Не определяйте гражданство, валюту или страну поездки по языку. " : "")
                 + ("fr-FR".equals(state.code()) ? "Répondez en français dans les explications, les questions de suivi et les messages de repli. "
                     + "Conservez les SKU, montants, devises, durées, limitations et conditions géographiques de la source. "
                     + "Ne déduisez ni la nationalité, ni le pays de départ, ni la devise à partir du français. "

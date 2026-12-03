@@ -47,7 +47,13 @@ final class ProductMatchEvaluator {
         ProductSalesRequirements requirements = query.continuation() == null ? ProductSalesRequirements.empty() : query.continuation().requirements();
         if (requirements == null) requirements = ProductSalesRequirements.empty();
         List<String> previousDisplayed = query.continuation() == null ? List.of() : query.continuation().displayedSkus();
-        boolean useDisplayedForPreference = query.selectionPreference() != ProductSelection.Preference.NONE
+        boolean strictPriceSelection = query.priceChoice() != null
+                || query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE;
+        if (strictPriceSelection && (previousDisplayed.isEmpty()
+                || !query.continuation().displayedQuoteSignatures().keySet().containsAll(previousDisplayed))) {
+            return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), Set.of(ProductAdvisor.Detail.SELECTION), query.info());
+        }
+        boolean useDisplayedForPreference = strictPriceSelection || query.selectionPreference() != ProductSelection.Preference.NONE
                 && query.sku() == null && query.comparisonSkus().isEmpty() && !previousDisplayed.isEmpty();
         ProductCatalogService.AdviceSnapshot snapshot;
         try {
@@ -76,7 +82,21 @@ final class ProductMatchEvaluator {
                                 && (query.budget() == null || (fact.sellingPrice() != null
                                         && query.budget().currencyCode().equals(fact.currencyCode())
                                         && fact.sellingPrice().compareTo(query.budget().amount()) <= 0))))
-                .filter(fact -> query.data() == null || query.data().matches(fact)).toList();
+                .filter(fact -> query.data() == null || query.data().matches(fact))
+                .filter(fact -> !strictPriceSelection || previousDisplayed.contains(fact.sku())).toList();
+        if (strictPriceSelection) {
+            List<ProductFacts> selected = selectDisplayedPrice(query, verified);
+            if (selected.isEmpty()) {
+                return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), Set.of(ProductAdvisor.Detail.SELECTION), query.info());
+            }
+            verified = selected;
+        } else if (query.details().contains(ProductAdvisor.Detail.ORDER_SELECTION) && query.continuation() != null
+                && verified.stream().anyMatch(fact -> {
+                    String displayed = query.continuation().displayedQuoteSignatures().get(fact.sku());
+                    return displayed != null && !displayed.equals(ProductSelection.quoteSignature(fact));
+                })) {
+            return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), Set.of(ProductAdvisor.Detail.SELECTION), query.info());
+        }
         List<ProductFacts> shorter = snapshot.shorterPlans().stream().filter(ProductQuality::eligible)
                 .filter(verifiedRequirements::matches)
                 .filter(fact -> query.data() == null || query.data().matches(fact)).toList();
@@ -104,7 +124,7 @@ final class ProductMatchEvaluator {
             if (unknownDestination.isPresent()) return unknownDestination.get();
         }
 
-        if (query.selectionPreference() != ProductSelection.Preference.NONE && !verified.isEmpty()) {
+        if (!strictPriceSelection && query.selectionPreference() != ProductSelection.Preference.NONE && !verified.isEmpty()) {
             Optional<ProductFacts> winner = selectPreferenceWinner(verified, query.selectionPreference());
             if (winner.isPresent()) {
                 verified = List.of(winner.get());
@@ -177,6 +197,15 @@ final class ProductMatchEvaluator {
                 continuation = continuation.withSelectedSku(answer.facts().getFirst().sku());
             }
             continuation = continuation.withDisplayedSkus(skus);
+            if (com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && displayed) {
+                Map<String, String> signatures = new LinkedHashMap<>(continuation.displayedQuoteSignatures());
+                for (ProductFacts fact : answer.facts()) {
+                    String signature = ProductSelection.quoteSignature(fact);
+                    if (signature != null) signatures.put(fact.sku(), signature);
+                    else signatures.remove(fact.sku());
+                }
+                continuation = continuation.withDisplayedQuoteSignatures(signatures);
+            }
         }
         return answer.continuing(continuation);
     }
@@ -273,6 +302,24 @@ final class ProductMatchEvaluator {
             }
         }
         return currencies;
+    }
+
+    private static List<ProductFacts> selectDisplayedPrice(ProductQueryParser.Query query, List<ProductFacts> verified) {
+        var previous = query.continuation();
+        if (verified.size() != previous.displayedSkus().size()
+                || verified.stream().anyMatch(fact -> !Objects.equals(
+                    previous.displayedQuoteSignatures().get(fact.sku()), ProductSelection.quoteSignature(fact)))) {
+            return List.of();
+        }
+        List<ProductFacts> matching = verified;
+        if (query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE) {
+            if (distinctCurrencies(verified).size() != 1) return List.of();
+            BigDecimal max = verified.stream().map(ProductFacts::sellingPrice).max(BigDecimal::compareTo).orElseThrow();
+            matching = verified.stream().filter(fact -> fact.sellingPrice().compareTo(max) == 0).toList();
+        }
+        if (query.priceChoice() != null) matching = matching.stream().filter(query.priceChoice()::matches).toList();
+        if (query.sku() != null) matching = matching.stream().filter(fact -> fact.sku().equalsIgnoreCase(query.sku())).toList();
+        return matching.size() == 1 ? matching : List.of();
     }
 
     private static Optional<ProductFacts> selectPreferenceWinner(List<ProductFacts> verified, ProductSelection.Preference preference) {
