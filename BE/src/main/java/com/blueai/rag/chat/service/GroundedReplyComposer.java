@@ -180,6 +180,7 @@ public class GroundedReplyComposer {
 
     public static Reply safeFallback(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "fr-FR" -> "Désolé, je ne peux pas fournir une réponse fiable pour le moment. Réessayez plus tard ou contactez le service client.";
             case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
             case "ko-KR" -> "현재 신뢰할 수 있는 답변을 준비하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.";
             case "zh-CN" -> "暂时无法可靠地生成此回答，请稍后重试或联系人工客服。";
@@ -190,6 +191,7 @@ public class GroundedReplyComposer {
 
     public static Reply insufficient(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "fr-FR" -> "Je ne dispose pas d’informations vérifiées suffisantes pour répondre avec certitude. Pouvez-vous préciser votre demande ?";
             case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
             case "ko-KR" -> "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.";
             case "zh-CN" -> "知识库中暂时没有足够的可靠信息来准确回答，请提供更多详细信息。";
@@ -200,6 +202,7 @@ public class GroundedReplyComposer {
 
     private static Reply clarifyNetworkControls(ReplyLanguagePolicy.State language) {
         return new Reply(switch(language.code()) {
+            case "fr-FR" -> "Pour vous indiquer le bon réglage, précisez le modèle de votre appareil et sa version du système.";
             case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
             case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";
             case "zh-CN" -> "为核实正确的设置选项，请提供手机型号和操作系统版本。连接设置也请向客服确认。";

@@ -14,6 +14,16 @@ final class LocalLanguageDetector {
                 .withMinimumRelativeDistance(0.15).build();
     }
 
+    private static final class FrenchHolder {
+        private static final LanguageDetector DETECTOR = LanguageDetectorBuilder.fromLanguages(
+                Language.FRENCH, Language.VIETNAMESE, Language.ENGLISH).withMinimumRelativeDistance(0.2).build();
+    }
+
+    static boolean isFrench(String text) {
+        String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
+        return FrenchHolder.DETECTOR.detectLanguageOf(sample) == Language.FRENCH;
+    }
+
     static String detect(String text) {
         // Bound CPU/memory for pasted content; don't persist/log message text here.
         String sample = text.length() > 1000 ? text.substring(0, 1000) : text;

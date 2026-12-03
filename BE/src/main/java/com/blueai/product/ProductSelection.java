@@ -18,17 +18,17 @@ final class ProductSelection {
             +"|re\\s+nhat|gia\\s+(?:thap|re)\\s+nhat|it\\s+tien\\s+nhat"
             +"|最便宜|价格最低|價格最低|价钱最低|價錢最低"
             +"|제일\\s*싼|가장\\s*(?:저렴|싼)|최저가"
-            +"|一番安[いく]|最も安[いく]|最安");
+            + "|一番安[いく]|最も安[いく]|最安|\\b(?:le moins cher|la moins chere|prix le plus bas)\\b");
     private static final Pattern HIGHEST_DATA_PREFERENCE=Pattern.compile(
             "\\b(?:highest\\s+data|most\\s+data|largest\\s+data|biggest\\s+data|max(?:imum)?\\s+data)\\b"
             +"|nhieu\\s+(?:data|du\\s+lieu|dung\\s+luong)\\s+nhat|(?:data|du\\s+lieu|dung\\s+luong)\\s+(?:nhieu|lon|cao)\\s+nhat"
             +"|流量最多|流量最大|数据最多|數據最多"
             +"|데이터(?:가|이)?\\s*(?:제일|가장)\\s*많|가장\\s*많은\\s*데이터|최대\\s*데이터"
-            +"|データ(?:が|の)?\\s*一番多|最大データ|容量(?:が|の)?\\s*一番多");
+            +"|データ(?:が|の)?\\s*一番多|最大データ|\\b(?:le plus de donnees|le plus de data|la plus grande quantite de donnees)\\b|容量(?:が|の)?\\s*一番多");
     private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
             "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
             +"|\\b(?:this|that)\\s+(?:one|plan|package|option|esim)\\b"
-            +"|这个|這個|这款|這款|这一款|這一款|那个|那個|那款"
+            +"|\\b(?:celui[- ]ci|celui[- ]la|ce forfait|cette offre)\\b|这个|這個|这款|這款|这一款|這一款|那个|那個|那款"
             +"|이걸로|이걸|이것|이\\s*요금제|이\\s*상품|그걸로|그\\s*요금제|그\\s*상품"
             +"|これに|これを|このプラン|これにする|これにしま|この商品|それに|それを|そのプラン");
     private static final Pattern EXPLICIT_CLOSE_VERB=Pattern.compile(
@@ -36,19 +36,22 @@ final class ProductSelection {
             +"|\\b(?:place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:this|that|the|my)?\\s*(?:order|plan|package|selection|choice)|i(?:'ll|\\s+will)\\s+take\\s+(?:it|this|that)|go\\s+with\\s+(?:this|that)\\s+(?:one|plan|package|option))\\b"
             +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單|立即订购|立即訂購|就订这|就訂這|就选这|就選這|就买这|就買這"
             +"|주문할게|주문하겠|주문하고\\s*싶|주문할래|주문\\s*(?:해\\s*주|진행|확정)|이걸로\\s*(?:할게|주세|구매|주문|결정)|(?:요금제|상품)으로\\s*(?:할게|주세|주문)"
-            +"|注文したい|注文します|注文お願い|申し込|これに(?:します|する|決めた)|この(?:プラン|商品)に(?:します|する)|購入したい|購入します");
+            +"|\\b(?:je confirme (?:la commande|mon choix)|je passe commande)\\b|注文したい|注文します|注文お願い|申し込|これに(?:します|する|決めた)|この(?:プラン|商品)に(?:します|する)|購入したい|購入します");
     private static final Pattern PURE_PRICE_OR_INFO_QUESTION=Pattern.compile(
             "gia\\s+bao\\s+nhieu|bao\\s+nhieu\\s+tien|\\b(?:gia|chi\\s+tiet|thong\\s+tin)\\s+(?:cua\\s+)?(?:goi|sku)|xem\\s+(?:lai|chi\\s+tiet|them)|\\bgoi\\s+nao\\b|co\\s+goi\\s+nao|so\\s+sanh"
             +"|\\b(?:how\\s+much|price\\s+(?:for|of)|what(?:'s|\\s+is)\\s+the\\s+price|cost\\s+of|tell\\s+me\\s+(?:more|about)|details\\s+(?:of|for|about)|which\\s+(?:one|plan|package)|what\\s+(?:one|plan|package)|compare|show\\s+(?:me\\s+)?(?:again|details))\\b"
             +"|价格是多少|價格是多少|多少钱|多少錢|什么价格|什麼價格|怎么卖|怎麼賣|哪款|哪个|哪個|详情|詳情|详细|詳細|比较|比較|呢[？?]?$"
             +"|가격이\\s*얼마|가격은\\s*얼마|얼마인가요|얼마예요|얼마에요|가격\\s*알려|상세\\s*정보|자세히|어떤\\s*(?:요금제|상품)|뭐가\\s*(?:제일|가장)|비교"
-            +"|価格を教えて|いくらです|料金を教えて|値段を教えて|詳細を教えて|詳しく|どのプラン|どれが|比較|について教えて");
+            +"|\\b(?:combien coute|quel est le prix|comparer|prix de ce forfait)\\b|価格を教えて|いくらです|料金を教えて|値段を教えて|詳細を教えて|詳しく|どのプラン|どれが|比較|について教えて");
+    private static final Pattern FRENCH_REFUSAL = Pattern.compile(
+            "\\bne\\s+(?:prends|prenez|choisis|choisissez|commande|commandez|confirme|confirmez|passe|passez)\\s+(?:pas|plus|jamais)\\b"
+                    + "|\\bn['’](?:achete|achetez)\\s+(?:pas|plus|jamais)\\b");
     private static final Pattern ORDER_SELECTION_VERB=Pattern.compile(
             "\\b(?:lay|chon|dat|mua|chot|cho\\s+(?:minh|toi|em|anh|chi))\\b"
             +"|\\b(?:take|choose|pick|select|buy|order|book|get|want|prefer|go\\s+with|confirm|would\\s+like|'d\\s+like)\\b"
             +"|我要|我选|我選|我买|我買|选择|選擇|选用|選用|购买|購買|买|買|订购|訂購|预订|預訂|拿|就用|就这|就這"
             +"|주세|할게|하겠|할래|선택|고르|골라|구매|주문|살게|사겠|사고\\s*싶|원해|원합|필요"
-            +"|くださ|頂|いただ|選び|選ん|選択|購入|買|注文|申し込|欲し|ほし|にしま|にする|がいい|でお願い");
+            +"|\\b(?:prends|prendre|choisis|choisir|achete|acheter|commande|commander|confirme)\\b|くださ|頂|いただ|選び|選ん|選択|購入|買|注文|申し込|欲し|ほし|にしま|にする|がいい|でお願い");
 
     private static final Pattern BARE_ORDER_CLOSE=Pattern.compile(
             "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|我要|我想|请|我|네|예|그럼|はい|じゃ|では)\\s*)*"
@@ -56,7 +59,7 @@ final class ProductSelection {
             +"|place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:the\\s+|my\\s+)?order|checkout"
             +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單"
             +"|주문할게(?:요)?|주문하겠(?:습니다|어요)?|주문할래(?:요)?|주문해\\s*주세(?:요)?|주문\\s*진행(?:할게요|해\\s*주세요)?"
-            +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます)"
+            +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます|je passe commande|je confirme la commande)"
             +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|吧|了|요|ください|お願いします))*"
             +"[!.,? ]*$");
 
@@ -83,6 +86,7 @@ final class ProductSelection {
     static boolean isOrderSelection(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
+        if (FRENCH_REFUSAL.matcher(normalized).find()) return false;
         if (EXPLICIT_CLOSE_VERB.matcher(normalized).find()) return true;
         if (PURE_PRICE_OR_INFO_QUESTION.matcher(normalized).find() || ProductQueryParser.isSupportQuery(normalized)) return false;
         if (!ORDER_SELECTION_VERB.matcher(normalized).find()) return false;
@@ -95,6 +99,19 @@ final class ProductSelection {
     static Integer ordinal(String text) {
         String normalized=ProductCatalogService.normalize(text);
         if(PLURAL_CHOICE.matcher(normalized).find())return null;
+        var french=Pattern.compile("\\b(?:le\\s+(premier|deuxieme|second|troisieme|quatrieme|cinquieme|sixieme)(?:\\s+forfait)?"
+                + "|(?:forfait|option)\\s*(?:numero\\s*)?([1-6]))\\b(?!\\s*(?:jours?|semaines?|mois|go|mo|eur)\\b)").matcher(normalized);
+        if (french.find()) {
+            if (french.group(2) != null) return Integer.valueOf(french.group(2));
+            return switch (french.group(1)) {
+                case "premier" -> 1;
+                case "deuxieme", "second" -> 2;
+                case "troisieme" -> 3;
+                case "quatrieme" -> 4;
+                case "cinquieme" -> 5;
+                default -> 6;
+            };
+        }
         var japanese=Pattern.compile("(?<![0-9])([1-9]\\d?|一|二|三|四|五|六)\\s*(?:番目|つ目|個目)").matcher(normalized);
         if(japanese.find())return ProductQuantities.number(japanese.group(1));
         var korean=Pattern.compile("(?<![\\p{IsHangul}\\d])(?:제\\s*)?([1-9]\\d?|첫|두|둘|세|셋|네|넷|다섯|여섯|일곱|여덟|아홉|열)\\s*(?:번째|번)(?![0-9])").matcher(normalized);
@@ -113,7 +130,8 @@ final class ProductSelection {
                 || normalized.contains("cac goi trong ban danh muc da dong bo")
                 || content.contains("已同步目录中的套餐")
                 || normalized.contains("동기화된 상품 목록")
-                || normalized.contains("同期済みの商品一覧");
+                || normalized.contains("同期済みの商品一覧")
+                || normalized.contains("forfaits du catalogue synchronise");
         boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
                 || normalized.contains("ban da chon goi esim sau tu ban danh muc da dong bo")
                 || content.contains("已同步目录中的eSIM套餐")

@@ -94,6 +94,22 @@ public class ProductAdvisor {
         this.hybridExtractor = hybridExtractor;
     }
 
+    public Grounding recheckCheckoutSelection(ProductConversationState state, boolean publicAccess) {
+        var trip = ProductQueryParser.TripContext.load(state);
+        Integer days = trip.dates == null ? trip.durations.stream().max(Integer::compareTo).orElse(null)
+                : Integer.valueOf(trip.dates.minimumDays());
+        var query = new ProductQueryParser.Query(true, trip.countries, days, trip.budget.value(), trip.sku,
+                Set.of(Detail.ORDER_SELECTION), null, trip.data, state, List.of(), false, null, null);
+        Grounding result = matchEvaluator.evaluate(query, publicAccess);
+        if (result.selectedProduct().filter(fact -> fact.sku().equals(state.selectedSku())).isPresent()) {
+            return result.continuing(state);
+        }
+        if (result.status() == Status.STALE || result.status() == Status.UNAVAILABLE) {
+            return result.continuing(state);
+        }
+        return new Grounding("", List.of(), Status.NEEDS_DETAILS, List.of(), Set.of(Detail.SELECTION)).continuing(state);
+    }
+
     public String context(String question, List<LlmChatMessage> history) {
         return grounding(question, history).context();
     }

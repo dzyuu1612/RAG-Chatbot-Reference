@@ -40,6 +40,7 @@ import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -148,7 +149,7 @@ class OrderSelectionHandoffIntegrationTest {
         );
         List<EntityInput> entities = List.of(
                 new EntityInput("device_esim_ready", "Thiết bị hỗ trợ eSIM", List.of(
-                        new EntityValueInput("supported", List.of("máy hỗ trợ esim", "có hỗ trợ"))
+                        new EntityValueInput("supported", List.of("máy hỗ trợ esim", "có hỗ trợ", "mon téléphone est compatible eSIM"))
                 ))
         );
         List<DialogNodeInput> nodes = List.of(
@@ -159,11 +160,15 @@ class OrderSelectionHandoffIntegrationTest {
                 new DialogNodeInput("Checkout - Confirm Plan", DialogNodeType.ROUTE, null, "order_checkout", null, null,
                         "device_esim_ready", "",
                         "Bạn đã chọn gói {{selected_plan_name}} (mã {{selected_sku}}, giá {{selected_price}}). Máy của bạn đã hỗ trợ eSIM chưa? {{selected_sandbox_note}}",
-                        DialogNextStep.SKIP_USER_INPUT, null, null, 20, DialogContextReusePolicy.NONE),
+                        DialogNextStep.SKIP_USER_INPUT, null, null, 20, DialogContextReusePolicy.NONE,
+                        null, null, null, Map.of("fr-FR", new DialogReplyInput(null,
+                                "Vous avez choisi le forfait {{selected_plan_name}} ({{selected_sku}}, {{selected_price}}). Votre téléphone est-il compatible eSIM ? {{selected_sandbox_note}}", null))),
                 new DialogNodeInput("Checkout - Ready", DialogNodeType.ROUTE, "Checkout - Confirm Plan", "order_checkout",
                         "device_esim_ready", "supported", null,
                         "Sẵn sàng chốt {{selected_sku}} ({{selected_price}}). {{selected_sandbox_note}}",
-                        null, DialogNextStep.WAIT_FOR_REPLY, null, null, 30, DialogContextReusePolicy.NONE),
+                        null, DialogNextStep.WAIT_FOR_REPLY, null, null, 30, DialogContextReusePolicy.NONE,
+                        null, null, null, Map.of("fr-FR", new DialogReplyInput(
+                                "Votre forfait {{selected_sku}} à {{selected_price}} est prêt à être commandé. {{selected_sandbox_note}}", null, null))),
                 new DialogNodeInput("Fallback", DialogNodeType.FALLBACK, null, null, null, null, null,
                         "Mình chưa hiểu yêu cầu.", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 999, DialogContextReusePolicy.NONE)
         );
@@ -245,6 +250,91 @@ class OrderSelectionHandoffIntegrationTest {
         assertThat(previewRes.context().productState().selectedSku()).isEqualTo("JP-FIRST-86K");
         assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("JP-FIRST-86K");
         verifyNoInteractions(completion, retrievalFactory);
+    }
+
+    @Test
+    void frenchCheckoutRetainsVerifiedPlanAndPriceWhenLanguageChangesMidDialog() throws Exception {
+        seedJapanPlans();
+        var config = botWithCheckoutNode();
+        String address = "127.20.1.32";
+        var widget = runtime.createSession(config.bot().publicKey(), address);
+        var api = runtime.createIntegrationSession(config.bot().publicKey());
+        var conversation = conversations.saveAndFlush(new Conversation(owner, "Basculement durant la commande"));
+        PreviewContext preview = null;
+
+        for (String turn : List.of("Tư vấn eSIM Nhật Bản 7 ngày", "Lấy cho mình gói rẻ nhất",
+                "Répondez en français, s’il vous plaît.", "Oui, mon téléphone est compatible eSIM.")) {
+            var webReply = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(turn));
+            var previewReply = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(turn, preview));
+            preview = previewReply.context();
+            var widgetReply = runtime.message(widget.sessionId(), widget.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), turn), address);
+            var apiReply = runtime.integrationMessage(api.sessionId(), api.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), turn));
+
+            if (turn.startsWith("Répondez") || turn.startsWith("Oui")) {
+                String expectedPrompt = turn.startsWith("Répondez") ? "Votre téléphone est-il compatible" : "est prêt à être commandé";
+                for (String text : List.of(webReply.assistantMessage().content(), previewReply.message(),
+                        widgetReply.result().message(), apiReply.result().message())) {
+                    assertThat(text).contains(expectedPrompt, "JP-FIRST-86K", "86\u202f000 VND", "SANDBOX")
+                            .doesNotContain("{{selected_");
+                }
+            }
+        }
+        assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("JP-FIRST-86K");
+        assertThat(preview.productState().selectedSku()).isEqualTo("JP-FIRST-86K");
+        assertThat(persistedWidgetSelectedSku(widget.sessionId())).isEqualTo("JP-FIRST-86K");
+        assertThat(persistedWidgetSelectedSku(api.sessionId())).isEqualTo("JP-FIRST-86K");
+        verifyNoInteractions(completion, retrievalFactory);
+    }
+
+    @Test
+    void frenchSupportUsesApprovedVietnameseEvidence() {
+        botWithoutCheckoutNode();
+        var conversation = conversations.saveAndFlush(new Conversation(owner, "Assistance en français"));
+        expectKbRetrievalSuccess(1);
+        when(completion.complete(anyList())).thenAnswer(invocation -> {
+            List<LlmChatMessage> messages = invocation.getArgument(0);
+            assertThat(messages.getFirst().content()).contains("French (fr-FR)", "Quy trinh tu van ban hang");
+            return "Vérifiez que votre appareil accepte les eSIM en composant le code *#06# pour afficher son EID.";
+        });
+
+        String question = "Comment vérifier si mon téléphone est compatible eSIM ?";
+        var reply = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(question));
+        assertThat(reply.assistantMessage().content()).contains("Vérifiez que votre appareil", "*#06#");
+        assertThat(capturedRetrievalQueries).containsExactly(question);
+        retrieval.verify();
+    }
+
+    @Test
+    void frenchHandoffRejectsWrongCataloguePriceAcrossSharedEntryPoints() {
+        seedJapanPlans();
+        var config = botWithoutCheckoutNode();
+        String address = "127.20.1.31";
+        var session = runtime.createSession(config.bot().publicKey(), address);
+        var conversation = conversations.saveAndFlush(new Conversation(owner, "Checkout en français"));
+        expectKbRetrievalSuccess(3);
+        when(completion.complete(anyList())).thenReturn(
+                "Vous avez choisi le forfait JP-MID-150K à 50 000 VND. Les données sont issues du catalogue SANDBOX.");
+
+        String setup = "Je voudrais un forfait eSIM au Japon pour une semaine.";
+        var preview = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(setup, null));
+        chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(setup));
+        runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), setup), address);
+
+        String selection = "Je prends le deuxième forfait.";
+        var previewReply = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(selection, preview.context()));
+        var chatReply = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(selection));
+        var widgetReply = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), selection), address);
+
+        for (String text : List.of(previewReply.message(), chatReply.assistantMessage().content(), widgetReply.result().message())) {
+            assertThat(text).contains("Vous avez sélectionné", "JP-MID-150K", "150\u202f000 VND", "SANDBOX")
+                    .doesNotContain("50 000 VND");
+        }
+        assertThat(capturedRetrievalQueries).hasSize(3).allMatch(query -> query.contains("procédure de commande"));
+        retrieval.verify();
     }
 
     @Test

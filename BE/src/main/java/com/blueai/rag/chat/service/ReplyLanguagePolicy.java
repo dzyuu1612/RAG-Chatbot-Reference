@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 public final class ReplyLanguagePolicy {
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern WORDS = Pattern.compile("[^\\p{L}\\p{N}]+");
-    private static final Pattern QUOTED_TEXT = Pattern.compile("\"[^\"]*\"|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|`[^`]*`|(?<![A-Za-z0-9])'(?:[^']++|(?<=[A-Za-z])'(?=[A-Za-z]))*+'(?![A-Za-z0-9])");
+    private static final Pattern QUOTED_TEXT = Pattern.compile("\"[^\"]*\"|«[^»]*»|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|`[^`]*`|(?<![A-Za-z0-9])'(?:[^']++|(?<=[A-Za-z])'(?=[A-Za-z]))*+'(?![A-Za-z0-9])");
     private static final Pattern ENGLISH_REQUEST = Pattern.compile(
             "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? (?:english|tieng anh)"
                     + "|(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng anh|english)");
@@ -38,6 +38,18 @@ public final class ReplyLanguagePolicy {
                     + "|日本語(?:で|に)(?:回答|返答|説明|話|書|お願い|続け|変更|切り替え)");
     private static final Pattern JAPANESE_OTHER_REQUEST = Pattern.compile(
             "^(英語|ベトナム語|中国語|韓国語)(?:で|に)(?:回答|返答|説明|話|書|お願い|続け|変更|切り替え)");
+    private static final Pattern FRENCH_REQUEST = Pattern.compile(
+            "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to| in| using)? (?:french|tieng phap)\\b"
+                    + "|(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng phap|french)\\b"
+                    + "|(?:(?:pouvez vous|pourriez vous|merci de) )?(?:reponds|repondez|repondre|parle|parlez|parler|ecris|ecrivez|ecrire|continue|continuez|continuer|explique|expliquez|expliquer|passez) (?:en|au) francais\\b");
+    private static final Pattern FRENCH_OTHER_REQUEST = Pattern.compile(
+            "^(?:(?:pouvez vous|pourriez vous|merci de) )?(?:reponds|repondez|repondre|parle|parlez|parler|continue|continuez|continuer|passez) (?:en|au) (anglais|vietnamien|chinois|coreen|japonais)\\b");
+    private static final Set<String> FRENCH = Set.of(
+            "bonjour", "bonsoir", "salut", "je", "vous", "pourriez", "pouvez", "souhaite", "voudrais", "veux",
+            "mon", "mes", "quelle", "quelles", "quels", "quel", "comment", "puis", "besoin", "merci",
+            "sans", "avec", "combien", "forfait", "forfaits", "jour", "jours", "semaine", "semaines", "moins",
+            "prends", "acheter", "activer", "installer", "donnees", "compatible", "voyage", "pars", "recommandez",
+            "deuxieme", "premier", "celui", "cout", "coute", "chez", "appareil", "disponible", "utiliser");
     private static final Pattern IDENTIFIERS = Pattern.compile("https?://[^\\s<>\"'，。！？；、）】]+|[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\b[A-Z0-9]+(?:[-_][A-Z0-9]+)+\\b|\\b[\\w-]+(?:\\.[\\w-]+)+\\b");
     private static final Set<String> ENGLISH = Set.of(
             "hello", "hi", "hey", "how", "what", "why", "where", "when", "which", "please", "help", "cannot",
@@ -67,7 +79,7 @@ public final class ReplyLanguagePolicy {
     private static final Set<String> NEUTRAL = Set.of("ok", "okay", "yes", "no", "yep", "nope", "confirm", "cancel",
             "好的", "好", "是", "不是", "谢谢", "謝謝", "确认", "確認", "取消", "可以", "不可以",
             "네", "예", "아니요", "아니오", "감사합니다", "고마워요", "확인", "취소", "알겠습니다", "좋아요",
-            "はい", "いいえ", "ありがとう", "ありがとうございます", "了解", "了解です", "わかりました", "キャンセル");
+            "はい", "いいえ", "ありがとう", "ありがとうございます", "了解", "了解です", "わかりました", "キャンセル", "oui", "non", "d accord", "merci");
 
     private ReplyLanguagePolicy() { }
 
@@ -93,6 +105,9 @@ public final class ReplyLanguagePolicy {
         if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文)(?: please)?")) return new State("zh-CN", true);
         if (ReplyLanguages.koreanEnabled() && text.matches("(?:korean|tieng han|한국어|한국말)(?: please)?")) return new State("ko-KR", true);
         if (ReplyLanguages.japaneseEnabled() && text.matches("(?:japanese|tieng nhat|日本語)(?: please)?")) return new State("ja-JP", true);
+        if (isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
+            return new State("fr-FR", true);
+        }
         // Only direct requests at a clause boundary change the persistent preference.
         String preference = null;
         String preferenceText = QUOTED_TEXT.matcher(message == null ? "" : message).replaceAll(" ");
@@ -100,6 +115,18 @@ public final class ReplyLanguagePolicy {
             if (clause.stripLeading().matches("^[\"'`“‘「『《].*")) continue;
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
+            if (FRENCH_REQUEST.matcher(command).lookingAt()) preference = "fr-FR";
+            var frenchOther = FRENCH_OTHER_REQUEST.matcher(command);
+            if (frenchOther.find()) {
+                preference = switch (frenchOther.group(1)) {
+                    case "anglais" -> "en";
+                    case "vietnamien" -> "vi";
+                    case "chinois" -> ReplyLanguages.chineseEnabled() ? "zh-CN" : preference;
+                    case "coreen" -> ReplyLanguages.koreanEnabled() ? "ko-KR" : preference;
+                    case "japonais" -> ReplyLanguages.japaneseEnabled() ? "ja-JP" : preference;
+                    default -> preference;
+                };
+            }
             if (ENGLISH_REQUEST.matcher(command).lookingAt()) preference = "en";
             if (VIETNAMESE_REQUEST.matcher(command).lookingAt()) preference = "vi";
             if (CHINESE_ENGLISH_REQUEST.matcher(command).lookingAt()) preference = "en";
@@ -129,6 +156,15 @@ public final class ReplyLanguagePolicy {
         if (previous != null && previous.explicit()) return previous;
         String detected = detect(message);
         return detected == null ? (previous == null ? new State("vi", false) : previous) : new State(detected, false);
+    }
+
+    public static boolean isFrenchLanguageOnlyRequest(String message) {
+        if (message == null || !message.equals(QUOTED_TEXT.matcher(message).replaceAll(" "))) return false;
+        String text = normalize(message);
+        text = text.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
+        text = text.replaceFirst(" (?:s il vous plait|svp|please|nhe|giup minh)$", "");
+        return FRENCH_REQUEST.matcher(text).matches() || FRENCH_OTHER_REQUEST.matcher(text).matches()
+                || text.matches("french|tieng phap|(?:en )?francais");
     }
 
     public static String detect(String message) {
@@ -188,9 +224,12 @@ public final class ReplyLanguagePolicy {
             normalized = normalize(sample);
         }
         Set<String> tokens = Set.copyOf(List.of(normalized.split(" +")));
+        long french = tokens.stream().filter(FRENCH::contains).count();
         long english = tokens.stream().filter(ENGLISH::contains).count();
         long vietnamese = tokens.stream().filter(VIETNAMESE::contains).count();
         boolean accents = message != null && !normalizeAccents(message).equals(message.toLowerCase(Locale.ROOT));
+        if (french >= 2 && french > english && french > vietnamese) return "fr-FR";
+        if (Set.of("bonjour", "bonsoir", "salut").contains(normalized)) return "fr-FR";
         if (accents && vietnamese > 0) return "vi";
         if (english >= 2 && english > vietnamese) return "en";
         if (vietnamese == 0 && tokens.stream().anyMatch(Set.of("install", "setup", "activate", "refund", "help")::contains)) return "en";
@@ -202,11 +241,15 @@ public final class ReplyLanguagePolicy {
         // Preserve well-tested VI/EN cues above; the shared statistical detector
         // covers new vocabulary without growing a separate word list per locale.
         if (tokens.size() < 3 || sample.matches("(?i).*\\b(?:iphone|samsung|pixel|esim)\\b.*") && tokens.size() < 4) return null;
-        return LocalLanguageDetector.detect(sample);
+        return LocalLanguageDetector.isFrench(sample) ? "fr-FR" : LocalLanguageDetector.detect(sample);
     }
 
     public static String instruction(State state) {
         return "\nReply language for this turn: " + state.name() + " (" + state.code() + "). "
+                + ("fr-FR".equals(state.code()) ? "Répondez en français dans les explications, les questions de suivi et les messages de repli. "
+                    + "Conservez les SKU, montants, devises, durées, limitations et conditions géographiques de la source. "
+                    + "Ne déduisez ni la nationalité, ni le pays de départ, ni la devise à partir du français. "
+                    + "Traduisez les libellés de l’appareil si la procédure est confirmée par une source autorisée. " : "")
                 + ("ja-JP".equals(state.code()) ? "お客様向けの説明、確認質問、情報不足や障害の案内はすべて丁寧な日本語で記述してください。ベトナム語資料の説明や画面の項目名も意味を保って日本語に訳し、根拠のない手順や機能を追加しないでください。eSIM、APN、SKU、URL、数値、通貨、容量、有効期間は正確に保持してください。 "
                     + "画面用語の参考：Cài đặt=設定、Di động=モバイル通信、Chuyển vùng dữ liệu=データローミング、Thêm eSIM=eSIMを追加、Quét mã QR=QRコードをスキャン、Chế độ máy bay=機内モード。関連する資料に根拠がある場合のみ使用してください。 "
                     + "日本語を使うことから国籍、居住地、出発地、目的地、元のSIMの国や通貨を日本またはJPYと推測しないでください。資料にあるベトナムという条件を日本に変えないでください。出発地が不明な場合は出発前や元のSIMという中立的な表現を使い、必要なら確認してください。 " : "")

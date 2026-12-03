@@ -7,10 +7,10 @@ import java.util.regex.Pattern;
 /** A missing currency remains a pending field; it is never guessed or converted. */
 final class ProductBudgetInput {
     private ProductBudgetInput() { }
-    private static final Pattern MARKER=Pattern.compile("\\b(?:no more than|at most|up to|within|under|below|budget|maximum|max)\\b|khong qua|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?|予算(?:は|が|を)?|上限(?:は|が)?");
+    private static final Pattern MARKER=Pattern.compile("\\b(?:no more than|at most|up to|within|under|below|budget|maximum|max)\\b|khong qua|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?|予算(?:は|が|を)?|上限(?:は|が)?|\\b(?:moins de|au maximum|pas plus de)\\b");
     private static final Pattern STRONG=Pattern.compile("\\bbudget\\b|ngan sach|预算|預算|예산|予算");
     private static final Pattern MONEY=Pattern.compile("(?<![a-z0-9.\\-])(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?![a-z0-9])");
-    private static final Pattern NON_MONEY_UNIT=Pattern.compile("^\\s*(?:gb|mb|tb|days?|weeks?|ngay|tuan|nguoi|people|persons?|天|日|일|명|개|週間|人|名|枚)(?![a-z])");
+    private static final Pattern NON_MONEY_UNIT=Pattern.compile("^\\s*(?:gb|mb|tb|go|mo|jours?|semaines?|mois|days?|weeks?|ngay|tuan|nguoi|people|persons?|天|日|일|명|개|週間|人|名|枚)(?![a-z])");
     private static final Pattern REMOVE=Pattern.compile("(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없|予算(?:の)?(?:制限|上限)?(?:は|を)?(?:なし|不要|解除|取り消し|設けない)");
     private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|gbp|cny|jpy|krw|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|gbp|cny|jpy|krw|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다|以内|以下|まで|で|に|です|お願いします|お願い|探してください|おすすめしてください|にしてください|でお願いします|で探してください|でおすすめしてください))*[.!。 ]*$");
     private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with)\\b)"));
@@ -24,7 +24,7 @@ final class ProductBudgetInput {
         String preserved=text
                 .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
                 .replaceAll("(?iu)^(\\s*(?:tiền\\s+tệ(?:\\s+là)?\\s*[:：]?\\s*)?)[đ₫]((?:\\s*(?:nhé|nhe|ạ|a|please))?[.!。 ]*)$","$1vnd$2");
-        String value=JapaneseSalesInput.money(preserved).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
+        String value=FrenchSalesInput.money(JapaneseSalesInput.money(preserved)).replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");
         return value.replaceFirst("^원(?=[.!。 ]*$)","krw");
     }
@@ -38,7 +38,7 @@ final class ProductBudgetInput {
             var marker=MARKER.matcher(text);
             boolean limit=false;
             while(marker.find()) {
-                String tail=text.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is)\\b|[:：]|は|が|を)?\\s*","");
+                String tail=text.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is|de)\\b|[:：]|は|が|を)?\\s*","");
                 var money=MONEY.matcher(tail);
                 if(money.lookingAt()&&!NON_MONEY_UNIT.matcher(tail.substring(money.end())).find())limit=true;
             }
@@ -50,6 +50,7 @@ final class ProductBudgetInput {
                     ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|gbp|cny|jpy|krw|dong)?[.!。 ]*$").matcher(text).matches();
         }
         void apply(String text) {
+            boolean frenchDecimal = FrenchSalesInput.decimalMoney(text);
             text=currencyWords(text);
             if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
@@ -57,7 +58,7 @@ final class ProductBudgetInput {
             if((pending||amount!=null)&&currencyOnly.matches()){currency=normalizeCurrency(currencyOnly.group(1));pending=amount==null;return;}
             String value=text.strip();
             var marker=MARKER.matcher(value);
-            if(marker.find())value=value.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is)\\b|[:：]|は|が|を)?\\s*","");
+            if(marker.find())value=value.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is|de)\\b|[:：]|は|が|を)?\\s*","");
             else if(amount!=null)value=value.replaceFirst("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*","");
             var codeOnly=CURRENCY.matcher(value);
             if(codeOnly.matches()){currency=normalizeCurrency(codeOnly.group(1));pending=amount==null;return;}
@@ -75,7 +76,7 @@ final class ProductBudgetInput {
             String remainder=value.substring(span[1]).strip();
             String firstClause=remainder.split("[,;，、。]",2)[0].strip();
             if(!VALUE.matcher("1 vnd "+firstClause).matches()
-                    &&!Pattern.compile("^[,;，、。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)").matcher(remainder).find()) {
+                    &&!Pattern.compile("^[,;，、。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom|et|pour|avec|par)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)").matcher(remainder).find()) {
                 amount=null;pending=true;return;
             }
             String prefix=matcher.group(1),suffix=matcher.group(4);
@@ -84,7 +85,8 @@ final class ProductBudgetInput {
             if("dong".equals(code)||"đ".equals(code))code="vnd";
             try {
                 String number=matcher.group(2);
-                if(number.matches("\\d{1,3}(,\\d{3})+(\\.\\d{1,4})?"))number=number.replace(",","");
+                if(frenchDecimal && number.matches("\\d+,\\d+"))number=number.replace(',','.');
+                else if(number.matches("\\d{1,3}(,\\d{3})+(\\.\\d{1,4})?"))number=number.replace(",","");
                 else if(number.matches("\\d{1,3}(\\.\\d{3})+(,\\d{1,4})?"))number=number.replace(".","").replace(',','.');
                 else number=number.replace(',','.');
                 amount=new BigDecimal(number);

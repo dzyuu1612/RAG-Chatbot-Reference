@@ -344,7 +344,7 @@ final class ProductCountryMatcher {
         Map<String, String> countries = new LinkedHashMap<>();
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN)) {
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH)) {
                 String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
                 if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized)) {
                     countries.put(normalized, code);

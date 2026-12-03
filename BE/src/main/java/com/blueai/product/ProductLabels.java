@@ -10,7 +10,7 @@ final class ProductLabels {
     static Locale locale(String language) {
         return language.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
                 : language.startsWith("en") ? Locale.US : language.startsWith("ko") ? Locale.KOREAN
-                : language.startsWith("ja") ? Locale.JAPAN : Locale.forLanguageTag("vi-VN");
+                : language.startsWith("ja") ? Locale.JAPAN : language.startsWith("fr") ? Locale.FRANCE : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
         return ResourceBundle.getBundle("com.blueai.product.labels", locale(language),
@@ -39,7 +39,12 @@ final class ProductLabels {
                     && value.remainder(BigDecimal.valueOf(1024)).signum() == 0) {
                 value = value.divide(BigDecimal.valueOf(1024)); unit = "GB";
             }
-            amount = value.stripTrailingZeros().toPlainString() + " " + unit;
+            if (language.startsWith("fr")) {
+                unit = Map.of("GB", "Go", "MB", "Mo", "TB", "To").getOrDefault(unit, unit);
+                amount = value.stripTrailingZeros().toPlainString().replace('.', ',') + " " + unit;
+            } else {
+                amount = value.stripTrailingZeros().toPlainString() + " " + unit;
+            }
         }
         return amount + label(language,switch (data.period()) {
             case TOTAL -> "total"; case DAILY -> "daily"; case UNKNOWN -> "periodUnknown";

@@ -5,7 +5,7 @@ import java.util.Map;
 /** Registry shared by detection and output. Stored locale strings remain backward compatible. */
 public final class ReplyLanguages {
     private static final Map<String, String> NAMES = Map.of(
-            "vi", "Vietnamese", "en", "English", "zh-CN", "Simplified Chinese", "ko-KR", "Korean", "ja-JP", "Japanese");
+            "vi", "Vietnamese", "en", "English", "zh-CN", "Simplified Chinese", "ko-KR", "Korean", "ja-JP", "Japanese", "fr-FR", "French");
     private ReplyLanguages() { }
 
     public static boolean chineseEnabled() {
@@ -16,6 +16,7 @@ public final class ReplyLanguages {
     public static String canonical(String code) {
         if ("ko".equals(code)) code = "ko-KR";
         if ("ja".equals(code)) code = "ja-JP";
+        if ("fr".equals(code)) code = "fr-FR";
         if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
         if ("ko-KR".equals(code) && !koreanEnabled()) return "vi";
         if ("zh-CN".equals(code) && !chineseEnabled()) return "vi";

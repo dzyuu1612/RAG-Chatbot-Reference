@@ -131,6 +131,11 @@ final class RagChatDialogCoordinator {
         return bilingualReplies.dialogReply(result, language, coreEnabled);
     }
 
+    RuntimeResponse localizeCheckoutDialog(RuntimeResponse result, ReplyLanguagePolicy.State language, Boolean coreEnabled,
+                                           Map<String, String> verifiedRenderTerms) {
+        return bilingualReplies.dialogReply(result, language, coreEnabled, verifiedRenderTerms);
+    }
+
     boolean isDialogHandled(RuntimeResponse dialogResponse, Boolean blueAiCoreEnabled) {
         return dialogResponse != null
                 && (dialogResponse.context().pendingEntity() != null
@@ -158,6 +163,10 @@ final class RagChatDialogCoordinator {
             ResolvedConversationContext base,
             Map<String, String> productVariables) {
         return evaluateDialogInternal(ownerId, conversation, snapshot, supplied, question, base, productVariables);
+    }
+
+    boolean hasPendingOrderCheckout(BotSnapshot snapshot, PreviewContext context) {
+        return dialogRuntimeService.hasPendingOrderCheckout(snapshot, context);
     }
 
     boolean isOrderCheckoutHandled(BotSnapshot snapshot, RuntimeResponse dialogResponse) {

@@ -15,7 +15,7 @@ public final class OutputLanguageAssessment {
     private static final Pattern HAN_PROSE = Pattern.compile("\\p{IsHan}+");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
-            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
+            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
     // These are prose cues, not language votes or a Latin/Han character quota.
     // A statistical guess about a bare brand name is not sufficient to reject an answer.
     private static final Pattern ENGLISH_PROSE = Pattern.compile(
@@ -27,6 +27,9 @@ public final class OutputLanguageAssessment {
                     + "|^(?:bat|tat|chon|mo|kiem tra|nhap|quet|cung cap|lien he)\\b");
     private static final Pattern VIETNAMESE_GUIDANCE = Pattern.compile(
             "\\b(?:khong co mang|khong co song|che do may bay|chuyen vung du lieu|cai dat|du lieu di dong|esim du lich|bat duong day nay)\\b");
+    private static final Set<String> SHORT_FRENCH = Set.of("oui", "non", "merci", "bonjour", "bonsoir", "d accord");
+    private static final Pattern FRENCH_PROSE = Pattern.compile(
+            "\\b(?:veuillez|activez|ouvrez|selectionnez|verifiez|scannez|contactez|choisissez|indiquez|precisez|pouvez|souhaitez|forfait|donnees|votre|notre|vous)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
             "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消");
 
@@ -47,6 +50,7 @@ public final class OutputLanguageAssessment {
         });
         if (kana && !"ja-JP".equals(language.code())) return Result.MISMATCH;
 
+        boolean frenchTarget = "fr-FR".equals(language.code());
         boolean matched = kana;
         boolean uncertain = false;
         if (prose.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HANGUL)) {
@@ -70,8 +74,12 @@ public final class OutputLanguageAssessment {
                 String detected;
                 if (VIETNAMESE_GUIDANCE.matcher(normalized).find()) {
                     detected = "vi";
+                } else if (SHORT_FRENCH.contains(normalized)) {
+                    detected = "fr-FR";
+                } else if ((frenchTarget || FRENCH_PROSE.matcher(normalized).find()) && LocalLanguageDetector.isFrench(sample)) {
+                    detected = "fr-FR";
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                        || isUncapitalizedPhrase(sample)) {
+                        || !frenchTarget && isUncapitalizedPhrase(sample)) {
                     detected = LocalLanguageDetector.detect(sample);
                 } else {
                     detected = null;
