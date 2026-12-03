@@ -127,6 +127,51 @@ class OrderSelectionFlowTest {
         });
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Я хочу заказать первый пакет.|RU-CN-10D-5GB-160K",
+            "Хочу взять первую eSIM.|RU-CN-10D-5GB-160K",
+            "Пожалуйста, оформите первый пакет.|RU-CN-10D-5GB-160K",
+            "Первый пакет, пожалуйста.|RU-CN-10D-5GB-160K",
+            "Тогда я возьму первый пакет.|RU-CN-10D-5GB-160K",
+            "Я выбираю вторую опцию.|RU-CN-15D-10GB-210K",
+            "chốt gói đầu tiên|RU-CN-10D-5GB-160K"
+    })
+    void confirmsTheDisplayedRussianPlanForCommonPurchasePhrases(String message, String expectedSku) {
+        withRussian(() -> {
+            plans.add(fact("RU-CN-10D-5GB-160K", Set.of("CN"), 10, BigDecimal.valueOf(5120), false, "160000", "VND", "SANDBOX"));
+            plans.add(fact("RU-CN-15D-10GB-210K", Set.of("CN"), 15, BigDecimal.valueOf(10240), false, "210000", "VND", "SANDBOX"));
+            var offers = advisor.grounding("Нужна eSIM в Китай на 10 дней.", List.of(), true, null);
+            assertThat(offers.continuation().displayedSkus()).containsExactly("RU-CN-10D-5GB-160K", "RU-CN-15D-10GB-210K");
+
+            var reply = advisor.grounding(message, List.of(), true, offers.continuation());
+            assertThat(reply.isOrderSelection()).isTrue();
+            assertThat(reply.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo(expectedSku);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Можно заказать первый пакет?",
+            "Сколько стоит первый пакет?",
+            "Я не хочу заказать первый пакет.",
+            "Беру первый пакет, если он подходит для iPhone.",
+            "Беру первый или второй пакет.",
+            "Беру первый и второй пакет.",
+            "Хочу купить eSIM на первый день поездки в Китай.",
+            "Хочу заказать третий пакет."
+    })
+    void doesNotConfirmAQuestionConditionalOrUndisplayedRussianChoice(String message) {
+        withRussian(() -> {
+            plans.add(fact("RU-CN-10D-5GB-160K", Set.of("CN"), 10, BigDecimal.valueOf(5120), false, "160000", "VND", "SANDBOX"));
+            plans.add(fact("RU-CN-15D-10GB-210K", Set.of("CN"), 15, BigDecimal.valueOf(10240), false, "210000", "VND", "SANDBOX"));
+            var offers = advisor.grounding("Нужна eSIM в Китай на 10 дней.", List.of(), true, null);
+            var reply = advisor.grounding(message, List.of(), true, offers.continuation());
+            assertThat(reply.isOrderSelection()).isFalse();
+            assertThat(reply.selectedProduct()).isEmpty();
+        });
+    }
+
     @Test
     void russianPriceSelectionAsksForAnSkuWhenTwoDisplayedPlansHaveTheSamePrice() {
         withRussian(() -> {

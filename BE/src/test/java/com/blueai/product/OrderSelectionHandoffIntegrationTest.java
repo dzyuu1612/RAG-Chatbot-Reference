@@ -415,6 +415,58 @@ class OrderSelectionHandoffIntegrationTest {
     }
 
     @Test
+    void russianFirstOptionStartsCheckoutForTheChinaTripAcrossAllThreeEntryPoints() throws Exception {
+        String flag = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            String sku = "RU-CN-10D-5GB-160K";
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("RU-CN-07D-3GB-130K", "CN", 7, 3, "130000"),
+                    plan(sku, "CN", 10, 5, "160000"),
+                    plan("RU-CN-15D-10GB-210K", "CN", 15, 10, "210000")
+            ));
+            catalog.sync();
+            var config = botWithoutCheckoutNode();
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Russian China checkout"));
+            String address = "127.20.1.34";
+            var session = runtime.createSession(config.bot().publicKey(), address);
+            expectKbRetrievalSuccess(3);
+            // A wrong quote in the generated reply must still yield the selected SKU and verified price.
+            when(completion.complete(anyList())).thenReturn("Вы выбрали пакет " + sku + " за 130 000 VND. SANDBOX.");
+
+            String trip = "Здравствуйте! Я планирую поехать в Китай на 10 дней. Не могли бы вы посоветовать мне eSIM?";
+            var previewOffers = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(trip, null));
+            var chatOffers = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(trip));
+            var widgetOffers = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), trip), address);
+            for (String offers : List.of(previewOffers.message(), chatOffers.assistantMessage().content(), widgetOffers.result().message())) {
+                assertThat(offers).contains("Пакеты из синхронизированного каталога", sku, "RU-CN-15D-10GB-210K")
+                        .doesNotContain("RU-CN-07D-3GB-130K");
+            }
+            assertThat(previewOffers.context().productState().displayedSkus()).startsWith(sku);
+
+            String choose = "Я хочу заказать первый пакет.";
+            var previewCheckout = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(choose, previewOffers.context()));
+            var chatCheckout = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(choose));
+            var widgetCheckout = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), choose), address);
+            for (String reply : List.of(previewCheckout.message(), chatCheckout.assistantMessage().content(), widgetCheckout.result().message())) {
+                assertThat(reply.replaceAll("\\h", " "))
+                        .contains("Вы выбрали", sku, "160 000 VND", "SANDBOX", "Проверьте, поддерживает ли ваш телефон eSIM")
+                        .doesNotContain("Пакеты из синхронизированного каталога", "130 000 VND", "RU-CN-15D-10GB-210K");
+            }
+            assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo(sku);
+            assertThat(previewCheckout.context().productState().selectedSku()).isEqualTo(sku);
+            assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo(sku);
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag);
+            else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
     void caseB_nonCheckoutBotHandsOffOrderSelectionToRagLlmWithProductAndKbSources() throws Exception {
         seedJapanPlans();
         var config = botWithoutCheckoutNode();

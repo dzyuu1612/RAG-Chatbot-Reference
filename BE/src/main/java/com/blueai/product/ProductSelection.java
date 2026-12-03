@@ -21,15 +21,27 @@ final class ProductSelection {
     }
 
     private static final Pattern RUSSIAN_CHOICE = Pattern.compile(
-            "^(?:тогда\\s+)?(?:я\\s+)?(?:беру|возьму|выбираю|выберу|заказываю)(?!\\p{L})");
+            "^(?:(?:да|хорошо|тогда|пожалуйста)[,]?\\h+)*(?:я\\h+)?"
+                    + "(?:беру|возьму|выбираю|выберу|заказываю|закажу|куплю|оформлю|закажите|оформите"
+                    + "|хочу\\h+(?:взять|выбрать|купить|заказать|оформить)"
+                    + "|давайте\\h+(?:купим|закажем|оформим))(?!\\p{L})");
     private static final Pattern RUSSIAN_PRICE_CHOICE = Pattern.compile(
             "(?<!\\p{L})за\\h+(?=[\\d$€¥]|(?:vnd|usd|eur|gbp|cny|jpy|krw)\\h)(.*)$");
     private static final Pattern RUSSIAN_HIGHEST_PRICE = Pattern.compile(
             "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+дорог(?:ой|ая|ое|ую)(?!\\p{L})|самая\\h+высокая\\h+цена");
     private static final Pattern RUSSIAN_CHEAPEST = Pattern.compile(
             "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+д[её]ш[её]в(?:ый|ая|ое|ую)(?!\\p{L})|самая\\h+низкая\\h+цена");
+    private static final String RUSSIAN_ORDINAL_WORD =
+            "перв(?:ый|ая|ую)|втор(?:ой|ая|ую)|трет(?:ий|ья|ью)|четв[её]рт(?:ый|ая|ую)|пят(?:ый|ая|ую)|шест(?:ой|ая|ую)";
+    private static final String RUSSIAN_PLAN_WORD = "пакет|вариант|тариф|опци[яю]|e-?sim";
     private static final Pattern RUSSIAN_ORDINAL = Pattern.compile(
-            "(?<!\\p{L})(первый|второй|третий|четв[её]ртый|пятый|шестой)(?!\\p{L})|(?:пакет|вариант|тариф)\\h*(?:no|№|номер)\\h*([1-6])(?!\\d)");
+            "(?<!\\p{L})(" + RUSSIAN_ORDINAL_WORD + ")(?=\\h*[,.!?;]|\\h*$"
+                    + "|\\h+(?:" + RUSSIAN_PLAN_WORD + "|из\\h+списка|за)(?!\\p{L}))"
+                    + "|(?:пакет|вариант|тариф)\\h*(?:no|№|номер)\\h*([1-6])(?!\\d)");
+    private static final Pattern RUSSIAN_UNCONFIRMED_CHOICE = Pattern.compile(
+            "[?？]|(?<!\\p{L})(?:не|если|или|либо|и\\h+(?:" + RUSSIAN_ORDINAL_WORD + "))(?!\\p{L})");
+    private static final Pattern RUSSIAN_POLITE_OPTION = Pattern.compile(
+            "^(?:" + RUSSIAN_ORDINAL_WORD + ")\\h+(?:" + RUSSIAN_PLAN_WORD + "),?\\h+пожалуйста[.!]*$");
 
 
     private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)");
@@ -106,7 +118,8 @@ final class ProductSelection {
 
     static PriceChoice priceChoice(String text) {
         String normalized = ProductCatalogService.normalize(text);
-        if (!RussianSalesInput.enabled(normalized) || !RUSSIAN_CHOICE.matcher(normalized).find()) return null;
+        if (!RussianSalesInput.enabled(normalized) || !RUSSIAN_CHOICE.matcher(normalized).find()
+                || RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()) return null;
         var price = RUSSIAN_PRICE_CHOICE.matcher(normalized);
         if (!price.find()) return null;
         String amountText = RussianSalesInput.money(normalized);
@@ -140,6 +153,9 @@ final class ProductSelection {
         String normalized = ProductCatalogService.normalize(text);
         if (FRENCH_REFUSAL.matcher(normalized).find()) return false;
         if (RussianSalesInput.enabled(normalized)) {
+            if (RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()
+                    || ProductQueryParser.isSupportQuery(normalized)) return false;
+            if (RUSSIAN_POLITE_OPTION.matcher(normalized).matches()) return true;
             return RUSSIAN_CHOICE.matcher(normalized).find()
                     && (priceChoice(text) != null || isDeicticThisPlan(text) || ordinal(text) != null
                         || preference(text) != Preference.NONE || SKU_CODE.matcher(text).find());
@@ -161,11 +177,11 @@ final class ProductSelection {
             if (russian.find()) {
                 if (russian.group(2) != null) return Integer.valueOf(russian.group(2));
                 return switch (russian.group(1)) {
-                    case "первый" -> 1;
-                    case "второй" -> 2;
-                    case "третий" -> 3;
-                    case "пятый" -> 5;
-                    case "шестой" -> 6;
+                    case "первый", "первая", "первую" -> 1;
+                    case "второй", "вторая", "вторую" -> 2;
+                    case "третий", "третья", "третью" -> 3;
+                    case "пятый", "пятая", "пятую" -> 5;
+                    case "шестой", "шестая", "шестую" -> 6;
                     default -> 4;
                 };
             }
