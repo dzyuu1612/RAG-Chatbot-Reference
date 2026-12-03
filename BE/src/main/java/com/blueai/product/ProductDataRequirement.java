@@ -1,5 +1,7 @@
 package com.blueai.product;
 
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -17,14 +19,17 @@ public record ProductDataRequirement(BigDecimal minimumMb,ProductFacts.DataAllow
             throw new IllegalArgumentException("Data requirement must have a verified allocation basis and positive bounded amount or unlimited flag");
     }
     private static final Pattern AMOUNT=Pattern.compile("(?i)(?<![a-z0-9.])(\\d+(?:[.,]\\d{1,6})?)\\s*(gb|mb)(?![a-z])");
+    private static final Pattern FRENCH_UNIT=Pattern.compile("(?<=\\d)\\s*(go|mo)\\b");
     private static final Pattern DAILY=Pattern.compile("/\\s*(?:day|ngay|天|일)|per day|each day|daily|moi ngay|每天|每日|매일|하루(?:에|당)?|일일|毎日|(?<!\\d)1日(?:(?:あたり|当たり|につき)|\\s*(?=\\d+(?:[.,]\\d+)?\\s*(?:gb|mb)))|/日|/\\s*jour\\b|par jour|chaque jour|quotidien(?:ne)?");
     private static final Pattern UNLIMITED=Pattern.compile("unlimited (?:data|internet)|(?:data|internet) unlimited|khong gioi han (?:data|du lieu|dung luong)|(?:data|du lieu|dung luong) khong gioi han|无限流量|無限流量|不限流量|무제한\\s*(?:데이터|인터넷)|(?:데이터|인터넷)\\s*무제한|データ無制限|無制限データ|容量無制限|donnees illimitees|internet illimite");
     private static final Pattern REMOVE=Pattern.compile("(?:remove|no|without)\\s+(?:the\\s+)?(?:data minimum|minimum data requirement)|bo (?:gioi han|yeu cau) dung luong|khong yeu cau dung luong toi thieu|取消流量限制|取消流量要求|(?:데이터|용량)(?:의)?\\s*(?:최소\\s*)?(?:제한|조건|요구)(?:은|는|을|이)?\\s*(?:없|제거|취소|빼)|データ(?:容量)?の?(?:条件|制限|指定)(?:は|を)?(?:なし|不要|解除|取り消し)");
     public record Input(boolean mentioned,boolean remove,boolean ambiguous,ProductDataRequirement requirement) { }
     static Input parse(String text) {
-        String value=ProductQuantities.normalize(text)
-                .replaceAll("(?<=\\d)\\s*go\\b", " gb")
-                .replaceAll("(?<=\\d)\\s*mo\\b", " mb");
+        String value=ProductQuantities.normalize(text);
+        var frenchUnits=FRENCH_UNIT.matcher(value);
+        if(frenchUnits.find()&&"fr-FR".equals(ReplyLanguagePolicy.detect(text))) {
+            value=frenchUnits.replaceAll(match -> "go".equals(match.group(1)) ? " gb" : " mb");
+        }
         if(REMOVE.matcher(value).find())return new Input(true,true,false,null);
         boolean unlimited=UNLIMITED.matcher(value).find();
         var amounts=AMOUNT.matcher(value);List<BigDecimal> values=new ArrayList<>();int firstStart=-1,firstEnd=-1;

@@ -40,6 +40,47 @@ class FrenchLanguageSupportTest {
     }
 
     @Test
+    void disablingFrenchIgnoresAliasesAndPreferencesButKeepsOtherLanguages() {
+        var previous = new ReplyLanguagePolicy.State("fr", true);
+        var english = new ReplyLanguagePolicy.State("en", true);
+        String flag = "blueai.chat.french-enabled";
+        String priorValue = System.getProperty(flag);
+        System.setProperty(flag, "false");
+        try {
+            assertThat(ReplyLanguages.frenchEnabled()).isFalse();
+            assertThat(ReplyLanguages.canonical("fr")).isEqualTo("vi");
+            assertThat(ReplyLanguages.canonical("fr-FR")).isEqualTo("vi");
+            assertThat(ReplyLanguagePolicy.detect("Bonjour")).isNull();
+            assertThat(ReplyLanguagePolicy.detect("Comment activer mon eSIM ?")).isNull();
+            assertThat(ReplyLanguagePolicy.detect("Pourriez-vous confirmer ma réservation ?")).isNull();
+            assertThat(ReplyLanguagePolicy.resolve("French please", english, List.of())).isEqualTo(english);
+            assertThat(ReplyLanguagePolicy.resolve("Répondez en français.", english, List.of())).isEqualTo(english);
+            assertThat(ReplyLanguagePolicy.resolve("Oui", previous, List.of()))
+                    .isEqualTo(new ReplyLanguagePolicy.State("vi", false));
+            assertThat(ReplyLanguagePolicy.resolve("Please help me activate my eSIM.", previous, List.of()).code())
+                    .isEqualTo("en");
+            assertThat(ReplyLanguagePolicy.resolve("Oui", null, List.of(
+                    new LlmChatMessage("user", "English please"),
+                    new LlmChatMessage("user", "Répondez en français.")))).isEqualTo(english);
+            assertThat(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "", "fr"))
+                    .isEqualTo(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "", "vi"));
+        } finally {
+            if (priorValue == null) System.clearProperty(flag);
+            else System.setProperty(flag, priorValue);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fr", "fr-FR"})
+    void frenchErrorAliasesReturnTheSameLocalizedMessage(String locale) {
+        assertThat(ReplyLanguages.canonical(locale)).isEqualTo("fr-FR");
+        assertThat(BilingualReplyService.localizedError("AI_TOKEN_QUOTA_EXHAUSTED", "original", locale))
+                .contains("quota").doesNotContain("original");
+        assertThat(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "original", locale))
+                .isEqualTo(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "ignored", "fr-FR"));
+    }
+
+    @Test
     void localizesSupportedMenuLabelsAndRejectsForeignProse() {
         String text = "Ouvrez Réglages, puis activez le paramètre « Chuyển vùng dữ liệu » sur votre appareil.";
         assertThat(UiTerminology.normalize(text, FR, List.of())).contains("Données à l’étranger")

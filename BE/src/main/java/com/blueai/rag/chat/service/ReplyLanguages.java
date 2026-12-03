@@ -17,6 +17,7 @@ public final class ReplyLanguages {
         if ("ko".equals(code)) code = "ko-KR";
         if ("ja".equals(code)) code = "ja-JP";
         if ("fr".equals(code)) code = "fr-FR";
+        if ("fr-FR".equals(code) && !frenchEnabled()) return "vi";
         if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
         if ("ko-KR".equals(code) && !koreanEnabled()) return "vi";
         if ("zh-CN".equals(code) && !chineseEnabled()) return "vi";
@@ -33,5 +34,10 @@ public final class ReplyLanguages {
     public static boolean japaneseEnabled() {
         return !"false".equalsIgnoreCase(System.getProperty("blueai.chat.japanese-enabled",
                 System.getenv().getOrDefault("APP_CHAT_JAPANESE_ENABLED", "true")));
+    }
+
+    public static boolean frenchEnabled() {
+        return !"false".equalsIgnoreCase(System.getProperty("blueai.chat.french-enabled",
+                System.getenv().getOrDefault("APP_CHAT_FRENCH_ENABLED", "true")));
     }
 }

@@ -76,7 +76,7 @@ class GlobalExceptionHandlerTest {
         var exception = new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AI_TOKEN_QUOTA_EXHAUSTED", "Đã hết hạn mức AI.", 73L);
         var request = new MockHttpServletRequest();
         assertThat(handler.handleApiException(exception, request).getBody().message()).isEqualTo(exception.getMessage());
-        for (Object language : List.of("vi", "fr", 123)) {
+        for (Object language : List.of("vi", "es", 123)) {
             request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, language);
             assertThat(handler.handleApiException(exception, request).getBody().message()).isEqualTo(exception.getMessage());
         }

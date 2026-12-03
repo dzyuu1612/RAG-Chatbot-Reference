@@ -152,7 +152,64 @@ class OrderSelectionFlowTest {
         assertThat(budget.value().amount()).isEqualByComparingTo("12.50");
         assertThat(budget.value().currencyCode()).isEqualTo("EUR");
         budget.apply("budget de 12,500 EUR");
-        assertThat(budget.value().amount()).isEqualByComparingTo("12.5");
+        assertThat(budget.value().amount()).isEqualByComparingTo("12500");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "under €1,500 | 1500 | EUR",
+            "budget de 200,000 VND | 200000 | VND",
+            "moins de 150,000 vnd | 150000 | VND",
+            "budget de 12,500 EUR | 12500 | EUR",
+            "budget de 15,5 EUR | 15.5 | EUR",
+            "budget de 12,50 € | 12.50 | EUR",
+            "budget de 15,000 JPY | 15000 | JPY",
+            "budget de 15,000 KRW | 15000 | KRW"
+    })
+    void budgetDistinguishesThousandsGroupsFromCentAmounts(String text, String amount, String currency) {
+        var history = List.of(new LlmChatMessage("user", "I need an eSIM for Japan for 7 days."));
+        var parsed = new ProductQueryParser().parse(text, history, null);
+        assertThat(parsed.budget()).isNotNull();
+        assertThat(parsed.budget().amount()).isEqualByComparingTo(amount);
+        assertThat(parsed.budget().currencyCode()).isEqualTo(currency);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"vnd", "jpy", "krw"})
+    void fractionalBudgetsForWholeUnitCurrenciesRemainPending(String currency) {
+        var budget = new ProductBudgetInput.State();
+        budget.apply("budget de 12,50 " + currency);
+        assertThat(budget.value()).isNull();
+        assertThat(budget.pending).isTrue();
+
+        var deferred = new ProductBudgetInput.State();
+        deferred.apply("budget de 12,50");
+        deferred.apply(currency);
+        assertThat(deferred.value()).isNull();
+        assertThat(deferred.pending).isTrue();
+    }
+
+    @Test
+    void englishMonthAbbreviationIsNotAFrenchDataUnit() {
+        var data = ProductDataRequirement.parse("3 mo plan for japan");
+        assertThat(data.mentioned()).isFalse();
+        assertThat(data.requirement()).isNull();
+
+        var parsed = new ProductQueryParser().parse("3 mo plan for japan", List.of(), null);
+        assertThat(parsed.data()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "Je voudrais un forfait de 3 Go pour le Japon. | 3072 | TOTAL",
+            "Je voudrais 500 Mo par jour pour mon voyage. | 500 | DAILY",
+            "I need a 3 GB plan for Japan. | 3072 | TOTAL"
+    })
+    void dataUnitsRespectTheQuestionLanguage(String text, String amount, ProductFacts.DataAllowance.Period period) {
+        var data = ProductDataRequirement.parse(text);
+        assertThat(data.requirement()).isNotNull();
+        assertThat(data.requirement().minimumMb()).isEqualByComparingTo(amount);
+        assertThat(data.requirement().period()).isEqualTo(period);
     }
 
     @Test

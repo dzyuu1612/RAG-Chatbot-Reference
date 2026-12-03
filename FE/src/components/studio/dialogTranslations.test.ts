@@ -70,6 +70,24 @@ describe('Dialog language dictionaries', () => {
     expect(dialogReply(original, 'zh-CN')).toEqual({});
   });
 
+  it('uses the French alias only when the canonical translation is absent', () => {
+    const fr = { responseText: 'Bonjour', missingEntityPrompt: 'Quel appareil ?' };
+    const locales = ['en', 'ja', 'ko', 'zh-CN', 'de', 'es', 'pt', 'it', 'id', 'fil', 'ms', 'th', 'ar', 'ru', 'nl'];
+    const otherTranslations = Object.fromEntries(locales.map(code => [code, { responseText: code }]));
+    const original = { ...node, translations: { ...otherTranslations, fr } };
+    expect(dialogReply(original, 'fr-FR')).toEqual(fr);
+
+    const patch = patchDialogReply(original, 'fr-FR', { responseText: '' });
+    const updated = { ...original, ...patch };
+    const canonical = { ...fr, responseText: '' };
+    expect(dialogReply(updated, 'fr-FR')).toEqual(canonical);
+    expect(dialogReply({ ...original, translations: { ...original.translations, 'fr-FR': canonical } }, 'fr-FR'))
+      .toEqual(canonical);
+    expect(updated.translations).toEqual({ ...otherTranslations, 'fr-FR': canonical });
+    expect(Object.keys(updated.translations!).length).toBe(16);
+    expect(original.translations.fr).toEqual(fr);
+  });
+
   it('keeps Chinese translations while synchronizing an edited English legacy field', () => {
     const original = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' } } };
     const edit = patchDialogReply(original, 'en', { responseText: 'Welcome' });

@@ -50,18 +50,17 @@ final class ProductBudgetInput {
                     ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|gbp|cny|jpy|krw|dong)?[.!。 ]*$").matcher(text).matches();
         }
         void apply(String text) {
-            boolean frenchDecimal = FrenchSalesInput.decimalMoney(text);
             text=currencyWords(text);
             if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
             var currencyOnly=CURRENCY.matcher(text.strip());
-            if((pending||amount!=null)&&currencyOnly.matches()){currency=normalizeCurrency(currencyOnly.group(1));pending=amount==null;return;}
+            if((pending||amount!=null)&&currencyOnly.matches()){applyCurrency(normalizeCurrency(currencyOnly.group(1)));return;}
             String value=text.strip();
             var marker=MARKER.matcher(value);
             if(marker.find())value=value.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is|de)\\b|[:：]|は|が|を)?\\s*","");
             else if(amount!=null)value=value.replaceFirst("^(?:increase|raise|change|tang|doi|改为|改為|提高)\\s*(?:it\\s*)?(?:to|len|thanh)?\\s*","");
             var codeOnly=CURRENCY.matcher(value);
-            if(codeOnly.matches()){currency=normalizeCurrency(codeOnly.group(1));pending=amount==null;return;}
+            if(codeOnly.matches()){applyCurrency(normalizeCurrency(codeOnly.group(1)));return;}
             // Scan the money clause, never quantity/duration numbers elsewhere in the request.
             if(Pattern.compile("\\d\\s*[-~–〜]\\s*\\d|(?:^|\\s)-\\s*\\d").matcher(value).find()){amount=null;pending=true;return;}
             var scan=MONEY.matcher(value);List<int[]> candidates=new ArrayList<>();List<int[]> explicit=new ArrayList<>();
@@ -85,16 +84,24 @@ final class ProductBudgetInput {
             if("dong".equals(code)||"đ".equals(code))code="vnd";
             try {
                 String number=matcher.group(2);
-                if(frenchDecimal && number.matches("\\d+,\\d+"))number=number.replace(',','.');
-                else if(number.matches("\\d{1,3}(,\\d{3})+(\\.\\d{1,4})?"))number=number.replace(",","");
-                else if(number.matches("\\d{1,3}(\\.\\d{3})+(,\\d{1,4})?"))number=number.replace(".","").replace(',','.');
-                else number=number.replace(',','.');
+                if(number.matches("\\d{1,3}(,\\d{3})+(\\.\\d{1,4})?"))number=number.replace(",","");
+                else if(number.matches("\\d{1,3}(\\.\\d{3})+(,\\d{1,2})?"))number=number.replace(".","").replace(',','.');
+                else if(number.matches("\\d+,\\d{1,2}"))number=number.replace(',','.');
+                else if(number.indexOf(',')>=0)throw new NumberFormatException();
                 amount=new BigDecimal(number);
                 String multiplier=matcher.group(3);
                 if(multiplier!=null)amount=amount.multiply(BigDecimal.valueOf(Set.of("trieu","million").contains(multiplier)?1_000_000:"만".equals(multiplier)?10000:1000));
                 if(amount.signum()<0||amount.precision()>30)throw new NumberFormatException();
             }catch(NumberFormatException invalid){amount=null;}
-            currency=code!=null&&code.matches("vnd|usd|eur|gbp|cny|jpy|krw")&&(prefix==null||prefix.equals(code)) ? code.toUpperCase(Locale.ROOT) : null;
+            applyCurrency(prefix==null||prefix.equals(code) ? normalizeCurrency(code) : null);
+        }
+
+        private void applyCurrency(String code) {
+            currency=code;
+            if(amount!=null&&amount.stripTrailingZeros().scale()>0
+                    &&("VND".equals(code)||"JPY".equals(code)||"KRW".equals(code))) {
+                amount=null;
+            }
             pending=amount==null||currency==null;
         }
     }

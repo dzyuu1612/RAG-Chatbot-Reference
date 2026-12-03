@@ -209,11 +209,12 @@ public class BilingualReplyService {
     }
 
     public static String localizedError(String code, String original, String languageCode) {
-        if ("fr-FR".equals(languageCode)) return localizedMessage(Locale.FRENCH, localizedErrorKey(code));
-        if ("ja-JP".equals(ReplyLanguages.canonical(languageCode))) return japanese(localizedErrorKey(code));
+        String canonical = ReplyLanguages.canonical(languageCode);
+        if ("fr-FR".equals(canonical)) return localizedMessage(Locale.FRENCH, localizedErrorKey(code));
+        if ("ja-JP".equals(canonical)) return japanese(localizedErrorKey(code));
         if ("en".equals(languageCode)) return englishError(code, original);
         if ("zh-CN".equals(languageCode)) return CHINESE_ERRORS.getOrDefault(code, original);
-        if ("ko-KR".equals(ReplyLanguages.canonical(languageCode))) return KOREAN_ERRORS.getOrDefault(code,
+        if ("ko-KR".equals(canonical)) return KOREAN_ERRORS.getOrDefault(code,
                 "요청을 처리하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.");
         return VIETNAMESE_ERRORS.getOrDefault(code, original);
     }

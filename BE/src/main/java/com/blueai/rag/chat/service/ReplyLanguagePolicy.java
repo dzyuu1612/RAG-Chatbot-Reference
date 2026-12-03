@@ -90,6 +90,7 @@ public final class ReplyLanguagePolicy {
 
     public static State resolve(String message, State previous, List<LlmChatMessage> history) {
         State state = previous;
+        if (state != null && "fr-FR".equals(state.code()) && !ReplyLanguages.frenchEnabled()) state = null;
         if (state == null) {
             for (LlmChatMessage item : history) {
                 if ("user".equals(item.role())) state = next(item.content(), state);
@@ -105,7 +106,8 @@ public final class ReplyLanguagePolicy {
         if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文)(?: please)?")) return new State("zh-CN", true);
         if (ReplyLanguages.koreanEnabled() && text.matches("(?:korean|tieng han|한국어|한국말)(?: please)?")) return new State("ko-KR", true);
         if (ReplyLanguages.japaneseEnabled() && text.matches("(?:japanese|tieng nhat|日本語)(?: please)?")) return new State("ja-JP", true);
-        if (isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
+        boolean frenchEnabled = ReplyLanguages.frenchEnabled();
+        if (frenchEnabled && isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
             return new State("fr-FR", true);
         }
         // Only direct requests at a clause boundary change the persistent preference.
@@ -115,7 +117,7 @@ public final class ReplyLanguagePolicy {
             if (clause.stripLeading().matches("^[\"'`“‘「『《].*")) continue;
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
-            if (FRENCH_REQUEST.matcher(command).lookingAt()) preference = "fr-FR";
+            if (frenchEnabled && FRENCH_REQUEST.matcher(command).lookingAt()) preference = "fr-FR";
             var frenchOther = FRENCH_OTHER_REQUEST.matcher(command);
             if (frenchOther.find()) {
                 preference = switch (frenchOther.group(1)) {
@@ -228,8 +230,9 @@ public final class ReplyLanguagePolicy {
         long english = tokens.stream().filter(ENGLISH::contains).count();
         long vietnamese = tokens.stream().filter(VIETNAMESE::contains).count();
         boolean accents = message != null && !normalizeAccents(message).equals(message.toLowerCase(Locale.ROOT));
-        if (french >= 2 && french > english && french > vietnamese) return "fr-FR";
-        if (Set.of("bonjour", "bonsoir", "salut").contains(normalized)) return "fr-FR";
+        String frenchCode = ReplyLanguages.frenchEnabled() ? "fr-FR" : null;
+        if (french >= 2 && french > english && french > vietnamese) return frenchCode;
+        if (Set.of("bonjour", "bonsoir", "salut").contains(normalized)) return frenchCode;
         if (accents && vietnamese > 0) return "vi";
         if (english >= 2 && english > vietnamese) return "en";
         if (vietnamese == 0 && tokens.stream().anyMatch(Set.of("install", "setup", "activate", "refund", "help")::contains)) return "en";
@@ -241,7 +244,7 @@ public final class ReplyLanguagePolicy {
         // Preserve well-tested VI/EN cues above; the shared statistical detector
         // covers new vocabulary without growing a separate word list per locale.
         if (tokens.size() < 3 || sample.matches("(?i).*\\b(?:iphone|samsung|pixel|esim)\\b.*") && tokens.size() < 4) return null;
-        return LocalLanguageDetector.isFrench(sample) ? "fr-FR" : LocalLanguageDetector.detect(sample);
+        return LocalLanguageDetector.isFrench(sample) ? frenchCode : LocalLanguageDetector.detect(sample);
     }
 
     public static String instruction(State state) {

@@ -16,9 +16,6 @@ final class FrenchSalesInput {
                     + "|une))\\h*(jours?|semaines?|mois)\\b");
     private static final Pattern GROUPED_MONEY = Pattern.compile(
             "(?<![\\d.,])\\d{1,3}(?:\\h\\d{3})+(?:,\\d+)?(?=\\h*(?:€|eur\\b|euros?\\b|usd\\b|vnd\\b|gbp\\b|jpy\\b|krw\\b|cny\\b))");
-    private static final Pattern FRENCH_MONEY = Pattern.compile(
-            "€|\\beuros?\\b|\\bbudget\\s+(?:de|d['’])|\\b(?:moins de|au maximum|pas plus de)\\b"
-                    + "|\\d{1,3}\\h\\d{3},\\d+\\h*(?:eur|vnd|usd|gbp|jpy|cny|krw)\\b");
 
     private FrenchSalesInput() { }
 
@@ -41,9 +38,5 @@ final class FrenchSalesInput {
         var grouped = GROUPED_MONEY.matcher(text);
         return grouped.replaceAll(match -> Matcher.quoteReplacement(match.group().replaceAll("\\h", "")))
                 .replaceAll("\\beuros?\\b", "eur").replace("€", " eur ");
-    }
-
-    static boolean decimalMoney(String text) {
-        return FRENCH_MONEY.matcher(ProductCatalogService.normalize(text)).find();
     }
 }
