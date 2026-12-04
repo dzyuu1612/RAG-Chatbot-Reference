@@ -1,0 +1,153 @@
+package com.blueai.service.hubcore;
+
+import com.blueai.config.auth.ApiException;
+import com.blueai.config.hubcore.HubCoreProperties;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.mock.env.MockEnvironment;
+
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class HubCoreClientServiceTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private HttpServer localServer;
+    private int port;
+
+    @BeforeEach
+    void startServer() throws Exception {
+        localServer = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        port = localServer.getAddress().getPort();
+    }
+
+    @AfterEach
+    void stopServer() {
+        if (localServer != null) {
+            localServer.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "http://169.254.169.254",
+            "https://169.254.169.254",
+            "https://10.0.0.12",
+            "https://172.16.5.4",
+            "https://192.168.1.10",
+            "https://100.64.1.1",
+            "https://0.0.0.0",
+            "https://metadata.google.internal",
+            "https://hubcore.internal",
+            "https://[::ffff:169.254.169.254]",
+            "https://[fe80::1]",
+            "https://[fc00::1]",
+            "http://hubcore.partner.example",
+            "https://admin:secret@hubcore.partner.example"
+    })
+    void blocksPrivateMetadataAndUnsafeUrlsAgainstSsrf(String unsafeUrl) {
+        HubCoreProperties props = new HubCoreProperties();
+        props.setAllowLoopbackInDev(true);
+        HubCoreClientService client = new HubCoreClientService(props, objectMapper);
+
+        assertThatThrownBy(() -> client.validateConfigUrl(unsafeUrl))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> client.buildAndValidateTargetUri(unsafeUrl, "/api/v1/context", "test", List.of()))
+                .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void blocksDnsResolvedPrivateIpAndDisallowsLoopbackInProd() {
+        HubCoreProperties devProps = new HubCoreProperties();
+        devProps.setAllowLoopbackInDev(true);
+        HubCoreClientService dnsRebindClient = new HubCoreClientService(devProps, objectMapper) {
+            @Override
+            protected InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+                return new InetAddress[]{InetAddress.getByAddress(host, new byte[]{(byte) 169, (byte) 254, (byte) 169, (byte) 254})};
+            }
+        };
+
+        assertThatThrownBy(() -> dnsRebindClient.fetch(
+                "https://evil-rebind.example.com", "/api/v1/context", "X-Api-Key", "k", null, List.of(), 2000))
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getCode()).isEqualTo("HUBCORE_SSRF_BLOCKED"));
+
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        HubCoreClientService prodClient = new HubCoreClientService(devProps, objectMapper, prodEnv);
+        assertThat(prodClient.isLoopbackAllowed()).isFalse();
+        assertThatThrownBy(() -> prodClient.validateConfigUrl("http://127.0.0.1:" + port))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> prodClient.validateConfigUrl("https://127.0.0.1:" + port))
+                .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void sendsConfiguredAuthHeaderQueryScopesAndBlocksRedirectsAndOversizedBodies() {
+        AtomicReference<String> receivedAuth = new AtomicReference<>();
+        AtomicReference<String> receivedQuery = new AtomicReference<>();
+
+        localServer.createContext("/api/v1/context", exchange -> {
+            receivedAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            receivedQuery.set(exchange.getRequestURI().getRawQuery());
+            byte[] response = "[{\"sku\":\"HC-1\",\"price\":120000}]".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(response);
+            }
+        });
+
+        localServer.createContext("/api/v1/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "http://169.254.169.254/latest/meta-data");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+
+        localServer.createContext("/api/v1/oversized", exchange -> {
+            byte[] oversized = new byte[HubCoreClientService.MAX_RESPONSE_BYTES + 1024];
+            java.util.Arrays.fill(oversized, (byte) 'a');
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, oversized.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(oversized);
+            }
+        });
+        localServer.start();
+
+        HubCoreProperties props = new HubCoreProperties();
+        props.setAllowLoopbackInDev(true);
+        HubCoreClientService client = new HubCoreClientService(props, objectMapper);
+        String baseUrl = "http://127.0.0.1:" + port;
+
+        var ok = client.fetch(baseUrl, "/api/v1/context", "Authorization", "hc_token_123",
+                "esim japan", List.of("products", "pricing"), 3000);
+        assertThat(ok.reachable()).isTrue();
+        assertThat(ok.statusCode()).isEqualTo(200);
+        assertThat(receivedAuth.get()).isEqualTo("Bearer hc_token_123");
+        assertThat(receivedQuery.get()).contains("q=esim%20japan").contains("scopes=products,pricing");
+
+        var redirected = client.fetch(baseUrl, "/api/v1/redirect", "X-Api-Key", "hc_token_123",
+                null, List.of(), 3000);
+        assertThat(redirected.reachable()).isFalse();
+        assertThat(redirected.statusCode()).isEqualTo(302);
+
+        var oversized = client.fetch(baseUrl, "/api/v1/oversized", "apiKey", "hc_token_123",
+                null, List.of(), 3000);
+        assertThat(oversized.reachable()).isFalse();
+        assertThat(oversized.statusCode()).isEqualTo(413);
+    }
+}

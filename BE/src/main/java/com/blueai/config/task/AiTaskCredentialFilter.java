@@ -32,7 +32,10 @@ public class AiTaskCredentialFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(request.getContextPath() + "/api/v1/ai/tasks");
+        String uri = request.getRequestURI();
+        String ctx = request.getContextPath();
+        return !uri.startsWith(ctx + "/api/v1/ai/tasks")
+                && !uri.equals(ctx + "/api/v1/published/chat");
     }
 
     @Override
@@ -52,7 +55,10 @@ public class AiTaskCredentialFilter extends OncePerRequestFilter {
         if (clients.isEmpty()) {
             var keys = publishedApi.authenticate(hash);
             if (!keys.isEmpty()) {
-                if (!request.getRequestURI().equals(request.getContextPath()+"/api/v1/ai/tasks/chat")) {
+                String expectedTasksChat = request.getContextPath() + "/api/v1/ai/tasks/chat";
+                String expectedPublishedChat = request.getContextPath() + "/api/v1/published/chat";
+                if (!request.getRequestURI().equals(expectedTasksChat)
+                        && !request.getRequestURI().equals(expectedPublishedChat)) {
                     response.setStatus(403);
                     response.setContentType("application/json");
                     response.getWriter().write("{\"error\":{\"code\":\"API_KEY_SCOPE_DENIED\",\"message\":\"Use this key with the published bot chat endpoint.\"}}");
