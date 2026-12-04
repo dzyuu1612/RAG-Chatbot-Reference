@@ -176,7 +176,13 @@ describe('customerApi model transport', () => {
         },
         rawApiKey: 'bc_live_98xy_secret_once',
       })
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        embedPublicKey: 'emb_pub_999',
+        externalId: 'CUS-501',
+        viewerToken: 'vtok1.payload.sig',
+        expiresAt: '2026-12-04T09:05:00Z',
+      });
 
     const api = createCustomerApi({ authorizedRequest } as unknown as BlueAiHttpClient);
 
@@ -202,6 +208,13 @@ describe('customerApi model transport', () => {
     await api.deleteIngestionKey('key/2');
     expect(authorizedRequest).toHaveBeenNthCalledWith(3, '/api/v1/customers/keys/key%2F2', {
       method: 'DELETE',
+    });
+
+    const minted = await api.createViewerToken('key/1', { externalId: 'CUS-501', ttlSeconds: 300 });
+    expect(minted.viewerToken).toBe('vtok1.payload.sig');
+    expect(authorizedRequest).toHaveBeenNthCalledWith(4, '/api/v1/customers/keys/key%2F1/viewer-token', {
+      method: 'POST',
+      body: JSON.stringify({ externalId: 'CUS-501', ttlSeconds: 300 }),
     });
   });
 });
@@ -240,16 +253,20 @@ describe('customer domain helpers & snippet generators', () => {
       embedPublicKey: 'emb_profile_1',
       mode: 'profile',
       externalId: 'CUS-777',
-      apiToken: 'tok_secret_1',
+      viewerToken: 'vtok1.scoped_token_1',
     });
     expect(profileSnippet).toContain('data-mode="profile"');
     expect(profileSnippet).toContain('data-external-id="CUS-777"');
-    expect(profileSnippet).toContain('data-api-token="tok_secret_1"');
+    expect(profileSnippet).toContain('data-viewer-token="vtok1.scoped_token_1"');
+    expect(profileSnippet).not.toContain('data-api-token');
 
     const curls = buildExternalCustomerApiExamples('https://app.blueai.vn/', 'ck_live_demo');
     expect(curls.upsertSingleCurl).toContain('POST "https://app.blueai.vn/api/v1/external/customers"');
     expect(curls.upsertBatchCurl).toContain('POST "https://app.blueai.vn/api/v1/external/customers/batch"');
     expect(curls.getByExternalIdCurl).toContain('GET "https://app.blueai.vn/api/v1/external/customers/CRM-88421"');
+    expect(curls.mintViewerTokenCurl).toContain(
+      'POST "https://app.blueai.vn/api/v1/external/customers/CRM-88421/viewer-token"',
+    );
     expect(curls.upsertSingleCurl).toContain('X-Customer-Api-Key: ck_live_demo');
 
     expect(isSafeHttpUrl('https://partner.vn/page')).toBe(true);

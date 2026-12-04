@@ -52,26 +52,39 @@ public class CustomerSecurityConfiguration {
     }
 
     private CorsConfigurationSource customerPublicCorsConfigurationSource() {
-        CorsConfiguration cors = new CorsConfiguration();
-        cors.setAllowedOriginPatterns(List.of("*"));
-        cors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
-        cors.setAllowedHeaders(List.of(
+        CorsConfiguration embedCors = new CorsConfiguration();
+        embedCors.setAllowedOriginPatterns(List.of("*"));
+        embedCors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        embedCors.setAllowedHeaders(List.of(
                 "Content-Type",
-                "Authorization",
-                "X-Customer-Api-Key",
-                "X-Api-Token",
-                "X-Embed-Api-Token",
+                "Accept",
+                "X-Embed-Viewer-Token",
                 "X-Request-ID",
                 "X-Source-Url"
         ));
-        cors.setExposedHeaders(List.of("X-Request-ID", "Retry-After"));
-        cors.setAllowCredentials(false);
-        cors.setMaxAge(3600L);
+        embedCors.setExposedHeaders(List.of("X-Request-ID", "Retry-After"));
+        embedCors.setAllowCredentials(false);
+        embedCors.setMaxAge(3600L);
+
+        CorsConfiguration externalCors = new CorsConfiguration();
+        externalCors.setAllowedOriginPatterns(List.of("*"));
+        externalCors.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+        externalCors.setAllowedHeaders(List.of(
+                "Content-Type",
+                "Accept",
+                "Authorization",
+                "X-Customer-Api-Key",
+                "X-Request-ID",
+                "X-Source-Url"
+        ));
+        externalCors.setExposedHeaders(List.of("X-Request-ID", "Retry-After"));
+        externalCors.setAllowCredentials(false);
+        externalCors.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-        source.registerCorsConfiguration("/api/v1/embed/customers/**", cors);
-        source.registerCorsConfiguration("/api/v1/external/customers/**", cors);
-        source.registerCorsConfiguration("/customer-embed.js", cors);
+        source.registerCorsConfiguration("/api/v1/embed/customers/**", embedCors);
+        source.registerCorsConfiguration("/api/v1/external/customers/**", externalCors);
+        source.registerCorsConfiguration("/customer-embed.js", embedCors);
         return source;
     }
 }

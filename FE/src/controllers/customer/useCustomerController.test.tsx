@@ -93,6 +93,12 @@ function makeMockApi(): CustomerApi {
       rawApiKey: 'ck_live_xy99_one_time_secret',
     })),
     deleteIngestionKey: vi.fn().mockResolvedValue(undefined),
+    createViewerToken: vi.fn().mockImplementation(async (_keyId, payload) => ({
+      embedPublicKey: 'emb_pub_1',
+      externalId: payload.externalId,
+      viewerToken: `vtok1.${payload.externalId}.hmac`,
+      expiresAt: '2026-12-04T09:05:00Z',
+    })),
   };
 }
 
@@ -216,6 +222,12 @@ describe('useCustomerController', () => {
       latest.dismissCreatedKeyBanner();
     });
     expect(latest.newlyCreatedKey).toBeNull();
+
+    await act(async () => {
+      await latest.createViewerToken('k1', { externalId: 'CUS-888', ttlSeconds: 300 });
+    });
+    expect(api.createViewerToken).toHaveBeenCalledWith('k1', { externalId: 'CUS-888', ttlSeconds: 300 });
+    expect(latest.mintedViewerToken?.viewerToken).toBe('vtok1.CUS-888.hmac');
 
     await act(async () => {
       await latest.revokeIngestionKey('k2');

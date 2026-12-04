@@ -3,6 +3,7 @@ import { BlueAiHttpClient } from '../api/httpClient';
 import type {
   CreateCustomerIngestionKeyRequest,
   CreateCustomerIngestionKeyResponse,
+  CreateCustomerViewerTokenRequest,
   CustomerDetailView,
   CustomerIngestionKeyView,
   CustomerInteractionView,
@@ -10,6 +11,7 @@ import type {
   CustomerPageView,
   CustomerStatsView,
   CustomerView,
+  CustomerViewerTokenResponse,
   UpsertCustomerRequest,
 } from './customerTypes';
 
@@ -108,6 +110,19 @@ export function createCustomerApi(
       await client.authorizedRequest<void>(`/api/v1/customers/keys/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
+    },
+
+    async createViewerToken(
+      keyId: string,
+      payload: CreateCustomerViewerTokenRequest,
+    ): Promise<CustomerViewerTokenResponse> {
+      return client.authorizedRequest<CustomerViewerTokenResponse>(
+        `/api/v1/customers/keys/${encodeURIComponent(keyId)}/viewer-token`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      );
     },
   };
 }

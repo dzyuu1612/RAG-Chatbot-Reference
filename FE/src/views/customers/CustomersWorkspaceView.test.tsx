@@ -15,6 +15,7 @@ vi.mock('../../models/store/useAppStore', () => ({ useAppStore: vi.fn() }));
 vi.mock('../../controllers/auth/AuthContext', () => ({ useAuth: vi.fn() }));
 
 const embedWidgetSource = readFileSync(resolve('public/customer-embed.js'), 'utf8');
+const chatWidgetSource = readFileSync(resolve('public/widget.js'), 'utf8');
 
 function makeCustomer(id: string, overrides: Partial<CustomerView> = {}): CustomerView {
   return {
@@ -130,6 +131,12 @@ function makeMockCustomerApi(): CustomerApi {
       rawApiKey: 'ck_live_9900_super_secret_once',
     })),
     deleteIngestionKey: vi.fn().mockResolvedValue(undefined),
+    createViewerToken: vi.fn().mockImplementation(async (_keyId, payload) => ({
+      embedPublicKey: 'emb_b2b_public_01',
+      externalId: payload.externalId,
+      viewerToken: `vtok1.${payload.externalId}.signed_hmac`,
+      expiresAt: '2026-12-04T12:05:00Z',
+    })),
   };
 }
 
@@ -178,13 +185,13 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-afterEach(async () => {
-  await act(async () => root.unmount());
-  host.remove();
-  document.querySelectorAll('[data-blueai-customer-embed]').forEach(node => node.remove());
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    document.querySelectorAll('[data-blueai-customer-embed], [data-blueai-widget]').forEach(node => node.remove());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
 describe('CustomersWorkspaceView & Sidebar navigation', () => {
   it('renders Khách hàng item in SidebarRail and switches activeRole to customers', async () => {
@@ -290,7 +297,7 @@ describe('CustomersWorkspaceView & Sidebar navigation', () => {
     const snippetEl = host.querySelector('[data-testid="embed-snippet-code"]')!;
     expect(snippetEl.textContent).toContain('data-mode="capture"');
 
-    // Switch snippet mode to profile
+    // Switch snippet mode to profile -> uses data-viewer-token, never data-api-token
     const profileModeBtn = Array.from(host.querySelectorAll('button')).find(b =>
       b.textContent?.includes('2. Thẻ Hồ sơ Khách hàng (profile)'),
     )!;
@@ -299,7 +306,24 @@ describe('CustomersWorkspaceView & Sidebar navigation', () => {
     });
     expect(snippetEl.textContent).toContain('data-mode="profile"');
     expect(snippetEl.textContent).toContain('data-external-id="CUS-1001"');
-    expect(snippetEl.textContent).toContain('data-api-token=');
+    expect(snippetEl.textContent).toContain('data-viewer-token=');
+    expect(snippetEl.textContent).not.toContain('data-api-token');
+
+    // Interactive 5-minute Viewer Token generator calls POST /api/v1/customers/keys/{keyId}/viewer-token
+    const mintBtn = Array.from(host.querySelectorAll('button')).find(b =>
+      b.textContent?.includes('Tạo Viewer Token ngắn hạn (5 phút)'),
+    )!;
+    expect(mintBtn).toBeDefined();
+    await act(async () => {
+      mintBtn.click();
+    });
+    await flush();
+
+    expect(api.createViewerToken).toHaveBeenCalledWith('key-1', {
+      externalId: 'CUS-1001',
+      ttlSeconds: 300,
+    });
+    expect(snippetEl.textContent).toContain('data-viewer-token="vtok1.CUS-1001.signed_hmac"');
 
     // Create a new ingestion key and verify one-time rawApiKey banner
     const keyNameInput = host.querySelector<HTMLInputElement>(
@@ -324,21 +348,24 @@ describe('CustomersWorkspaceView & Sidebar navigation', () => {
       'ck_live_9900_super_secret_once',
     );
 
-    // Verify all 3 external REST API endpoints are documented with X-Customer-Api-Key
+    // Verify all 4 external REST API endpoints (including partner backend viewer-token minting) are documented
     expect(host.textContent).toContain('/api/v1/external/customers');
     expect(host.textContent).toContain('/api/v1/external/customers/batch');
     expect(host.textContent).toContain('/api/v1/external/customers/{externalId}');
+    expect(host.textContent).toContain('/api/v1/external/customers/{externalId}/viewer-token');
     expect(host.textContent).toContain('X-Customer-Api-Key');
   });
 });
 
-describe('FE/public/customer-embed.js standalone Shadow-DOM widget', () => {
-  it('submits lead capture form to /api/v1/embed/customers/{key}/collect in capture mode', async () => {
+describe('FE/public/customer-embed.js & FE/public/widget.js security hardening', () => {
+  it('submits lead capture form with NO token headers even if legacy attributes are present', async () => {
     const script = document.createElement('script');
     script.dataset.embedKey = 'emb_capture_test';
     script.dataset.mode = 'capture';
     script.dataset.apiBase = 'https://blueai.example.test';
     script.dataset.primaryColor = '#0f766e';
+    script.dataset.apiToken = 'bai_cust_legacy_should_never_be_sent';
+    script.dataset.viewerToken = 'vtok1.should_not_send_on_capture';
     vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script);
 
     const fetchMock = vi.fn().mockResolvedValue(
@@ -363,6 +390,7 @@ describe('FE/public/customer-embed.js standalone Shadow-DOM widget', () => {
     const [calledUrl, calledInit] = fetchMock.mock.calls[0];
     expect(calledUrl).toBe('https://blueai.example.test/api/v1/embed/customers/emb_capture_test/collect');
     expect(calledInit.method).toBe('POST');
+    expect(calledInit.headers).toEqual({ 'Content-Type': 'application/json' });
     expect(JSON.parse(calledInit.body)).toMatchObject({
       fullName: 'Đặng Quốc Khánh',
       email: 'khanh.dang@partner.vn',
@@ -372,12 +400,13 @@ describe('FE/public/customer-embed.js standalone Shadow-DOM widget', () => {
     );
   });
 
-  it('loads customer profile in profile mode with token header and neutralizes untrusted XSS strings via textContent', async () => {
+  it('loads customer profile in profile mode with X-Embed-Viewer-Token header only and neutralizes untrusted XSS strings', async () => {
     const script = document.createElement('script');
     script.dataset.embedKey = 'emb_profile_test';
     script.dataset.mode = 'profile';
     script.dataset.externalId = 'CUS-XSS-99';
-    script.dataset.apiToken = 'secret_embed_token_123';
+    script.dataset.viewerToken = 'vtok1.scoped_payload.hmac_sig';
+    script.dataset.apiToken = 'bai_cust_legacy_ignored';
     script.dataset.apiBase = 'https://blueai.example.test';
     vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script);
 
@@ -412,11 +441,38 @@ describe('FE/public/customer-embed.js standalone Shadow-DOM widget', () => {
     expect(calledUrl).toBe(
       'https://blueai.example.test/api/v1/embed/customers/emb_profile_test/profile?externalId=CUS-XSS-99',
     );
-    expect(calledInit.headers['X-Customer-Api-Key']).toBe('secret_embed_token_123');
+    expect(calledInit.headers['X-Embed-Viewer-Token']).toBe('vtok1.scoped_payload.hmac_sig');
+    expect(calledInit.headers['X-Customer-Api-Key']).toBeUndefined();
+    expect(calledInit.headers['Authorization']).toBeUndefined();
 
     // Verify XSS string is rendered strictly as literal text, with zero injected <img> or <script> tags
     expect(shadow.textContent).toContain(xssPayload);
     expect(shadow.querySelector('img')).toBeNull();
     expect(shadow.querySelector('script')).toBeNull();
+  });
+
+  it('rejects CSS-injection primaryColor in FE/public/widget.js while allowing valid hex colors', () => {
+    const maliciousScript = document.createElement('script');
+    maliciousScript.dataset.botKey = 'bot-css-injection-test';
+    maliciousScript.dataset.primaryColor = '#ff0000; } .panel { display: flex; background: url(https://evil.example/leak)';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(maliciousScript);
+
+    new Function(chatWidgetSource)();
+
+    const maliciousMount = document.querySelector<HTMLElement>('[data-blueai-widget="bot-css-injection-test"]')!;
+    const maliciousCss = maliciousMount.shadowRoot!.querySelector('style')!.textContent!;
+    expect(maliciousCss).toContain('--blueai-primary: #1e4fd8;');
+    expect(maliciousCss).not.toContain('evil.example');
+
+    const validScript = document.createElement('script');
+    validScript.dataset.botKey = 'bot-valid-hex-test';
+    validScript.dataset.primaryColor = '#0f766e';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(validScript);
+
+    new Function(chatWidgetSource)();
+
+    const validMount = document.querySelector<HTMLElement>('[data-blueai-widget="bot-valid-hex-test"]')!;
+    const validCss = validMount.shadowRoot!.querySelector('style')!.textContent!;
+    expect(validCss).toContain('--blueai-primary: #0f766e;');
   });
 });

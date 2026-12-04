@@ -13,7 +13,21 @@ import java.util.Locale;
 public class CustomerOriginValidator {
 
     public void verifyOriginAllowed(String allowedOriginsConfig, String originHeader) {
-        if (!isOriginAllowed(allowedOriginsConfig, originHeader)) {
+        verifyEmbedOriginAllowed(allowedOriginsConfig, originHeader);
+    }
+
+    public void verifyEmbedOriginAllowed(String allowedOriginsConfig, String originHeader) {
+        if (!isEmbedOriginAllowed(allowedOriginsConfig, originHeader)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "ORIGIN_NOT_ALLOWED",
+                    "Request origin is not permitted for this customer key."
+            );
+        }
+    }
+
+    public void verifyExternalOriginAllowed(String allowedOriginsConfig, String originHeader) {
+        if (!isExternalOriginAllowed(allowedOriginsConfig, originHeader)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     "ORIGIN_NOT_ALLOWED",
@@ -23,6 +37,18 @@ public class CustomerOriginValidator {
     }
 
     public boolean isOriginAllowed(String allowedOriginsConfig, String originHeader) {
+        return isEmbedOriginAllowed(allowedOriginsConfig, originHeader);
+    }
+
+    public boolean isEmbedOriginAllowed(String allowedOriginsConfig, String originHeader) {
+        return checkOrigin(allowedOriginsConfig, originHeader, true);
+    }
+
+    public boolean isExternalOriginAllowed(String allowedOriginsConfig, String originHeader) {
+        return checkOrigin(allowedOriginsConfig, originHeader, false);
+    }
+
+    private boolean checkOrigin(String allowedOriginsConfig, String originHeader, boolean requireOriginWhenRestricted) {
         if (allowedOriginsConfig == null || allowedOriginsConfig.isBlank()) {
             return true;
         }
@@ -34,7 +60,10 @@ public class CustomerOriginValidator {
             return true;
         }
         if (originHeader == null || originHeader.isBlank()) {
-            return true;
+            return !requireOriginWhenRestricted;
+        }
+        if ("null".equalsIgnoreCase(originHeader.trim())) {
+            return false;
         }
         String normalizedOrigin = normalizeOrigin(originHeader);
         if (normalizedOrigin == null) {

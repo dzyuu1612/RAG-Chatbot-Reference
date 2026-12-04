@@ -5,7 +5,9 @@ import com.blueai.model.customer.CustomerIngestionKey;
 import com.blueai.repository.customer.CustomerIngestionKeyRepository;
 import com.blueai.view.customer.CreateCustomerIngestionKeyRequest;
 import com.blueai.view.customer.CreateCustomerIngestionKeyResponse;
+import com.blueai.view.customer.CreateCustomerViewerTokenRequest;
 import com.blueai.view.customer.CustomerIngestionKeyView;
+import com.blueai.view.customer.CustomerViewerTokenResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +29,15 @@ public class CustomerKeyService {
     public static final String EMBED_PUBLIC_KEY_PREFIX = "cemb_";
 
     private final CustomerIngestionKeyRepository keyRepository;
+    private final CustomerEmbedViewerTokenService viewerTokenService;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public CustomerKeyService(CustomerIngestionKeyRepository keyRepository) {
+    public CustomerKeyService(
+            CustomerIngestionKeyRepository keyRepository,
+            CustomerEmbedViewerTokenService viewerTokenService
+    ) {
         this.keyRepository = keyRepository;
+        this.viewerTokenService = viewerTokenService;
     }
 
     @Transactional(readOnly = true)
@@ -121,30 +128,46 @@ public class CustomerKeyService {
     }
 
     @Transactional
-    public void verifyEmbedReadToken(CustomerIngestionKey embedKey, String rawToken) {
-        if (!embedKey.isAllowEmbedRead()) {
-            throw new ApiException(
-                    HttpStatus.FORBIDDEN,
-                    "EMBED_READ_DISABLED",
-                    "Profile read mode is disabled for this embed key."
-            );
+    public CustomerViewerTokenResponse mintViewerTokenForOwner(
+            String ownerId,
+            String keyId,
+            CreateCustomerViewerTokenRequest request
+    ) {
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_VIEWER_TOKEN_REQUEST", "Viewer token request body is required.");
         }
-        if (rawToken == null || rawToken.isBlank() || rawToken.length() > 256) {
-            throw new ApiException(
-                    HttpStatus.UNAUTHORIZED,
-                    "EMBED_TOKEN_REQUIRED",
-                    "A valid customer API key or apiToken is required to read embedded customer profiles."
-            );
-        }
-        byte[] candidateHash = sha256Bytes(rawToken.trim());
-        byte[] expectedHash = HexFormat.of().parseHex(embedKey.getKeyHash());
-        if (!MessageDigest.isEqual(expectedHash, candidateHash) || !embedKey.isActive()) {
-            throw new ApiException(
-                    HttpStatus.UNAUTHORIZED,
-                    "INVALID_CUSTOMER_API_KEY",
-                    "The supplied customer API token is invalid."
-            );
-        }
+        CustomerIngestionKey key = keyRepository.findByIdAndOwnerId(keyId, ownerId)
+                .filter(CustomerIngestionKey::isActive)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        "CUSTOMER_KEY_NOT_FOUND",
+                        "Customer ingestion key was not found."
+                ));
+        return viewerTokenService.mintToken(key, request.externalId(), request.ttlSeconds());
+    }
+
+    @Transactional
+    public CustomerViewerTokenResponse mintViewerTokenForPrincipal(
+            String keyId,
+            String ownerId,
+            String externalId,
+            Integer ttlSeconds
+    ) {
+        CustomerIngestionKey key = keyRepository.findByIdAndOwnerId(keyId, ownerId)
+                .filter(CustomerIngestionKey::isActive)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED,
+                        "INVALID_CUSTOMER_API_KEY",
+                        "Customer ingestion key is invalid or inactive."
+                ));
+        CustomerViewerTokenResponse minted = viewerTokenService.mintToken(key, externalId, ttlSeconds);
+        key.markUsed(Instant.now());
+        return minted;
+    }
+
+    @Transactional
+    public void verifyEmbedViewerToken(CustomerIngestionKey embedKey, String externalId, String rawViewerToken) {
+        viewerTokenService.verifyToken(embedKey, externalId, rawViewerToken);
         embedKey.markUsed(Instant.now());
     }
 

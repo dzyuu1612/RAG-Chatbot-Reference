@@ -24,16 +24,23 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 public class CustomerChatCaptureService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CustomerChatCaptureService.class);
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
+    private static final int MAX_CONTEXT_HEADER_BYTES = 16 * 1024;
+    private static final Set<String> UNSIGNED_EXTERNAL_ID_KEYS = Set.of(
+            "externalid", "external_id", "customerid", "customer_id", "userid", "user_id", "id"
+    );
 
     private final CustomerService customerService;
     private final CustomerAttributeExtractorService extractorService;
@@ -103,7 +110,7 @@ public class CustomerChatCaptureService {
 
             customerService.upsertCustomer(new CaptureCommand(
                     ownerId,
-                    extracted.externalId(),
+                    null,
                     extracted.fullName(),
                     extracted.email(),
                     extracted.phone(),
@@ -204,15 +211,29 @@ public class CustomerChatCaptureService {
             return;
         }
 
-        Map<String, Object> customerContext = parseCustomerContext(reqJson, customerContextHeader);
-        String userIdFromPublished = textOrNull(reqJson, "userId");
-        if (hasText(userIdFromPublished) && !customerContext.containsKey("externalId")) {
-            customerContext.put("externalId", userIdFromPublished);
+        CustomerSourceChannel channel = pathWithinApp != null && pathWithinApp.startsWith("/api/v1/runtime/sessions/")
+                ? CustomerSourceChannel.WIDGET_CHAT
+                : CustomerSourceChannel.EXTERNAL_API;
+        String channelField = textOrNull(reqJson, "channel");
+        if ("widget".equalsIgnoreCase(channelField)) {
+            channel = CustomerSourceChannel.WIDGET_CHAT;
         }
+        boolean unauthenticatedWidget = (pathWithinApp != null && pathWithinApp.startsWith("/api/v1/runtime/sessions/"))
+                || (channel == CustomerSourceChannel.WIDGET_CHAT && !(authPrincipal instanceof PublishedApiPrincipal));
 
-        String explicitExternalId = textOrNull(reqJson, "externalId");
-        if (hasText(explicitExternalId)) {
-            customerContext.put("externalId", explicitExternalId);
+        Map<String, Object> customerContext = parseCustomerContext(reqJson, customerContextHeader);
+        if (unauthenticatedWidget) {
+            stripUnsignedExternalIdentityKeys(customerContext);
+        } else {
+            String userIdFromPublished = textOrNull(reqJson, "userId");
+            if (hasText(userIdFromPublished) && !customerContext.containsKey("externalId")) {
+                customerContext.put("externalId", userIdFromPublished);
+            }
+
+            String explicitExternalId = textOrNull(reqJson, "externalId");
+            if (hasText(explicitExternalId)) {
+                customerContext.put("externalId", explicitExternalId);
+            }
         }
 
         String sourceUrl = firstNonBlank(
@@ -225,18 +246,11 @@ public class CustomerChatCaptureService {
 
         String assistantReply = extractAssistantReply(respJson);
         ExtractedCustomerAttributes extracted = extractorService.extract(message, customerContext);
-
-        CustomerSourceChannel channel = pathWithinApp.startsWith("/api/v1/runtime/sessions/")
-                ? CustomerSourceChannel.WIDGET_CHAT
-                : CustomerSourceChannel.EXTERNAL_API;
-        String channelField = textOrNull(reqJson, "channel");
-        if ("widget".equalsIgnoreCase(channelField)) {
-            channel = CustomerSourceChannel.WIDGET_CHAT;
-        }
+        String trustedExternalId = unauthenticatedWidget ? null : extracted.externalId();
 
         customerService.upsertCustomer(new CaptureCommand(
                 ownerId,
-                extracted.externalId(),
+                trustedExternalId,
                 extracted.fullName(),
                 extracted.email(),
                 extracted.phone(),
@@ -258,9 +272,33 @@ public class CustomerChatCaptureService {
         ));
     }
 
+    private static void stripUnsignedExternalIdentityKeys(Map<String, Object> customerContext) {
+        if (customerContext == null || customerContext.isEmpty()) {
+            return;
+        }
+        customerContext.entrySet().removeIf(entry ->
+                entry.getKey() != null && UNSIGNED_EXTERNAL_ID_KEYS.contains(entry.getKey().trim().toLowerCase(Locale.ROOT))
+        );
+        Object nested = customerContext.get("customAttributes");
+        if (nested instanceof Map<?, ?> nestedMap) {
+            Map<String, Object> sanitizedNested = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) {
+                    continue;
+                }
+                String key = entry.getKey().toString().trim();
+                if (!key.isEmpty() && !UNSIGNED_EXTERNAL_ID_KEYS.contains(key.toLowerCase(Locale.ROOT))) {
+                    sanitizedNested.put(key, entry.getValue());
+                }
+            }
+            customerContext.put("customAttributes", sanitizedNested);
+        }
+    }
+
     private Map<String, Object> parseCustomerContext(JsonNode reqJson, String customerContextHeader) {
         Map<String, Object> merged = new LinkedHashMap<>();
-        if (hasText(customerContextHeader)) {
+        if (hasText(customerContextHeader)
+                && customerContextHeader.getBytes(StandardCharsets.UTF_8).length <= MAX_CONTEXT_HEADER_BYTES) {
             try {
                 Map<String, Object> fromHeader = objectMapper.readValue(customerContextHeader, MAP_TYPE);
                 if (fromHeader != null) {
@@ -272,9 +310,12 @@ public class CustomerChatCaptureService {
         }
         if (reqJson != null && reqJson.has("customerContext") && reqJson.get("customerContext").isObject()) {
             try {
-                Map<String, Object> fromBody = objectMapper.convertValue(reqJson.get("customerContext"), MAP_TYPE);
-                if (fromBody != null) {
-                    merged.putAll(fromBody);
+                byte[] ctxBytes = objectMapper.writeValueAsBytes(reqJson.get("customerContext"));
+                if (ctxBytes.length <= MAX_CONTEXT_HEADER_BYTES) {
+                    Map<String, Object> fromBody = objectMapper.readValue(ctxBytes, MAP_TYPE);
+                    if (fromBody != null) {
+                        merged.putAll(fromBody);
+                    }
                 }
             } catch (Exception ignored) {
                 // Ignore malformed optional context

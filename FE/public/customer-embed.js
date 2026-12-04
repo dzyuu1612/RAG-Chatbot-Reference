@@ -12,7 +12,7 @@
   const rawMode = (script.dataset.mode || 'capture').trim().toLowerCase();
   const mode = rawMode === 'profile' ? 'profile' : 'capture';
   const externalId = (script.dataset.externalId || '').trim();
-  const apiToken = (script.dataset.apiToken || '').trim();
+  const viewerToken = (script.dataset.viewerToken || '').trim();
   const rawColor = (script.dataset.primaryColor || '#1e4fd8').trim();
   const primaryColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : '#1e4fd8';
   const customTitle = (script.dataset.title || '').trim();
@@ -342,9 +342,6 @@
 
       try {
         const headers = { 'Content-Type': 'application/json' };
-        if (apiToken) {
-          headers['X-Customer-Api-Key'] = apiToken;
-        }
         const payload = {
           externalId: externalId || undefined,
           fullName: fullName || undefined,
@@ -394,9 +391,8 @@
     const loadProfile = async () => {
       try {
         const headers = { Accept: 'application/json' };
-        if (apiToken) {
-          headers['X-Customer-Api-Key'] = apiToken;
-          headers['Authorization'] = `Bearer ${apiToken}`;
+        if (viewerToken) {
+          headers['X-Embed-Viewer-Token'] = viewerToken;
         }
 
         const response = await fetch(
