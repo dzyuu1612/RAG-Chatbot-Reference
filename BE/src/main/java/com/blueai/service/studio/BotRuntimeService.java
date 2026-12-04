@@ -523,17 +523,21 @@ public class BotRuntimeService {
             if (tier3 == null) {
                 turn = deferredTier1Comparison != null
                         ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
-                        : ragChatService.answerForWidgetTurn(
-                                effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
+                        : withKbReadSessionIfNeeded(effectiveSnapshot, () -> ragChatService.answerForWidgetTurn(
+                                effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState));
             } else {
                 turn = switch (tier3.outcome()) {
                     case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
-                    case CATALOG_CONSULTATION -> ragChatService.answerWidgetProductConsultation(
-                            effectiveSnapshot, trimmedMessage, state.history(), language, tier3);
+                    case CATALOG_CONSULTATION -> withKbReadSessionIfNeeded(
+                            effectiveSnapshot,
+                            () -> ragChatService.answerWidgetProductConsultation(
+                                    effectiveSnapshot, trimmedMessage, state.history(), language, tier3));
                     case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
                             ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
-                            : ragChatService.answerWidgetKbOnly(
-                                    effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
+                            : withKbReadSessionIfNeeded(
+                                    effectiveSnapshot,
+                                    () -> ragChatService.answerWidgetKbOnly(
+                                            effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState));
                 };
             }
             if (hubCoreRuntimeContextService != null
@@ -608,6 +612,13 @@ public class BotRuntimeService {
     ) { }
 
     private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
+
+    private <T> T withKbReadSessionIfNeeded(BotSnapshot snapshot, Supplier<T> action) {
+        if (snapshot == null || snapshot.publicDocumentIds().isEmpty()) {
+            return action.get();
+        }
+        return inReadTransaction(action);
+    }
 
     private <T> T inReadTransaction(Supplier<T> action) {
         if (readTransactionTemplate == null) {

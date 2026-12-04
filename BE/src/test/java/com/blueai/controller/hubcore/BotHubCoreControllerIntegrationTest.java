@@ -6,6 +6,7 @@ import com.blueai.model.auth.UserRole;
 import com.blueai.model.rag.chat.LlmChatMessage;
 import com.blueai.repository.auth.UserRepository;
 import com.blueai.repository.hubcore.BotHubCoreConfigRepository;
+import com.blueai.service.hubcore.HubCoreRuntimeContextService;
 import com.blueai.service.rag.chat.RagCompletionClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,6 +63,7 @@ class BotHubCoreControllerIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private UserRepository userRepository;
     @Autowired private BotHubCoreConfigRepository hubCoreConfigRepository;
+    @Autowired private HubCoreRuntimeContextService hubCoreRuntimeContextService;
     @Autowired private JdbcTemplate jdbcTemplate;
     @MockitoBean private RagCompletionClient completionClient;
 
@@ -152,6 +154,32 @@ class BotHubCoreControllerIntegrationTest {
         if (mockHubCoreServer != null) {
             mockHubCoreServer.stop(0);
         }
+        for (String table : List.of(
+                "studio_bot_api_sessions",
+                "studio_bot_api_keys",
+                "studio_bot_api_settings",
+                "bot_hubcore_configs",
+                "ai_integration_bot_sessions",
+                "ai_integration_bot_grants",
+                "studio_bot_turns",
+                "studio_bot_sessions",
+                "studio_bot_releases",
+                "studio_bot_dialog_nodes",
+                "studio_bot_entity_synonyms",
+                "studio_bot_entity_values",
+                "studio_bot_entities",
+                "studio_bot_intent_examples",
+                "studio_bot_intents",
+                "studio_bots",
+                "customer_interactions",
+                "customers",
+                "customer_ingestion_keys",
+                "password_reset_tokens",
+                "refresh_tokens",
+                "app_users"
+        )) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
     }
 
     @Test
@@ -211,7 +239,7 @@ class BotHubCoreControllerIntegrationTest {
 
         String storedCipher = jdbcTemplate.queryForObject(
                 "SELECT encrypted_api_key FROM bot_hubcore_configs WHERE bot_id = ?", String.class, botId);
-        assertThat(storedCipher).startsWith("v1:").doesNotContain(rawSecret);
+        assertThat(storedCipher).startsWith("enc:v1:").doesNotContain(rawSecret);
 
         // Update without apiKey and clearApiKey=false -> preserves encrypted key
         String updateWithoutKey = """
@@ -468,7 +496,7 @@ class BotHubCoreControllerIntegrationTest {
 
         String systemPrompt = capturedLlmMessages.get().getFirst().content();
         assertThat(systemPrompt)
-                .contains("HC-JP-UNLIMITED", "299000")
+                .contains("HC-JP-UNLIMITED", "299000", "<hubcore_reference_data>", "</hubcore_reference_data>")
                 .doesNotContain("costPrice", "95000", "internalMargin", "hc_internal_secret_do_not_leak", "ORD-HIDDEN-999");
 
         // 5. Published Bot API (/api/v1/published/chat) also injects governed HubCore context

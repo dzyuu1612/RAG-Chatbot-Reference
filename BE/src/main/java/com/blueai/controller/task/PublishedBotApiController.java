@@ -19,13 +19,29 @@ public class PublishedBotApiController {
     public PublishedBotApiController(PublishedBotApiService api) { this.api=api; }
 
     @GetMapping("/api/v1/studio/bots/{botId}/api-key")
-    public ResponseEntity<?> settings(@AuthenticationPrincipal Jwt jwt, @PathVariable String botId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.settings(jwt.getSubject(),botId));
+    public ResponseEntity<?> settings(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String botId,
+            @RequestParam(name = "masked", defaultValue = "false") boolean masked
+    ) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.settings(jwt.getSubject(), botId, masked));
     }
+
+    @GetMapping("/api/v1/bots/{botId}/api-key")
+    public ResponseEntity<?> maskedSettings(@AuthenticationPrincipal Jwt jwt, @PathVariable String botId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.settings(jwt.getSubject(), botId, true));
+    }
+
     @PutMapping("/api/v1/studio/bots/{botId}/api-key-settings")
     public ResponseEntity<?> save(@AuthenticationPrincipal Jwt jwt, @PathVariable String botId, @RequestBody JsonNode body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.saveSettings(jwt.getSubject(),botId,body));
     }
+
+    @PostMapping({"/api/v1/studio/bots/{botId}/api-key/rotate", "/api/v1/bots/{botId}/api-key/rotate"})
+    public ResponseEntity<?> rotate(@AuthenticationPrincipal Jwt jwt, @PathVariable String botId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.rotateApiKey(jwt.getSubject(), botId));
+    }
+
     @PostMapping({"/api/v1/ai/tasks/chat", "/api/v1/published/chat"})
     public Map<String,Object> chat(@AuthenticationPrincipal Object principal, @RequestBody JsonNode body) {
         if (!(principal instanceof PublishedApiPrincipal key)) throw new AiTaskException(

@@ -8,7 +8,11 @@ import com.blueai.model.quota.AiUsageActor;
 import com.blueai.model.rag.chat.LlmChatMessage;
 import com.blueai.model.rag.conversation.AnswerStatus;
 import com.blueai.model.studio.BotSnapshot;
+import com.blueai.repository.auth.RefreshTokenRepository;
 import com.blueai.repository.auth.UserRepository;
+import com.blueai.repository.customer.CustomerInteractionRepository;
+import com.blueai.repository.customer.CustomerRepository;
+import com.blueai.repository.hubcore.BotHubCoreConfigRepository;
 import com.blueai.service.hubcore.HubCoreRuntimeContextService;
 import com.blueai.service.rag.chat.BilingualReplyService;
 import com.blueai.service.rag.chat.GroundedReplyComposer;
@@ -39,6 +43,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -65,6 +70,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BotRuntimeLockCommitTest {
 
     @Autowired private UserRepository userRepository;
+    @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private BotHubCoreConfigRepository botHubCoreConfigRepository;
+    @Autowired private CustomerInteractionRepository customerInteractionRepository;
+    @Autowired private CustomerRepository customerRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private BotRepository botRepository;
     @Autowired private BotReleaseRepository releaseRepository;
     @Autowired private BotSessionRepository sessionRepository;
@@ -89,15 +99,28 @@ class BotRuntimeLockCommitTest {
     @BeforeEach
     @AfterEach
     void cleanDatabase() {
-        turnRepository.deleteAll();
-        sessionRepository.deleteAll();
-        releaseRepository.deleteAll();
-        dialogNodeRepository.deleteAll();
-        entityValueRepository.deleteAll();
-        entityDefinitionRepository.deleteAll();
-        intentRepository.deleteAll();
-        botRepository.deleteAll();
-        userRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM studio_bot_api_sessions");
+        jdbcTemplate.update("DELETE FROM studio_bot_api_keys");
+        jdbcTemplate.update("DELETE FROM studio_bot_api_settings");
+        botHubCoreConfigRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM ai_integration_bot_sessions");
+        jdbcTemplate.update("DELETE FROM ai_integration_bot_grants");
+        turnRepository.deleteAllInBatch();
+        sessionRepository.deleteAllInBatch();
+        releaseRepository.deleteAllInBatch();
+        dialogNodeRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM studio_bot_entity_synonyms");
+        entityValueRepository.deleteAllInBatch();
+        entityDefinitionRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM studio_bot_intent_examples");
+        intentRepository.deleteAllInBatch();
+        customerInteractionRepository.deleteAllInBatch();
+        customerRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM password_reset_tokens");
+        refreshTokenRepository.deleteAllInBatch();
+        botRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
     }
 
     @Test

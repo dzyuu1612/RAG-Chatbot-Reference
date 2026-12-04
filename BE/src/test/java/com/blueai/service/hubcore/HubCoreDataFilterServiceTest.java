@@ -40,7 +40,7 @@ class HubCoreDataFilterServiceTest {
         var result = filterService.filter(
                 payload,
                 List.of(),
-                List.of("sku", "name", "sellingPrice", "costPrice", "password", "supplier"),
+                List.of("sku", "name", "sellingPrice", "costPrice", "password", "supplier.vendorName", "supplier.privateKey", "supplier.costPrice"),
                 List.of("costprice", "internalmargin"),
                 20
         );
@@ -143,5 +143,66 @@ class HubCoreDataFilterServiceTest {
         assertThat(result.totalRawRecords()).isEqualTo(1);
         assertThat(result.returnedRecords()).isEqualTo(1);
         assertThat(result.filteredRecords().getFirst()).containsEntry("sku", "KR-5D");
+    }
+
+    @Test
+    void filtersNestedObjectsAndArraysRecursivelyWithDotPathsAndRedactsUnlistedSubObjects() throws Exception {
+        JsonNode payload = objectMapper.readTree("""
+                {
+                  "items": [
+                    {
+                      "sku": "ESIM-GLOBAL-30D",
+                      "status": "TOP_LEVEL_UNLISTED",
+                      "order": {
+                        "status": "CONFIRMED",
+                        "internalCost": 45000,
+                        "items": [
+                          {"sku": "ADDON-5GB", "warehouseBin": "BIN-9", "token": "hidden-tok"}
+                        ]
+                      },
+                      "customer": {
+                        "tier": "VIP_GOLD",
+                        "nationalId": "001099000123"
+                      },
+                      "wholeSubObject": {
+                        "unlistedSecretA": "alpha",
+                        "unlistedSecretB": "beta"
+                      }
+                    }
+                  ]
+                }
+                """);
+
+        var result = filterService.filter(
+                payload,
+                List.of(),
+                List.of("sku", "order.status", "order.items.sku", "customer.tier", "wholeSubObject"),
+                List.of(),
+                10
+        );
+
+        assertThat(result.returnedRecords()).isEqualTo(1);
+        Map<String, Object> record = result.filteredRecords().getFirst();
+        assertThat(record)
+                .containsOnlyKeys("sku", "order", "customer")
+                .doesNotContainKeys("status", "wholeSubObject");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> order = (Map<String, Object>) record.get("order");
+        assertThat(order).containsOnlyKeys("status", "items");
+        assertThat(order.get("status")).isEqualTo("CONFIRMED");
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> orderItems = (List<Map<String, Object>>) order.get("items");
+        assertThat(orderItems).hasSize(1);
+        assertThat(orderItems.getFirst()).containsOnlyKeys("sku").containsEntry("sku", "ADDON-5GB");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> customer = (Map<String, Object>) record.get("customer");
+        assertThat(customer).containsOnlyKeys("tier").containsEntry("tier", "VIP_GOLD");
+
+        assertThat(result.strippedFields()).contains(
+                "status", "internalCost", "warehouseBin", "token", "nationalId", "wholeSubObject", "unlistedSecretA"
+        );
     }
 }

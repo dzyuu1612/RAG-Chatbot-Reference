@@ -18,6 +18,7 @@ import com.blueai.view.hubcore.UpdateHubCoreConfigRequest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +42,12 @@ public class HubCoreStudioService {
     private final HubCoreClientService clientService;
     private final HubCoreDataFilterService filterService;
     private final ObjectMapper objectMapper;
+    private HubCoreRuntimeContextService runtimeContextService;
+
+    @Autowired(required = false)
+    public void setRuntimeContextService(HubCoreRuntimeContextService runtimeContextService) {
+        this.runtimeContextService = runtimeContextService;
+    }
 
     public HubCoreStudioService(
             UserRepository userRepository,
@@ -128,6 +135,9 @@ public class HubCoreStudioService {
                 timeoutMs
         );
         BotHubCoreConfig saved = configRepository.saveAndFlush(config);
+        if (runtimeContextService != null) {
+            runtimeContextService.invalidateBotState(bot.getId());
+        }
 
         // If the current draftRevision was already published into an immutable BotRelease,
         // advance draftRevision so the next publish creates a fresh release with the updated HubCore policy.

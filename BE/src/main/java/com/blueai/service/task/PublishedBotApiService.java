@@ -29,6 +29,9 @@ import java.util.*;
 
 @Service
 public class PublishedBotApiService {
+
+    public static final String MASKED_KEY_PREFIX = "bai_pub_****";
+
     private final JdbcTemplate jdbc;
     private final BotRepository bots;
     private final UserRepository users;
@@ -54,8 +57,8 @@ public class PublishedBotApiService {
         int limit = draftLimit(bot.getId());
         var rows = jdbc.queryForList("select id from studio_bot_api_keys where bot_id=? for update", bot.getId());
         if (rows.isEmpty()) {
-            String id = UUID.randomUUID().toString(); byte[] bytes = new byte[32]; random.nextBytes(bytes);
-            String key = "blueai_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+            String id = UUID.randomUUID().toString();
+            String key = generateRawApiKey();
             jdbc.update("""
                     insert into studio_bot_api_keys(id,bot_id,credential_hash,credential_cipher,requests_per_minute,published_release_id)
                     values(?,?,?,?,?,?)
@@ -68,14 +71,23 @@ public class PublishedBotApiService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> settings(String actorId, String botId) {
+        return settings(actorId, botId, false);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> settings(String actorId, String botId, boolean maskOnly) {
         requireAdminWorkspaceBot(actorId, botId);
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("requestsPerMinute", draftLimit(botId)); result.put("defaultRequestsPerMinute", defaultLimit);
+        result.put("requestsPerMinute", draftLimit(botId));
+        result.put("defaultRequestsPerMinute", defaultLimit);
         var rows = jdbc.queryForList("select id,credential_cipher,requests_per_minute,published_release_id from studio_bot_api_keys where bot_id=?", botId);
         result.put("published", !rows.isEmpty());
         if (!rows.isEmpty()) {
             var row = rows.getFirst();
-            result.put("apiKey", cipher.decrypt("api-key:"+row.get("id"), (String) row.get("credential_cipher")));
+            String decryptedKey = cipher.decrypt("api-key:"+row.get("id"), (String) row.get("credential_cipher"));
+            String maskedKey = maskApiKey(decryptedKey);
+            result.put("apiKey", maskOnly ? maskedKey : decryptedKey);
+            result.put("apiKeyMasked", maskedKey);
             result.put("publishedRequestsPerMinute", row.get("requests_per_minute"));
             result.put("releaseId", row.get("published_release_id"));
         }
@@ -94,7 +106,61 @@ public class PublishedBotApiService {
         var rows = jdbc.queryForList("select bot_id from studio_bot_api_settings where bot_id=?", botId);
         if (rows.isEmpty()) jdbc.update("insert into studio_bot_api_settings(bot_id,requests_per_minute) values(?,?)", botId, limit.intValue());
         else jdbc.update("update studio_bot_api_settings set requests_per_minute=? where bot_id=?", limit.intValue(), botId);
-        return settings(actorId, botId);
+        return settings(actorId, botId, false);
+    }
+
+    @Transactional
+    public Map<String, Object> rotateApiKey(String actorId, String botId) {
+        requireAdminWorkspaceBot(actorId, botId);
+        bots.findAdminWorkspaceBotForUpdate(botId, actorId).orElseThrow(() -> unavailable());
+        var rows = jdbc.queryForList(
+                "select id,requests_per_minute,published_release_id from studio_bot_api_keys where bot_id=? for update",
+                botId
+        );
+        if (rows.isEmpty()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "BOT_NOT_PUBLISHED",
+                    "Chatbot chưa được phát hành nên chưa có API key để xoay vòng."
+            );
+        }
+        var existing = rows.getFirst();
+        String oldKeyId = (String) existing.get("id");
+        Object publishedRpm = existing.get("requests_per_minute");
+        Object releaseId = existing.get("published_release_id");
+
+        String newKeyId = UUID.randomUUID().toString();
+        String newKey = generateRawApiKey();
+        String newCipher = cipher.encrypt("api-key:" + newKeyId, newKey);
+
+        jdbc.update("delete from studio_bot_api_sessions where api_key_id=?", oldKeyId);
+        jdbc.update("delete from studio_bot_api_keys where id=?", oldKeyId);
+        jdbc.update("""
+                insert into studio_bot_api_keys(id,bot_id,credential_hash,credential_cipher,requests_per_minute,published_release_id)
+                values(?,?,?,?,?,?)
+                """, newKeyId, botId, hash(newKey), newCipher, publishedRpm, releaseId);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requestsPerMinute", draftLimit(botId));
+        result.put("defaultRequestsPerMinute", defaultLimit);
+        result.put("published", true);
+        result.put("rotated", true);
+        result.put("apiKey", newKey);
+        result.put("apiKeyMasked", maskApiKey(newKey));
+        result.put("publishedRequestsPerMinute", publishedRpm);
+        result.put("releaseId", releaseId);
+        return result;
+    }
+
+    public static String maskApiKey(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) {
+            return MASKED_KEY_PREFIX;
+        }
+        String trimmed = rawKey.trim();
+        if (trimmed.length() <= 4) {
+            return MASKED_KEY_PREFIX;
+        }
+        return MASKED_KEY_PREFIX + trimmed.substring(trimmed.length() - 4);
     }
 
     public Map<String, Object> chat(PublishedApiPrincipal principal, JsonNode body) {
@@ -136,6 +202,12 @@ public class PublishedBotApiService {
         return Map.of("answer", reply.result().message(), "fallback", reply.result().fallback(),
                 "userId", userId, "conversationId", conversationId, "messageId", messageId,
                 "botId", principal.botId(), "sessionId", id, "releaseId", reply.releaseId());
+    }
+
+    private String generateRawApiKey() {
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        return "blueai_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private void requireLiveKey(PublishedApiPrincipal principal) {
