@@ -106,7 +106,7 @@ public class DialogRuntimeService {
             current = new PreviewContext(current.pendingIntent(), current.pendingEntity(), current.lastIntent(),
                     current.variables(), current.waitingNode(), current.suggestedVariables(), liveSuggestion.source());
         }
-        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord", "是", "对", "對", "确认", "確認", "正确", "正確", "同意", "네", "예", "맞아요", "확인", "동의합니다",
+        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord", "是", "对", "對", "确认", "正确", "正確", "同意", "네", "예", "맞아요", "확인", "동의합니다",
                 "はい", "確認", "同意します", "そうです", "okです", "了解", "了解です",
                 "да", "подтверждаю", "подтвердить", "верно", "правильно", "согласен", "согласна", "ок",
                 "ใช่", "ใช่ครับ", "ใช่ค่ะ", "ยืนยัน", "ยืนยันครับ", "ยืนยันค่ะ", "ตกลง", "ตกลงครับ", "ตกลงค่ะ", "ถูกต้อง", "ถูกต้องครับ", "ถูกต้องค่ะ").contains(normalizedMessage);
