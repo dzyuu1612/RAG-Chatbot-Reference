@@ -71,6 +71,21 @@ class ProductCatalogReplyGuardTest {
                 GroundedReplyComposer.Reply.answered("You can choose SKU: FAKE99 for 150,000 VND."), g, EN);
         assertThat(badSkuPrefix.text()).contains("BLU-ESIM-JP-7D").doesNotContain("FAKE99");
 
+        var badBareUppercaseSku = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Try SKU AB for 150,000 VND."), g, EN);
+        assertThat(badBareUppercaseSku.text()).contains("BLU-ESIM-JP-7D").doesNotContain("SKU AB");
+
+        var badBareAlnumSku = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Try SKU FAKE99 for 150,000 VND."), g, EN);
+        assertThat(badBareAlnumSku.text()).contains("BLU-ESIM-JP-7D").doesNotContain("FAKE99");
+
+        var validProseAroundSku = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(
+                        "This SKU is BLU-ESIM-JP-7D and the SKU for Japan costs 150,000 VND."),
+                g, EN);
+        assertThat(validProseAroundSku.text())
+                .isEqualTo("This SKU is BLU-ESIM-JP-7D and the SKU for Japan costs 150,000 VND.");
+
         var badCode = ProductCatalogReplyGuard.verifyOrFallback(
                 GroundedReplyComposer.Reply.answered("Recommended plan is DASH-KR-1GB-7D at 150,000 VND."), g, EN);
         assertThat(badCode.text()).contains("BLU-ESIM-JP-7D").doesNotContain("DASH-KR-1GB-7D");

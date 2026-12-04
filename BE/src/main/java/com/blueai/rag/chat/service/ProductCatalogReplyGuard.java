@@ -25,7 +25,7 @@ public final class ProductCatalogReplyGuard {
     private static final Pattern EXPLICIT_SKU_PREFIX = Pattern.compile(
             "(?i)(?<![A-Za-z0-9_])SKU\\s*(?:[:=]\\s*([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)"
                     + "|(?=[A-Za-z0-9_-]*(?:\\d|-|_))([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)"
-                    + "|([A-Z0-9]{2,}))(?![A-Za-z0-9_])");
+                    + "|((?-i:[A-Z0-9]{2,})))(?![A-Za-z0-9_])");
     private static final Pattern HYPHENATED_PRODUCT_CODE = Pattern.compile(
             "(?<![A-Za-z0-9_-])(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+(?![A-Za-z0-9_-])");
 
