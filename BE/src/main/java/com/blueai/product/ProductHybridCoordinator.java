@@ -27,13 +27,13 @@ final class ProductHybridCoordinator {
     );
 
     private static final Pattern TRIVIAL_GREETING = Pattern.compile(
-            "^(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|你好|您好|早上好|晚上好|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
+            "^(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
 
     private static final Pattern HYBRID_SIGNAL = Pattern.compile(
             "esim|e-sim|\\b(?:sim|data|wifi|internet|roaming|4g|5g|gb|mb|unlimited|hotspot|plan|plans|package|packages|goi|cuoc|mang|dung luong"
                     + "|voyage|voyager|forfaits?|jours?|semaines?|donnees|partir|pars|acheter|recommandez|voyageur|travel|trip|tour|flight|fly|flying|visit|visiting|going|vacation|holiday|abroad|overseas|buy|purchase|need|want|looking|recommend|suggest|advise|price|cost|budget|cheap|cheaper|cheapest|week|weeks|fortnight|month|days?|di|den|sang|du lich|cong tac|bay|mua|can|muon|tim|tu van|gia|bao nhieu|re|tuan|thang|ngay"
                     + "|tokyo|osaka|kyoto|sapporo|fukuoka|nagoya|okinawa|narita|haneda|seoul|busan|incheon|jeju|sydney|melbourne|brisbane|perth|bangkok|phuket|chiang mai|pattaya|taipei|kaohsiung|taichung|shanghai|beijing|guangzhou|shenzhen|chengdu|london|manchester|paris|lyon|nice|rome|milan|venice|berlin|munich|frankfurt|madrid|barcelona|amsterdam|zurich|geneva|vienna|prague|new york|nyc|los angeles|san francisco|las vegas|chicago|miami|seattle|honolulu|hawaii|bali|jakarta|kuala lumpur|penang|manila|cebu|dubai|abu dhabi|doha|istanbul|toronto|vancouver|montreal|auckland|queenstown|siem reap|phnom penh|vientiane|luang prabang|hanoi|ha noi|ho chi minh|saigon|da nang|nha trang|phu quoc)\\b"
-                    + "|套餐|流量|上网|漫游|旅游|旅行|出差|出国|买|购买|推荐|价格|预算|星期|周|月|天"
+                    + "|套餐|方案|網卡|上網卡|流量|上网|上網|漫游|漫遊|旅游|旅遊|旅行|出差|出国|出國|买|買|购买|購買|推荐|推薦|价格|價格|预算|預算|星期|周|週|月|天|吃到飽|無限流量"
                     + "|요금제|유심|이심|데이터|로밍|와이파이|여행|출장|해외|추천|구매|가격|예산|주|달|일"
                     + "|プラン|データ|ローミング|ギガ|旅行|出張|海外|買|購入|おすすめ|料金|価格|予算|週間|か月|ヶ月|日"
                     + "|東京|大阪|京都|札幌|福岡|沖縄|ソウル|釜山|済州|제주|부산|서울|시드니|멜버른|シドニー|メルボルン|バンコク|台北|高雄|上海|北京|广州|深圳|伦敦|ロンドン|런던|巴黎|パリ|파리|纽约|ニューヨーク|뉴욕|洛杉矶|旧金山|夏威夷|ハワイ|하와이|バリ|발리|巴厘岛|迪拜|ドバイ|두바이");
@@ -113,7 +113,8 @@ final class ProductHybridCoordinator {
         String trimmed = question.trim();
         if (trimmed.isEmpty() || com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)) return false;
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (skipZoneA) return false;

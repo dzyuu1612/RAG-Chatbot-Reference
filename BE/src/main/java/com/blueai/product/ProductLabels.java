@@ -8,11 +8,17 @@ import java.util.*;
 final class ProductLabels {
     private ProductLabels() { }
     static Locale locale(String language) {
-        return language.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
-                : language.startsWith("en") ? Locale.US : language.startsWith("ko") ? Locale.KOREAN
-                : language.startsWith("ja") ? Locale.JAPAN : language.startsWith("fr") ? Locale.FRANCE
-                : language.startsWith("th") ? Locale.forLanguageTag("th-TH")
-                : language.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
+        if (language == null) return Locale.forLanguageTag("vi-VN");
+        String lower = language.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("zh-tw") || lower.startsWith("zh-hk") || lower.startsWith("zh-hant")
+                || lower.equals("zh_tw") || lower.equals("zh_hk")) {
+            return Locale.TRADITIONAL_CHINESE;
+        }
+        return lower.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
+                : lower.startsWith("en") ? Locale.US : lower.startsWith("ko") ? Locale.KOREAN
+                : lower.startsWith("ja") ? Locale.JAPAN : lower.startsWith("fr") ? Locale.FRANCE
+                : lower.startsWith("th") ? Locale.forLanguageTag("th-TH")
+                : lower.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
         return ResourceBundle.getBundle("com.blueai.product.labels", locale(language),

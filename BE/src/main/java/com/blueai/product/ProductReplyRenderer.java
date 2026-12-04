@@ -13,8 +13,7 @@ final class ProductReplyRenderer {
         return value;
     }
     private static String language(ReplyLanguagePolicy.State state) {
-        String code = state == null ? "vi" : state.code().toLowerCase(Locale.ROOT);
-        return ProductLabels.locale(code).getLanguage();
+        return state == null || state.code() == null ? "vi" : state.code().toLowerCase(Locale.ROOT);
     }
     static Optional<String> reply(ProductAdvisor.Grounding grounding, ReplyLanguagePolicy.State state) {
         String language = language(state);
