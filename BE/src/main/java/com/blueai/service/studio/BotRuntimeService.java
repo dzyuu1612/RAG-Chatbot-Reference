@@ -30,11 +30,19 @@ import com.blueai.repository.studio.BotSessionRepository;
 import com.blueai.repository.studio.BotTurnRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.resource.jdbc.spi.PhysicalConnectionHandlingMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.jpa.EntityManagerFactoryUtils;
+import org.springframework.orm.jpa.EntityManagerHolder;
+import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -67,7 +75,13 @@ public class BotRuntimeService {
     private final BilingualReplyService bilingualReplies;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
+    private EntityManagerFactory entityManagerFactory;
     private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+
+    @Autowired(required = false)
+    public void setEntityManagerFactory(EntityManagerFactory entityManagerFactory) {
+        this.entityManagerFactory = entityManagerFactory;
+    }
 
     @Autowired(required = false)
     public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
@@ -145,6 +159,9 @@ public class BotRuntimeService {
             readTx.setReadOnly(true);
             this.readTransactionTemplate = readTx;
             this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
+            if (transactionManager instanceof JpaTransactionManager jpaTx) {
+                this.entityManagerFactory = jpaTx.getEntityManagerFactory();
+            }
         }
     }
 
@@ -614,10 +631,23 @@ public class BotRuntimeService {
     private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
 
     private <T> T withKbReadSessionIfNeeded(BotSnapshot snapshot, Supplier<T> action) {
-        if (snapshot == null || snapshot.publicDocumentIds().isEmpty()) {
+        if (snapshot == null
+                || snapshot.publicDocumentIds().isEmpty()
+                || entityManagerFactory == null
+                || TransactionSynchronizationManager.hasResource(entityManagerFactory)) {
             return action.get();
         }
-        return inReadTransaction(action);
+        EntityManager em = entityManagerFactory.unwrap(SessionFactory.class)
+                .withOptions()
+                .connectionHandlingMode(PhysicalConnectionHandlingMode.DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT)
+                .openSession();
+        TransactionSynchronizationManager.bindResource(entityManagerFactory, new EntityManagerHolder(em));
+        try {
+            return action.get();
+        } finally {
+            TransactionSynchronizationManager.unbindResourceIfPossible(entityManagerFactory);
+            EntityManagerFactoryUtils.closeEntityManager(em);
+        }
     }
 
     private <T> T inReadTransaction(Supplier<T> action) {
