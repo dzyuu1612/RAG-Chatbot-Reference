@@ -19,24 +19,37 @@ Frontend cho nền tảng BlueAI Enterprise, tập trung vào hỏi đáp RAG, q
 - Card bo góc `20px`, modal `24px`, button `12px`.
 - Có focus state bằng bàn phím, semantic dialog, reduced-motion và responsive navigation.
 
-## Cấu trúc source
+## Cấu trúc source (Strict MVC)
 
 ```text
 src/
-├── auth/              # Phiên đăng nhập và thông tin người dùng
-├── components/
-│   ├── auth/        # Màn hình đăng nhập (không có đăng ký công khai)
-│   ├── 3d/          # Orb AI dựng bằng Three.js
-│   ├── chat/        # Hội thoại, composer, nguồn dẫn và modal
-│   ├── copilot/     # Sales Copilot và luồng phê duyệt HITL
-│   ├── dashboards/  # Admin, Knowledge, Reseller và B2C
-│   ├── layout/      # App shell, sidebar và top header
-│   └── ui/          # Button, Card và Badge dùng chung
-├── store/           # Trạng thái và tương tác toàn ứng dụng
-├── types/           # Kiểu dữ liệu TypeScript
+├── models/
+│   ├── api/           # HTTP client, API modules, DTO types và mappers
+│   ├── chat/          # Xử lý nội dung phản hồi và domain helpers cho chat
+│   ├── dashboards/    # Tính toán hiển thị số liệu Gemini usage
+│   ├── store/         # Trạng thái toàn ứng dụng (useAppStore)
+│   ├── studio/        # Cấu hình API key, bản nháp, cây hội thoại, bản dịch và kiểm tra hợp lệ
+│   └── types/         # Kiểu dữ liệu TypeScript toàn cục
+├── controllers/
+│   ├── auth/          # Phiên đăng nhập và thông tin người dùng (AuthContext)
+│   ├── chat/          # Điều phối hạn mức chat và bộ gõ IME
+│   ├── dashboards/    # Bộ lập lịch làm mới số liệu Gemini usage
+│   ├── layout/        # Trình nạp lazy workspace
+│   └── studio/        # Bảo vệ bản nháp chưa lưu trong Studio
+├── views/
+│   ├── 3d/            # Orb AI dựng bằng Three.js
+│   ├── auth/          # Màn hình đăng nhập và đổi mật khẩu
+│   ├── chat/          # Hội thoại, composer, nguồn dẫn và modal
+│   ├── copilot/       # Sales Copilot và luồng phê duyệt HITL
+│   ├── dashboards/    # Admin, Knowledge, Gemini Usage, Reseller và B2C
+│   ├── layout/        # App shell, sidebar và top header
+│   ├── studio/        # Giao diện Chatbot Studio và Dialog Editor
+│   └── ui/            # Button, Card, Badge và Modal dùng chung
 ├── App.tsx
 ├── index.css
-└── main.tsx
+├── main.tsx
+├── nginxConfig.test.ts
+└── vite-env.d.ts
 ```
 
 Các module Three.js được lazy-load thành chunk riêng để giao diện chính hiển thị nhanh hơn.
