@@ -134,4 +134,14 @@ class ProductSelectionTest {
         assertThat(ProductSelection.preference("Беру самый дешёвый")).isEqualTo(ProductSelection.Preference.CHEAPEST);
         assertThat(ProductSelection.preference("с самым большим объёмом данных")).isEqualTo(ProductSelection.Preference.HIGHEST_DATA);
     }
+
+    @Test
+    void ordinalAllowsSetMembershipContextWhileBlockingTruePluralChoices() {
+        assertThat(ProductSelection.ordinal("Chốt cho mình gói đầu tiên trong các gói vừa tư vấn nhé")).isEqualTo(1);
+        assertThat(ProductSelection.ordinal("Lấy gói số 2 trong 3 gói trên")).isEqualTo(2);
+        assertThat(ProductSelection.ordinal("Pick the first plan out of those two plans")).isEqualTo(1);
+        assertThat(ProductSelection.ordinal("So sánh hai gói đầu cho tôi")).isNull();
+        assertThat(ProductSelection.ordinal("Compare the first two options")).isNull();
+        assertThat(ProductSelection.ordinal("Lấy hai gói đầu")).isNull();
+    }
 }

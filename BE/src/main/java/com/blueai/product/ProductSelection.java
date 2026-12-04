@@ -48,6 +48,9 @@ final class ProductSelection {
 
 
     private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)");
+    private static final Pattern SET_MEMBERSHIP_PLURAL = Pattern.compile(
+            "\\b(?:trong|cua|giua|tu|out\\s+of|from|of|among|between)\\s+(?:(?:tat\\s+ca|all|the|these|those|may|cac|nhung)\\s+)*"
+                    + "(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)");
     private static final Pattern ORDINAL=Pattern.compile("(?:(?:goi|cai|lua chon|san pham)\\s*(?:(dau)(?:\\s+tien)?|(?:thu|so)?\\s*(mot|nhat|hai|ba|bon|tu|nam|sau|\\d{1,2}))|(?:(?<![a-z0-9])so\\s*(\\d{1,2})(?![a-z0-9.]))|(?:the\\s+)?(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th)?)\\s+(?:option|plan|package|one)|(?:option|plan|package)\\s*(?:number|no\\.?|#)?\\s*(\\d{1,2})|第\\s*([一二三四五六两兩\\d]{1,2})\\s*(?:个|個|款|种|種)?(?:套餐)?)");
     private static final Pattern LIST_ITEM=Pattern.compile("(?m)^- ([A-Za-z0-9][A-Za-z0-9 ._-]{0,159}) — ");
     private static final Pattern SKU_CODE=Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159}|[a-z][a-z0-9]{1,31}(?=[a-z0-9-]*\\d)(?:-[a-z0-9]{1,32}){1,6}(?![a-z0-9-]))");
@@ -209,7 +212,8 @@ final class ProductSelection {
             if (thai != null) return thai;
         }
         String normalized=ProductCatalogService.normalize(text);
-        if(PLURAL_CHOICE.matcher(normalized).find())return null;
+        String withoutSetContext = SET_MEMBERSHIP_PLURAL.matcher(normalized).replaceAll(" ");
+        if(PLURAL_CHOICE.matcher(withoutSetContext).find())return null;
         if (RussianSalesInput.enabled(normalized)) {
             var russian = RUSSIAN_ORDINAL.matcher(normalized);
             if (russian.find()) {

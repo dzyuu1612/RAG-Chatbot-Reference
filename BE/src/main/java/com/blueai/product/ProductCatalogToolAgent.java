@@ -97,6 +97,7 @@ public class ProductCatalogToolAgent {
             - Use "SELECT_FOR_CHECKOUT" ONLY when the user explicitly chooses or confirms buying/ordering a specific plan (via SKU, 1-based option_index, or superlative preference).
             - Set "needs_kb_context" to true only if the question also asks policy, installation, compatibility, or support questions alongside catalog lookup.
             - When the user refines duration, budget, data, or sort without changing destination, preserve the destination from Existing conversation state in countries/region/bundle_query; if the user switches destination or asks to browse all plans, update or clear them.
+            - When "countries" is non-empty, set "region" and "bundle_query" to null (use "region" only for broad regional queries without specific country codes).
             - Resolve city/landmark destinations (e.g. Tokyo->JP, Seoul->KR) to ISO 3166-1 alpha-2 codes.
             - When data is unlimited, set data_period="UNLIMITED" and data_gb=null.
             """;
@@ -577,10 +578,11 @@ public class ProductCatalogToolAgent {
                 signatures.put(fact.sku(), sig);
             }
         }
-        String region = planRegion != null ? truncate(planRegion, MAX_BUNDLE_QUERY_LEN)
-                : (original == null ? null : original.region());
-        String bundleQuery = planBundleQuery != null ? truncate(planBundleQuery, MAX_BUNDLE_QUERY_LEN)
-                : (original == null ? null : original.bundleQuery());
+        boolean hasPlanCountries = planCountries != null && !planCountries.isEmpty();
+        String region = hasPlanCountries ? null : (planRegion != null ? truncate(planRegion, MAX_BUNDLE_QUERY_LEN)
+                : (original == null ? null : original.region()));
+        String bundleQuery = hasPlanCountries ? null : (planBundleQuery != null ? truncate(planBundleQuery, MAX_BUNDLE_QUERY_LEN)
+                : (original == null ? null : original.bundleQuery()));
         ProductSalesRequirements requirements = planRequirements != null ? planRequirements
                 : (original == null ? null : original.requirements());
         ProductSalesFlow flow = original == null || original.flow() == null
@@ -717,8 +719,8 @@ public class ProductCatalogToolAgent {
         }
         boolean needsKbContext = root.path("needs_kb_context").asBoolean(false);
         Set<String> countries = parseCountries(root.path("countries"));
-        String region = parseRegion(root.path("region"));
-        String bundleQuery = parseText(root.path("bundle_query"), MAX_BUNDLE_QUERY_LEN);
+        String region = countries.isEmpty() ? parseRegion(root.path("region")) : null;
+        String bundleQuery = countries.isEmpty() ? parseText(root.path("bundle_query"), MAX_BUNDLE_QUERY_LEN) : null;
         Integer minDays = parseDays(root.path("min_days"));
         ProductCatalogService.Budget maxBudget = parseBudget(root.path("max_budget_amount"), root.path("max_budget_currency"));
         ProductDataRequirement data = parseData(root.path("data_gb"), root.path("data_period"));

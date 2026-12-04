@@ -213,6 +213,45 @@ class ProductCatalogToolAgentTest {
     }
 
     @Test
+    void searchCatalogClearsRegionAndBundleWhenCountriesArePresent() {
+        var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "86000", "VND", "SANDBOX");
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.94,
+                  "needs_kb_context": false,
+                  "countries": ["JP"],
+                  "region": "Asia",
+                  "bundle_query": "Asia bundle",
+                  "min_days": 7,
+                  "sort_order": "PRICE_SPREAD",
+                  "limit": 6
+                }
+                """);
+        when(catalog.searchForLlmTool(
+                eq(Set.of("JP")),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                eq(7),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                any(),
+                eq(ProductCatalogService.SortOrder.PRICE_SPREAD),
+                eq(6)))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jp1)));
+
+        var originalWithRegion = new ProductConversationState(1, Set.of(), List.of(), false, false, false, false,
+                null, null, null, null, false, null, false, null, false, List.of(),
+                ProductSalesRequirements.empty(), null, "Asia", "Asia bundle");
+        var resolution = agent.resolve("So sánh gói Nhật 7 ngày", List.of(), false, originalWithRegion);
+
+        assertThat(resolution.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(resolution.grounding().continuation().countries()).containsExactly("JP");
+        assertThat(resolution.grounding().continuation().region()).isNull();
+        assertThat(resolution.grounding().continuation().bundleQuery()).isNull();
+    }
+
+    @Test
     void searchCatalogEmptyOrStaleOrUnavailableReturnsDeterministic() {
         when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
                 {"action":"SEARCH_CATALOG","confidence":0.90,"countries":["JP"],"min_days":7}
