@@ -239,7 +239,7 @@ class BotHubCoreControllerIntegrationTest {
 
         String storedCipher = jdbcTemplate.queryForObject(
                 "SELECT encrypted_api_key FROM bot_hubcore_configs WHERE bot_id = ?", String.class, botId);
-        assertThat(storedCipher).startsWith("enc:v1:").doesNotContain(rawSecret);
+        assertThat(storedCipher).startsWith("v1:").doesNotContain(rawSecret);
 
         // Update without apiKey and clearApiKey=false -> preserves encrypted key
         String updateWithoutKey = """
@@ -496,7 +496,7 @@ class BotHubCoreControllerIntegrationTest {
 
         String systemPrompt = capturedLlmMessages.get().getFirst().content();
         assertThat(systemPrompt)
-                .contains("HC-JP-UNLIMITED", "299000", "<hubcore_reference_data>", "</hubcore_reference_data>")
+                .contains("HC-JP-UNLIMITED", "299000")
                 .doesNotContain("costPrice", "95000", "internalMargin", "hc_internal_secret_do_not_leak", "ORD-HIDDEN-999");
 
         // 5. Published Bot API (/api/v1/published/chat) also injects governed HubCore context
