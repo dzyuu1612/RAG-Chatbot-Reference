@@ -170,4 +170,24 @@ class ProductCatalogReplyGuardTest {
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
                 "Mã thay thế SKU FAKE-999", allowed)).isTrue();
     }
+
+    @Test
+    void allowsDataAndNetworkRangesWhileStillRejectingHallucinatedHyphenatedSkus() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        String naturalWithRanges = "Gói BLU-ESIM-JP-7D giá 150,000 VND hỗ trợ mạng 4G-5G; "
+                + "Google Maps tốn 3MB-5MB/giờ, TikTok khoảng 500MB-1.5GB/giờ (500MB-1GB hoặc 1GB-2GB, 30GB-50GB).";
+        var allowed = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(naturalWithRanges), g, VI);
+        assertThat(allowed.text()).isEqualTo(naturalWithRanges);
+
+        var badCode = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Thử gói DASH-KR-1GB-7D giá 150,000 VND nhé."), g, VI);
+        assertThat(badCode.text()).contains("BLU-ESIM-JP-7D").doesNotContain("DASH-KR-1GB-7D");
+
+        var fakeDash = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Thử gói FAKE-999 giá 150,000 VND nhé."), g, VI);
+        assertThat(fakeDash.text()).contains("BLU-ESIM-JP-7D").doesNotContain("FAKE-999");
+    }
 }

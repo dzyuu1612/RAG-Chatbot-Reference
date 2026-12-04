@@ -28,6 +28,8 @@ public final class ProductCatalogReplyGuard {
                     + "|((?-i:[A-Z0-9]{2,})))(?![A-Za-z0-9_])");
     private static final Pattern HYPHENATED_PRODUCT_CODE = Pattern.compile(
             "(?<![A-Za-z0-9_-])(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+(?![A-Za-z0-9_-])");
+    private static final Pattern DATA_OR_NETWORK_RANGE = Pattern.compile(
+            "^\\d+(?:KB|MB|GB|TB|G)-\\d+(?:KB|MB|GB|TB|G)?$");
 
     private ProductCatalogReplyGuard() { }
 
@@ -119,7 +121,7 @@ public final class ProductCatalogReplyGuard {
 
     private static boolean containsAnySkuToken(String text) {
         return text != null
-                && (containsUnauthorizedSkuToken(text) || HYPHENATED_PRODUCT_CODE.matcher(text).find());
+                && (containsUnauthorizedSkuToken(text) || hasUnauthorizedHyphenatedCode(text, Set.of()));
     }
 
     private static boolean containsAnyCurrencyPrice(String text) {
@@ -147,9 +149,17 @@ public final class ProductCatalogReplyGuard {
                 return true;
             }
         }
+        return hasUnauthorizedHyphenatedCode(text, allowedSkus);
+    }
+
+    private static boolean hasUnauthorizedHyphenatedCode(String text, Set<String> allowedSkus) {
         Matcher codeMatcher = HYPHENATED_PRODUCT_CODE.matcher(text);
         while (codeMatcher.find()) {
-            if (!allowedSkus.contains(codeMatcher.group().toUpperCase(Locale.ROOT))) {
+            String token = codeMatcher.group().toUpperCase(Locale.ROOT);
+            if (DATA_OR_NETWORK_RANGE.matcher(token).matches()) {
+                continue;
+            }
+            if (!allowedSkus.contains(token)) {
                 return true;
             }
         }
