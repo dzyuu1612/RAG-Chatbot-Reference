@@ -385,6 +385,17 @@ public class BotRuntimeService {
                 RuntimeResponse result;
                 if (product != null && product.isOrderSelection()) {
                     result = handleWidgetOrderSelection(snapshot, state, trimmedMessage, language, product);
+                } else if (ragChatService.isEligibleForTier1LlmConsultation(product)) {
+                    var turn = ragChatService.answerWidgetTier1CatalogConsultation(
+                            snapshot, trimmedMessage, state.history(), language, product);
+                    var reply = turn.reply();
+                    result = new RuntimeResponse(
+                            reply.text(), null, Map.of(), "BlueAI Core",
+                            new PreviewContext(null, null, null, Map.of())
+                                    .withLanguage(language)
+                                    .withProductState(turn.productState()),
+                            reply.fallback())
+                            .withAnswerStatus(reply.status());
                 } else {
                     var productReply = product == null ? null : ragChatService.widgetProductReply(product, language);
                     if (productReply != null && RagChatService.isOpenComparisonEligibleForTier3(

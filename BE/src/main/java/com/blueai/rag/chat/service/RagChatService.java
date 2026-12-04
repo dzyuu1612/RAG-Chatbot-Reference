@@ -43,6 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -162,6 +163,28 @@ public class RagChatService {
             if (product.isOrderSelection()) {
                 return handleOrderSelectionAsk(
                         ownerId, conversation, activeConfiguration, dialogContext, question, context, product, language);
+            }
+            if (isEligibleForTier1LlmConsultation(product)) {
+                RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeTier1CatalogConsultation(
+                        ownerId,
+                        question,
+                        context,
+                        product,
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
+                        language);
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
+                return replyBuilder.saveAnswer(
+                        conversation,
+                        question,
+                        consultation.reply().text(),
+                        consultation.sources(),
+                        context.sources(),
+                        AnswerOrigin.CORE,
+                        consultation.reply().status());
             }
             var verified = replyBuilder.productReply(product, language);
             if (verified != null) {
@@ -309,6 +332,33 @@ public class RagChatService {
                     originalProductState);
             if (product.isOrderSelection()) {
                 return handleOrderSelectionPreview(ownerId, selected, snapshot, request, base, product, language);
+            }
+            if (isEligibleForTier1LlmConsultation(product)) {
+                ResolvedConversationContext context = dialogCoordinator.boundPreviewContext(base, request.history());
+                List<ConversationContextSourceResponse> previewContextSources = base.sources().stream()
+                        .map(ConversationContextSourceResponse::from)
+                        .toList();
+                RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeTier1CatalogConsultation(
+                        ownerId,
+                        request.message(),
+                        context,
+                        product,
+                        snapshot.customization(),
+                        snapshot.name(),
+                        snapshot.customInstructions(),
+                        language);
+                return new RuntimeResponse(
+                        consultation.reply().text(), null, Map.of(), "BlueAI Core",
+                        dialogCoordinator.languageContext(null, language).withProductState(product.continuation()),
+                        consultation.reply().fallback())
+                        .withTrace(new DialogTrace(
+                                "CORE",
+                                "Đã tư vấn danh mục sản phẩm từ dữ kiện đã xác minh.",
+                                List.of(),
+                                Map.of(),
+                                null))
+                        .withEvidence(consultation.sources(), previewContextSources)
+                        .withAnswerStatus(consultation.reply().status());
             }
             var verified = replyBuilder.productReply(product, language);
             if (verified != null) {
@@ -521,7 +571,10 @@ public class RagChatService {
                 ? CheckoutQuoteText.verified(localized.message(), fact, variables.get("selected_price"))
                 : java.util.Optional.<String>empty();
         String note = variables.get("selected_sandbox_note");
-        String answer = text.map(verified -> note.isBlank() || verified.contains(note) ? verified : verified + "\n" + note)
+        String answer = text.map(verified -> note == null || note.isBlank()
+                        || verified.toUpperCase(Locale.ROOT).contains("SANDBOX")
+                        ? verified
+                        : verified + "\n" + note)
                 .orElseGet(() -> checkout.orderSelectionFallbackReply(language).orElseThrow());
         return new RuntimeResponse(answer, localized.matchedIntent(), localized.recognizedEntities(), localized.matchedNode(),
                 localized.context(), localized.fallback(), localized.dialogHandled(), localized.trace(),
@@ -598,6 +651,26 @@ public class RagChatService {
                 && (originalProductState == null || originalProductState.displayedSkus().isEmpty())
                 && question != null
                 && !EXPLICIT_SKU_TOKEN.matcher(question).find();
+    }
+
+    public boolean isEligibleForTier1LlmConsultation(ProductAdvisor.Grounding product) {
+        return replyBuilder.isConversationalModeEnabled()
+                && product != null
+                && product.status() == ProductAdvisor.Status.MATCHES
+                && !product.isOrderSelection()
+                && !product.details().contains(ProductAdvisor.Detail.BROWSE)
+                && !product.facts().isEmpty();
+    }
+
+    public WidgetCoreReply answerWidgetTier1CatalogConsultation(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductAdvisor.Grounding product) {
+        BilingualReplyService.bindLanguage(language);
+        requireActiveUser(snapshot.ownerId());
+        return replyBuilder.composeWidgetTier1CatalogConsultation(snapshot, question, history, language, product);
     }
 
     public ProductCatalogToolAgent.Resolution resolveTier3CatalogForWidgetTurn(
