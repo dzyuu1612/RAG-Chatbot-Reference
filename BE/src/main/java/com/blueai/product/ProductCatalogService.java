@@ -35,6 +35,7 @@ public class ProductCatalogService {
         public PageResult { items = List.copyOf(items); }
     }
     public enum Availability { READY, UNAVAILABLE, STALE }
+    public enum SortOrder { PRICE_ASC, PRICE_DESC, DATA_DESC, VALIDITY_ASC }
     public record AdviceSnapshot(Availability availability, List<ProductFacts> facts, List<ProductFacts> shorterPlans) {
         public AdviceSnapshot { facts = List.copyOf(facts); shorterPlans=List.copyOf(shorterPlans); }
         public AdviceSnapshot(Availability availability,List<ProductFacts> facts) { this(availability,facts,List.of()); }
@@ -94,6 +95,7 @@ public class ProductCatalogService {
     public boolean publicAdviceEnabled() { return properties.isPublicAdviceEnabled(); }
     public boolean integrationConfigured() { return properties.configured(); }
     public boolean requiresVerifiedCatalog() { return properties.isRequireVerifiedCatalog(); }
+    public boolean llmCatalogFallbackEnabled() { return properties.isLlmCatalogFallbackEnabled(); }
 
     /** One bounded database snapshot supplies the immutable facts, renderer and evidence for a turn. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -207,6 +209,134 @@ public class ProductCatalogService {
         Specification<Product> spec=currentSourceSpec().and((root,q,cb)->cb.and(cb.equal(root.get("snapshotId"),latest.getSnapshotId()),cb.upper(root.get("sku")).in(skus.stream().map(s->s.toUpperCase(Locale.ROOT)).toList())));
         List<ProductFacts> facts=eligible(spec,Sort.by("currencyCode","sellingPrice","sku"),null,ProductSalesRequirements.empty());
         return new AdviceSnapshot(Availability.READY,skus.stream().flatMap(sku->facts.stream().filter(f->f.sku().equalsIgnoreCase(sku))).toList());
+    }
+
+    /** Bounded read-only SKU lookup (1..6 SKUs) preserving requested order; never exposes wholesale price. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot snapshotBySkus(List<String> skus) {
+        if (!properties.adviceConfigured() || skus == null || skus.isEmpty() || skus.size() > 6) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        List<String> requested = skus.stream()
+                .filter(Objects::nonNull)
+                .map(String::strip)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        if (requested.isEmpty()) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        Product latest = currentSourceLatest();
+        if (latest == null || latest.getSnapshotId() == null) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        if (!fresh(latest)) {
+            return new AdviceSnapshot(Availability.STALE, List.of());
+        }
+        Specification<Product> spec = currentSourceSpec().and((root, q, cb) -> cb.and(
+                cb.equal(root.get("snapshotId"), latest.getSnapshotId()),
+                cb.upper(root.get("sku")).in(requested.stream().map(s -> s.toUpperCase(Locale.ROOT)).toList())));
+        List<ProductFacts> facts = eligible(spec, Sort.by("currencyCode", "sellingPrice", "sku"), null, ProductSalesRequirements.empty());
+        return new AdviceSnapshot(Availability.READY,
+                requested.stream().flatMap(sku -> facts.stream().filter(f -> f.sku().equalsIgnoreCase(sku))).toList());
+    }
+
+    /** Bounded read-only catalog search for LLM tool resolution; never exposes wholesale price. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot searchForLlmTool(
+            Set<String> countries,
+            String region,
+            String bundleQuery,
+            Integer minDays,
+            Budget maxBudget,
+            ProductDataRequirement data,
+            ProductSalesRequirements requirements,
+            SortOrder sortOrder,
+            int limit) {
+        if (!properties.adviceConfigured()) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        if (maxBudget != null && !properties.isSellingPriceCurrencyConfirmed()) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        Product latest = currentSourceLatest();
+        if (latest == null || latest.getSnapshotId() == null) {
+            return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
+        }
+        if (!fresh(latest)) {
+            return new AdviceSnapshot(Availability.STALE, List.of());
+        }
+        int boundedLimit = Math.max(1, Math.min(6, limit));
+        ProductSalesRequirements effectiveRequirements = requirements == null ? ProductSalesRequirements.empty() : requirements;
+        SortOrder effectiveSort = sortOrder == null ? SortOrder.PRICE_ASC : sortOrder;
+        String normalizedBundle = bundleQuery == null ? "" : normalize(bundleQuery).strip();
+        Specification<Product> spec = currentSourceSpec().and((root, query, cb) -> {
+            var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            predicates.add(cb.equal(root.get("snapshotId"), latest.getSnapshotId()));
+            if (countries != null) {
+                for (String country : countries) {
+                    if (country != null && !country.isBlank()) {
+                        predicates.add(cb.like(root.get("locationCodes"), "%|" + country.strip().toUpperCase(Locale.ROOT) + "|%"));
+                    }
+                }
+            }
+            if (region != null && !region.isBlank()) {
+                predicates.add(cb.equal(cb.lower(root.get("region")), region.strip().toLowerCase(Locale.ROOT)));
+            }
+            if (!normalizedBundle.isEmpty()) {
+                predicates.add(cb.like(root.get("searchText"), "%" + escapeLike(normalizedBundle) + "%", '\\'));
+            }
+            if (minDays != null) {
+                predicates.add(cb.greaterThanOrEqualTo(root.get("durationDays"), minDays));
+            }
+            if (maxBudget != null) {
+                predicates.add(cb.equal(root.get("currencyCode"), maxBudget.currencyCode()));
+                predicates.add(cb.lessThanOrEqualTo(root.get("sellingPrice"), maxBudget.amount()));
+            }
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        });
+
+        if (effectiveSort == SortOrder.DATA_DESC) {
+            List<ProductFacts> pool = new ArrayList<>(
+                    eligible(spec, Sort.by("currencyCode", "sellingPrice", "sku"), data, effectiveRequirements, 0, 128));
+            pool.sort(((Comparator<ProductFacts>) ProductCatalogService::compareDataDescending)
+                    .thenComparing(ProductFacts::sellingPrice, Comparator.nullsLast(BigDecimal::compareTo))
+                    .thenComparing(ProductFacts::sku, Comparator.nullsLast(String::compareTo)));
+            return new AdviceSnapshot(Availability.READY, pool.stream().limit(boundedLimit).toList());
+        }
+
+        Sort sort = switch (effectiveSort) {
+            case PRICE_ASC -> Sort.by("currencyCode", "sellingPrice", "sku");
+            case PRICE_DESC -> Sort.by(Sort.Order.asc("currencyCode"), Sort.Order.desc("sellingPrice"), Sort.Order.asc("sku"));
+            case VALIDITY_ASC -> Sort.by(
+                    Sort.Order.asc("durationDays"),
+                    Sort.Order.asc("currencyCode"),
+                    Sort.Order.asc("sellingPrice"),
+                    Sort.Order.asc("sku"));
+            case DATA_DESC -> throw new IllegalStateException("Handled above");
+        };
+        return new AdviceSnapshot(Availability.READY, eligible(spec, sort, data, effectiveRequirements, 0, boundedLimit));
+    }
+
+    private static int compareDataDescending(ProductFacts a, ProductFacts b) {
+        boolean aUnlimited = a.data() != null && a.data().unlimited();
+        boolean bUnlimited = b.data() != null && b.data().unlimited();
+        if (aUnlimited != bUnlimited) return aUnlimited ? -1 : 1;
+        BigDecimal aMb = normalizedMb(a.data());
+        BigDecimal bMb = normalizedMb(b.data());
+        if (aMb == null && bMb == null) return 0;
+        if (aMb == null) return 1;
+        if (bMb == null) return -1;
+        return bMb.compareTo(aMb);
+    }
+
+    private static BigDecimal normalizedMb(ProductFacts.DataAllowance data) {
+        if (data == null || data.unlimited() || data.amount() == null || data.unit() == null) return null;
+        return switch (data.unit().toUpperCase(Locale.ROOT)) {
+            case "MB" -> data.amount();
+            case "GB" -> data.amount().multiply(BigDecimal.valueOf(1024));
+            case "TB" -> data.amount().multiply(BigDecimal.valueOf(1024L * 1024L));
+            default -> null;
+        };
     }
     private List<ProductFacts> eligible(Specification<Product> spec,Sort sort,ProductDataRequirement data,ProductSalesRequirements requirements) {
         return eligible(spec,sort,data,requirements,0,6);

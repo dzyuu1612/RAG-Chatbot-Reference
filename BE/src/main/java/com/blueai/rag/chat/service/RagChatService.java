@@ -5,6 +5,7 @@ import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.product.ProductAdvisor;
+import com.blueai.product.ProductCatalogToolAgent;
 import com.blueai.product.ProductConversationState;
 import com.blueai.quota.AiTokenQuotaService;
 import com.blueai.rag.chat.RagChatProperties;
@@ -56,6 +57,7 @@ public class RagChatService {
     private final RagChatReplyBuilder replyBuilder;
     private AiTokenQuotaService tokenQuota;
     private ProductAdvisor productAdvisor;
+    private ProductCatalogToolAgent productCatalogToolAgent;
     private GroundedReplyComposer replyComposer;
 
     @Autowired
@@ -66,6 +68,11 @@ public class RagChatService {
     @Autowired
     public void setProductAdvisor(ProductAdvisor productAdvisor) {
         this.productAdvisor = productAdvisor;
+    }
+
+    @Autowired(required = false)
+    public void setProductCatalogToolAgent(ProductCatalogToolAgent productCatalogToolAgent) {
+        this.productCatalogToolAgent = productCatalogToolAgent;
     }
 
     @Autowired
@@ -115,7 +122,8 @@ public class RagChatService {
                 workerApiKey,
                 () -> this.tokenQuota,
                 () -> this.replyComposer,
-                () -> this.productAdvisor);
+                () -> this.productAdvisor,
+                () -> this.productCatalogToolAgent);
     }
 
     @Transactional
@@ -143,10 +151,13 @@ public class RagChatService {
         ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(question, dialogContext, context);
         BilingualReplyService.bindLanguage(language);
         dialogContext = dialogCoordinator.languageContext(dialogContext, language);
+        ProductConversationState originalProductState = dialogContext == null ? null : dialogContext.productState();
         // Verified product advice/clarification precedes broad Dialog purchase intents.
         // Core-off bots retain their configured operational flow.
-        if (activeConfiguration == null || !Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled())) {
-            ProductAdvisor.Grounding product = replyBuilder.products(question, context, dialogContext.productState());
+        boolean coreEnabled = activeConfiguration == null
+                || !Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled());
+        if (coreEnabled) {
+            ProductAdvisor.Grounding product = replyBuilder.products(question, context, originalProductState);
             if (product.isOrderSelection()) {
                 return handleOrderSelectionAsk(
                         ownerId, conversation, activeConfiguration, dialogContext, question, context, product, language);
@@ -190,30 +201,69 @@ public class RagChatService {
                     origin, dialogResponse.answerStatus());
         }
 
-        ProductAdvisor.Grounding productSnapshot = replyBuilder.products(question, context, dialogContext.productState());
-        GroundedReplyComposer.Reply reply = replyBuilder.productReply(productSnapshot, language);
-        List<RagChatReplyBuilder.RetrievedChunk> chunks = context.contextRecall() || reply != null
-                ? List.of()
-                : replyBuilder.retrieve(ownerId, context.retrievalQuery());
-        List<RagSourceResponse> sources = reply == null
-                ? replyBuilder.toVerifiedSources(ownerId, chunks)
-                : productSnapshot.sources();
-        if (reply == null) {
-            reply = replyBuilder.askLlm(
-                    question, context, sources,
-                    activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
-                    activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
-                    activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                    language);
-        }
-        conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                activeConfiguration,
-                dialogCoordinator.languageContext(
-                        dialogResponse == null ? null : dialogResponse.context(), language)
-                        .withProductState(productSnapshot.continuation())));
-        return replyBuilder.saveAnswer(
-                conversation, question, reply.text(), sources,
-                context.sources(), AnswerOrigin.CORE, reply.status());
+        ProductCatalogToolAgent.Resolution tier3 = coreEnabled
+                ? replyBuilder.resolveTier3CatalogFallback(question, context, originalProductState)
+                : ProductCatalogToolAgent.Resolution.passToKb();
+        return switch (tier3.outcome()) {
+            case ORDER_SELECTION -> handleOrderSelectionAsk(
+                    ownerId, conversation, activeConfiguration, dialogContext, question, context,
+                    tier3.grounding(), language);
+            case DETERMINISTIC -> {
+                ProductAdvisor.Grounding grounding = tier3.grounding();
+                GroundedReplyComposer.Reply reply = replyBuilder.productReply(grounding, language);
+                if (reply == null) {
+                    reply = GroundedReplyComposer.safeFallback(language);
+                }
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(
+                                dialogResponse == null ? null : dialogResponse.context(), language)
+                                .withProductState(grounding.continuation())));
+                yield replyBuilder.saveAnswer(
+                        conversation, question, reply.text(), grounding.sources(),
+                        context.sources(), AnswerOrigin.CORE, reply.status());
+            }
+            case CATALOG_CONSULTATION -> {
+                ProductAdvisor.Grounding grounding = tier3.grounding();
+                RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeProductConsultation(
+                        ownerId,
+                        question,
+                        context,
+                        tier3,
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
+                        language);
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(
+                                dialogResponse == null ? null : dialogResponse.context(), language)
+                                .withProductState(grounding.continuation())));
+                yield replyBuilder.saveAnswer(
+                        conversation, question, consultation.reply().text(), consultation.sources(),
+                        context.sources(), AnswerOrigin.CORE, consultation.reply().status());
+            }
+            case PASS_TO_KB -> {
+                List<RagChatReplyBuilder.RetrievedChunk> chunks = context.contextRecall()
+                        ? List.of()
+                        : replyBuilder.retrieve(ownerId, context.retrievalQuery());
+                List<RagSourceResponse> sources = replyBuilder.toVerifiedSources(ownerId, chunks);
+                GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
+                        question, context, sources,
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
+                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
+                        language);
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(
+                                dialogResponse == null ? null : dialogResponse.context(), language)
+                                .withProductState(originalProductState)));
+                yield replyBuilder.saveAnswer(
+                        conversation, question, reply.text(), sources,
+                        context.sources(), AnswerOrigin.CORE, reply.status());
+            }
+        };
     }
 
     /** Read-only draft simulation; never writes to the selected sales conversation. */
@@ -230,6 +280,7 @@ public class RagChatService {
         ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(
                 request.message(), request.context(), dialogCoordinator.boundPreviewContext(base, request.history()));
         BilingualReplyService.bindLanguage(language);
+        ProductConversationState originalProductState = request.context() == null ? null : request.context().productState();
         if (!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
             List<LlmChatMessage> productHistory = new ArrayList<>();
             base.recentHistory().forEach(item -> productHistory.add(
@@ -237,7 +288,7 @@ public class RagChatService {
             request.history().forEach(item -> productHistory.add(new LlmChatMessage(item.role(), item.content())));
             var product = replyBuilder.products(
                     request.message(), productHistory, false,
-                    request.context() == null ? null : request.context().productState());
+                    originalProductState);
             if (product.isOrderSelection()) {
                 return handleOrderSelectionPreview(ownerId, selected, snapshot, request, base, product, language);
             }
@@ -272,34 +323,82 @@ public class RagChatService {
 
         ResolvedConversationContext context = dialogCoordinator.boundPreviewContext(base, request.history());
         try {
-            ProductAdvisor.Grounding productSnapshot = replyBuilder.products(
-                    request.message(), context, request.context() == null ? null : request.context().productState());
-            GroundedReplyComposer.Reply reply = replyBuilder.productReply(productSnapshot, language);
-            List<RagSourceResponse> sources = reply != null
-                    ? productSnapshot.sources()
-                    : context.contextRecall()
+            ProductCatalogToolAgent.Resolution tier3 = Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
+                    ? ProductCatalogToolAgent.Resolution.passToKb()
+                    : replyBuilder.resolveTier3CatalogFallback(request.message(), context, originalProductState);
+            return switch (tier3.outcome()) {
+                case ORDER_SELECTION -> handleOrderSelectionPreview(
+                        ownerId, selected, snapshot, request, base, tier3.grounding(), language);
+                case DETERMINISTIC -> {
+                    ProductAdvisor.Grounding grounding = tier3.grounding();
+                    GroundedReplyComposer.Reply reply = replyBuilder.productReply(grounding, language);
+                    if (reply == null) {
+                        reply = GroundedReplyComposer.safeFallback(language);
+                    }
+                    yield new RuntimeResponse(
+                            reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
+                            dialogCoordinator.languageContext(result.context(), language)
+                                    .withProductState(grounding.continuation()),
+                            reply.fallback())
+                            .withTrace(new DialogTrace(
+                                    "CORE",
+                                    "Đã xử lý truy vấn danh mục sản phẩm qua công cụ xác minh.",
+                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
+                                    Map.of(),
+                                    null))
+                            .withEvidence(grounding.sources(), contextSources)
+                            .withAnswerStatus(reply.status());
+                }
+                case CATALOG_CONSULTATION -> {
+                    ProductAdvisor.Grounding grounding = tier3.grounding();
+                    RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeProductConsultation(
+                            ownerId,
+                            request.message(),
+                            context,
+                            tier3,
+                            snapshot.customization(),
+                            snapshot.name(),
+                            snapshot.customInstructions(),
+                            language);
+                    yield new RuntimeResponse(
+                            consultation.reply().text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
+                            dialogCoordinator.languageContext(result.context(), language)
+                                    .withProductState(grounding.continuation()),
+                            consultation.reply().fallback())
+                            .withTrace(new DialogTrace(
+                                    "CORE",
+                                    "Đã tư vấn danh mục sản phẩm từ dữ kiện đã xác minh.",
+                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
+                                    Map.of(),
+                                    null))
+                            .withEvidence(consultation.sources(), contextSources)
+                            .withAnswerStatus(consultation.reply().status());
+                }
+                case PASS_TO_KB -> {
+                    List<RagSourceResponse> sources = context.contextRecall()
                             ? List.of()
                             : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, context.retrievalQuery()));
-            if (reply == null) {
-                reply = replyBuilder.askLlm(
-                        request.message(), context, sources, snapshot.customization(),
-                        snapshot.name(), snapshot.customInstructions(), language);
-            }
-            return new RuntimeResponse(
-                    reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
-                    dialogCoordinator.languageContext(result.context(), language)
-                            .withProductState(productSnapshot.continuation()),
-                    reply.fallback())
-                    .withTrace(new DialogTrace(
-                            "CORE",
-                            "Không có nhánh Dialog phù hợp; đã gọi AI với context được giới hạn và nguồn KB.",
-                            result.trace() == null ? List.of() : result.trace().visitedNodes(),
-                            Map.of(),
-                            null))
-                    .withEvidence(sources, contextSources)
-                    .withAnswerStatus(reply.status());
+                    GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
+                            request.message(), context, sources, snapshot.customization(),
+                            snapshot.name(), snapshot.customInstructions(), language);
+                    yield new RuntimeResponse(
+                            reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
+                            dialogCoordinator.languageContext(result.context(), language)
+                                    .withProductState(originalProductState),
+                            reply.fallback())
+                            .withTrace(new DialogTrace(
+                                    "CORE",
+                                    "Không có nhánh Dialog phù hợp; đã gọi AI với context được giới hạn và nguồn KB.",
+                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
+                                    Map.of(),
+                                    null))
+                            .withEvidence(sources, contextSources)
+                            .withAnswerStatus(reply.status());
+                }
+            };
         } catch (ApiException unavailable) {
-            if (unavailable.getCode().startsWith("AI_")) {
+            if (unavailable.getStatus() == HttpStatus.TOO_MANY_REQUESTS
+                    || (unavailable.getCode() != null && unavailable.getCode().startsWith("AI_"))) {
                 throw unavailable;
             }
             var safe = GroundedReplyComposer.safeFallback(language);
@@ -447,6 +546,40 @@ public class RagChatService {
         BilingualReplyService.bindLanguage(language);
         requireActiveUser(snapshot.ownerId());
         return replyBuilder.composeWidgetTurn(snapshot, question, history, language, state);
+    }
+
+    public ProductCatalogToolAgent.Resolution resolveTier3CatalogForWidgetTurn(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ProductConversationState originalState) {
+        if (snapshot == null || Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+            return ProductCatalogToolAgent.Resolution.passToKb();
+        }
+        requireActiveUser(snapshot.ownerId());
+        return replyBuilder.resolveTier3CatalogFallback(question, history, true, originalState);
+    }
+
+    public WidgetCoreReply answerWidgetProductConsultation(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductCatalogToolAgent.Resolution resolution) {
+        BilingualReplyService.bindLanguage(language);
+        requireActiveUser(snapshot.ownerId());
+        return replyBuilder.composeWidgetProductConsultation(snapshot, question, history, language, resolution);
+    }
+
+    public WidgetCoreReply answerWidgetKbOnly(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductConversationState state) {
+        BilingualReplyService.bindLanguage(language);
+        requireActiveUser(snapshot.ownerId());
+        return replyBuilder.composeWidgetKbOnly(snapshot, question, history, language, state);
     }
 
     private RagAnswerResponse handleOrderSelectionAsk(

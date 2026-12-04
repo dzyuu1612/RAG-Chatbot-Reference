@@ -13,7 +13,7 @@ public record ProductConversationState(
         @Pattern(regexp="\\d{4}-\\d{2}-\\d{2}") String departureDate,
         @Pattern(regexp="\\d{4}-\\d{2}-\\d{2}") String returnDate,
         @Size(max=40) @Pattern(regexp="\\d+(?:\\.\\d+)?") String budgetAmount,
-        @Pattern(regexp="VND|USD|EUR|GBP|CNY|JPY|KRW") String budgetCurrency,
+        @Pattern(regexp="VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB") String budgetCurrency,
         boolean budgetPending,@Valid ProductDataRequirement data,boolean dataPending,
         @Size(max=160) String selectedSku,boolean selectionInvalid,
         @Size(max=6) List<@Size(max=160) String> displayedSkus,

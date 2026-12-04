@@ -65,6 +65,14 @@ final class ProductSelection {
             +"|데이터(?:가|이)?\\s*(?:제일|가장)\\s*많|가장\\s*많은\\s*데이터|최대\\s*데이터"
             +"|データ(?:が|の)?\\s*一番多|最大データ|\\b(?:le plus de donnees|le plus de data|la plus grande quantite de donnees)\\b|容量(?:が|の)?\\s*一番多"
             +"|(?:เน็ต|ดาต้า|อินเทอร์เน็ต|ข้อมูล)(?:เยอะ|มาก|สูง)ที่สุด|(?:ได้)?(?:เน็ต|ดาต้า|ข้อมูล)เยอะสุด|ปริมาณข้อมูลมากที่สุด");
+    private static final Pattern HIGHEST_PRICE_PREFERENCE = Pattern.compile(
+            "\\b(?:most\\s+expensive|highest\\s+price|priciest|top\\s+price)\\b"
+            + "|\\b(?:dat\\s+nhat|mac\\s+nhat|gia\\s+cao\\s+nhat|nhieu\\s+tien\\s+nhat|cao\\s+cap\\s+nhat)\\b"
+            + "|最贵|最貴|价格最高|價格最高|价钱最高|價錢最高"
+            + "|제일\\s*비싼|가장\\s*비싼|최고가|가격이\\s*(?:제일|가장)\\s*높은"
+            + "|一番高[いく]|最も高[いく]|最高値|価格が一番高"
+            + "|\\b(?:le\\s+plus\\s+cher|la\\s+plus\\s+chere|prix\\s+le\\s+plus\\s+eleve|tarif\\s+le\\s+plus\\s+eleve)\\b"
+            + "|แพงที่สุด|แพงสุด|ราคาแพงที่สุด|ราคาแพงสุด|ราคาสูงสุด|ราคาสูงที่สุด");
     private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
             "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
             +"|\\b(?:this|that)\\s+(?:one|plan|package|option|esim)\\b"
@@ -116,14 +124,17 @@ final class ProductSelection {
         if (text == null || text.isBlank()) return Preference.NONE;
         String normalized = ProductCatalogService.normalize(text);
         boolean russian = RussianSalesInput.enabled(normalized);
-        if (russian && RUSSIAN_HIGHEST_PRICE.matcher(normalized).find()) return Preference.HIGHEST_PRICE;
         boolean cheapest = CHEAPEST_PREFERENCE.matcher(normalized).find()
                 || russian && RUSSIAN_CHEAPEST.matcher(normalized).find();
         boolean highestData = HIGHEST_DATA_PREFERENCE.matcher(normalized).find()
                 || russian && RUSSIAN_HIGHEST_DATA.matcher(normalized).find();
-        if (cheapest && !highestData) return Preference.CHEAPEST;
-        if (highestData && !cheapest) return Preference.HIGHEST_DATA;
-        return Preference.NONE;
+        boolean highestPrice = HIGHEST_PRICE_PREFERENCE.matcher(normalized).find()
+                || russian && RUSSIAN_HIGHEST_PRICE.matcher(normalized).find();
+        int matches = (cheapest ? 1 : 0) + (highestData ? 1 : 0) + (highestPrice ? 1 : 0);
+        if (matches != 1) return Preference.NONE;
+        if (cheapest) return Preference.CHEAPEST;
+        if (highestData) return Preference.HIGHEST_DATA;
+        return Preference.HIGHEST_PRICE;
     }
 
     static PriceChoice priceChoice(String text) {
