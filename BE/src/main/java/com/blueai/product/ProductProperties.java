@@ -12,6 +12,7 @@ public class ProductProperties {
     private int syncRetryAttempts = 3;
     private Duration syncRetryDelay = Duration.ofSeconds(90);
     private boolean hybridExtractorEnabled;
+    private boolean llmCatalogFallbackEnabled;
     private String sourceEnvironment = "AUTO";
     private boolean productionApproved;
     private boolean requireVerifiedCatalog;
@@ -32,6 +33,8 @@ public class ProductProperties {
     public void setSyncRetryDelay(Duration value) { syncRetryDelay = value; }
     public boolean isHybridExtractorEnabled() { return hybridExtractorEnabled; }
     public void setHybridExtractorEnabled(boolean value) { hybridExtractorEnabled = value; }
+    public boolean isLlmCatalogFallbackEnabled() { return llmCatalogFallbackEnabled; }
+    public void setLlmCatalogFallbackEnabled(boolean value) { llmCatalogFallbackEnabled = value; }
     public String getSourceEnvironment() { return sourceEnvironment; }
     public void setSourceEnvironment(String value) { sourceEnvironment = value; }
     public boolean isRequireVerifiedCatalog() { return requireVerifiedCatalog; }
