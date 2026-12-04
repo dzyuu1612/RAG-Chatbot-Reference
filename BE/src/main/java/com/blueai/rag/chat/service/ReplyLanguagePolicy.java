@@ -124,7 +124,7 @@ public final class ReplyLanguagePolicy {
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
             if (ReplyLanguages.thaiEnabled()) {
-                String thaiPreference = ThaiLanguage.request(clause, command);
+                String thaiPreference = ThaiLanguage.requestedLanguage(clause, command);
                 if (thaiPreference != null && thaiPreference.equals(ReplyLanguages.canonical(thaiPreference))) {
                     preference = thaiPreference;
                 }
@@ -178,7 +178,7 @@ public final class ReplyLanguagePolicy {
     }
 
     public static boolean isFrenchLanguageOnlyRequest(String message) {
-        if (message == null || !message.equals(QUOTED_TEXT.matcher(message).replaceAll(" "))) return false;
+        if (!ReplyLanguages.frenchEnabled() || message == null || !message.equals(QUOTED_TEXT.matcher(message).replaceAll(" "))) return false;
         String text = normalize(message);
         text = text.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
         text = text.replaceFirst(" (?:s il vous plait|svp|please|nhe|giup minh)$", "");
