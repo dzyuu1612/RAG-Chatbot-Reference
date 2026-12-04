@@ -1,0 +1,16 @@
+title = "BlueAI Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic CI, QA sandbox, and unit/integration test fixtures containing non-secret test placeholders"
+paths = [
+  '''^\.github/workflows/verify\.yml$''',
+  '''^BE/\.env\.(?:qa|production)\.example$''',
+  '''^BE/src/main/resources/application-(?:local|dev|qa)\.properties$''',
+  '''^BE/ops/(?:qa-sandbox/|test-)''',
+  '''^BE/src/test/''',
+  '''^FE/src/.*\.test\.tsx?$''',
+  '''^feature-rag-chatbot/rag-chatbot/tests/''',
+]

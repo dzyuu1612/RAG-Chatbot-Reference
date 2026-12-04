@@ -22,6 +22,10 @@ try {
     Set-Content -LiteralPath $webhookSecret -Value $testWebhookUrl -NoNewline -Encoding ascii
     $envText = [IO.File]::ReadAllText($productionExample)
     $envText = [regex]::Replace($envText, '(?m)^ALERTMANAGER_WEBHOOK_URL=.*$', "ALERTMANAGER_WEBHOOK_URL=$testWebhookUrl")
+    $envText = [regex]::Replace($envText, '(?m)^APP_WORKER_API_KEY=.*$', 'APP_WORKER_API_KEY=ci-worker-secret-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')
+    if ($envText -notmatch '(?m)^APP_DATA_ENCRYPTION_KEYS=') {
+        $envText += "`nAPP_DATA_ENCRYPTION_KEYS=v1:Y2ktZGF0YS1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcy1sb25nIQ==`n"
+    }
     Set-Content -LiteralPath $envFixture -Value $envText -Encoding utf8NoBOM
 
     # Verify the .env-style file resolves production settings without printing

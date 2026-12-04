@@ -53,6 +53,7 @@ const backendScript = `
         bytes,
         forwardedFor: req.headers['x-forwarded-for'],
         forwardedProto: req.headers['x-forwarded-proto'],
+        requestId: req.headers['x-request-id'],
       }));
     });
   }).listen(8080, '0.0.0.0');
@@ -144,17 +145,21 @@ try {
 
   for (const path of ['/api/test-headers', '/api/v1/widget/bot-test/sessions',
     '/api/v1/runtime/sessions/session-test/messages']) {
-    const baseline = (await (await request(path, { method: 'POST', body: '{}' })).json()).forwardedFor;
+    const baselineBody = await (await request(path, { method: 'POST', body: '{}' })).json();
+    const baseline = baselineBody.forwardedFor;
     assert(isIP(baseline), `${path}: baseline forwarded address must be one valid IP`);
+    assert.match(baselineBody.requestId ?? '', /^[0-9a-f]{32}$/, `${path}: missing X-Request-Id fallback`);
     const forged = await request(path, {
       method: 'POST', body: '{}', headers: {
         'x-forwarded-for': '203.0.113.123, 198.51.100.7',
         'x-forwarded-proto': 'https',
+        'x-request-id': 'edge-request-id-12345',
       },
     });
     const forgedBody = await forged.json();
     assert.equal(forgedBody.forwardedFor, baseline, `${path}: forwarded header was appended instead of replaced`);
     assert.equal(forgedBody.forwardedProto, 'https', `${path}: X-Forwarded-Proto was not preserved`);
+    assert.equal(forgedBody.requestId, 'edge-request-id-12345', `${path}: X-Request-Id was not preserved`);
   }
 
   for (let i = 0; i < 10; i++) {

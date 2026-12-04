@@ -13,6 +13,12 @@ services:
       AI_TOKEN_QUOTA_ENABLED: "true"
       GOOGLE_API_KEY: "${GOOGLE_API_KEY:?Set GOOGLE_API_KEY in the deployment environment}"
       JAVA_WORKER_API_KEY: "${APP_WORKER_API_KEY:?Set APP_WORKER_API_KEY in the deployment environment}"
+      VECTOR_BACKEND: "${VECTOR_BACKEND:-faiss}"
+      QDRANT_URL: "${QDRANT_URL:-}"
+      QDRANT_API_KEY: "${QDRANT_API_KEY:-}"
+    networks:
+      - default
+      - monitoring
 
   redis:
     ports: !override []
@@ -42,8 +48,12 @@ services:
     ports: !override []
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      DB_SSL_MODE: "${DB_SSL_MODE:-PREFERRED}"
+      DB_URL: "jdbc:mysql://mysql:3306/blueai_auth?sslMode=${DB_SSL_MODE:-PREFERRED}&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
       DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in the deployment environment}"
       APP_JWT_SECRET: "${APP_JWT_SECRET:?Set APP_JWT_SECRET in the deployment environment}"
+      APP_DATA_ENCRYPTION_KEYS: "${APP_DATA_ENCRYPTION_KEYS:?Set APP_DATA_ENCRYPTION_KEYS in the deployment environment}"
+      APP_DOCUMENTS_STORAGE_BACKEND: "${APP_DOCUMENTS_STORAGE_BACKEND:-local}"
       APP_JWT_ISSUER: "${APP_JWT_ISSUER:-blueai-auth}"
       APP_JWT_AUDIENCE: "${APP_JWT_AUDIENCE:-blueai-api}"
       APP_PUBLIC_REGISTRATION_ENABLED: "false"

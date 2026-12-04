@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  security-gates:
+    name: Automated secret and vulnerability gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan working tree for leaked secrets (Gitleaks)
+        run: docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo zricethezav/gitleaks:v8.24.2@sha256:b5918eb91b8d2473cec722f066abb4352e4ffdc4ec9f4283ec143aba9ec9ebc4 dir . --config BE/ops/gitleaks.toml --no-banner --redact --exit-code 1
+      - name: Scan dependencies, secrets and IaC configuration (Trivy)
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src aquasec/trivy:0.59.1@sha256:029e990b328d149bf0a9ffe355919041e1f86192db2df47e217f8a36dd42ceac fs --scanners vuln,secret --severity CRITICAL --ignore-unfixed --exit-code 1 .
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src aquasec/trivy:0.59.1@sha256:029e990b328d149bf0a9ffe355919041e1f86192db2df47e217f8a36dd42ceac config --severity CRITICAL --exit-code 1 .
+
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
@@ -210,7 +222,9 @@ jobs:
       GOOGLE_API_KEY: ci-not-a-real-provider-key
       DB_PASSWORD: ci-not-a-real-db-password
       MYSQL_ROOT_PASSWORD: ci-not-a-real-root-password
+      REDIS_PASSWORD: ci-not-a-real-redis-password-xxxxxxxxxxxxxxxx
       APP_JWT_SECRET: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      APP_DATA_ENCRYPTION_KEYS: v1:Y2ktZGF0YS1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcy1sb25nIQ==
       APP_WORKER_API_KEY: ci-worker-secret-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
       APP_CORS_ALLOWED_ORIGINS: https://app.example.test
       APP_WIDGET_ALLOWED_ORIGINS: https://widget.example.test
@@ -227,6 +241,8 @@ jobs:
         run: node BE/ops/test-production-compose.mjs
       - name: Validate Nginx configuration
         run: docker run --rm --add-host auth-api:127.0.0.1 -v "$GITHUB_WORKSPACE/FE/nginx.conf:/etc/nginx/conf.d/default.conf:ro" -v "$GITHUB_WORKSPACE/FE/security-headers.conf:/etc/nginx/snippets/security-headers.conf:ro" nginx:1.30-alpine@sha256:0985e772fb9f729e6fa0980da05fca5d9c468e870eed43071545afa9d2e27d94 nginx -t
+      - name: Validate Prometheus configuration and alert rules
+        run: docker run --rm --entrypoint promtool -v "$GITHUB_WORKSPACE/BE/ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" -v "$GITHUB_WORKSPACE/BE/ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro" prom/prometheus:v3.2.1 check config /etc/prometheus/prometheus.yml
       - name: Validate Alloy log collector
         run: |
           node BE/ops/test-alloy-config.mjs

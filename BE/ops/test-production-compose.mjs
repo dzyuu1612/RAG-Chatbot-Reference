@@ -13,7 +13,9 @@ const result = spawnSync('docker', ['compose', '--env-file', 'FE/.env.example',
     GOOGLE_API_KEY: 'ci-not-a-real-provider-key',
     DB_PASSWORD: 'ci-not-a-real-db-password',
     MYSQL_ROOT_PASSWORD: 'ci-not-a-real-root-password',
+    REDIS_PASSWORD: 'ci-not-a-real-redis-password-xxxxxxxxxxxxxxxx',
     APP_JWT_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
+    APP_DATA_ENCRYPTION_KEYS: 'v1:Y2ktZGF0YS1lbmNyeXB0aW9uLWtleS0zMi1ieXRlcy1sb25nIQ==',
     APP_WORKER_API_KEY: 'ci-worker-secret-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
     APP_CORS_ALLOWED_ORIGINS: 'https://app.example.test',
     APP_WIDGET_ALLOWED_ORIGINS: 'https://widget.example.test',
@@ -43,6 +45,13 @@ assert.equal(services['auth-api'].depends_on.mysql.condition, 'service_healthy')
 assert.equal(services['auth-api'].depends_on['rag-ai'].condition, 'service_healthy');
 assert.equal(services['auth-api'].depends_on.redis.condition, 'service_healthy');
 assert.equal(services['auth-api'].environment.SPRING_PROFILES_ACTIVE, 'prod');
+assert.equal(services['auth-api'].environment.DB_SSL_MODE, 'PREFERRED');
+assert.equal(services['auth-api'].environment.APP_DOCUMENTS_STORAGE_BACKEND, 'local');
+assert(services['auth-api'].environment.APP_DATA_ENCRYPTION_KEYS, 'APP_DATA_ENCRYPTION_KEYS must be wired');
+assert(services['auth-api'].environment.SPRING_DATA_REDIS_PASSWORD, 'SPRING_DATA_REDIS_PASSWORD must be wired');
+assert.equal(services['rag-ai'].environment.VECTOR_BACKEND, 'faiss');
+assert.equal(services['rag-ai'].environment.QDRANT_URL, '');
+assert.equal(services['rag-ai'].environment.QDRANT_API_KEY, '');
 assert.equal(services['auth-api'].environment.APP_RAG_WORKER_ORIGIN, 'http://rag-ai:8000');
 assert.equal(services['auth-api'].environment.APP_PUBLIC_REGISTRATION_ENABLED, 'false');
 assert.equal(services['auth-api'].environment.APP_RAG_ALLOW_SHARED_DEMO_KNOWLEDGE, 'false');
