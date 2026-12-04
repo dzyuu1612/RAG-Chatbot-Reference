@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 /** Accepts a checkout reply only when its monetary amounts agree with the verified catalogue quote. */
 final class CheckoutQuoteText {
     private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|euros?|[€$£¥₫₽฿])";
-    private static final Pattern PRICE = Pattern.compile(
+    static final Pattern PRICE = Pattern.compile(
             "(?iu)(?<![A-Za-z0-9_.,])(?:(?<prefix>" + CURRENCY + ")\\h*)?"
                     + "(?<amount>(?:\\d{1,3}(?:\\h+\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)*))(?:\\h*(?<suffix>" + CURRENCY + "))?"
                     + "(?![A-Za-z0-9_])");
@@ -47,7 +47,7 @@ final class CheckoutQuoteText {
         return found ? Optional.of(quotes.appendTail(customerText).toString()) : Optional.empty();
     }
 
-    private static BigDecimal parseAmount(String raw) {
+    static BigDecimal parseAmount(String raw) {
         String s = compact(raw);
         if (s.isEmpty()) return null;
         int lastDot = s.lastIndexOf('.');
@@ -93,7 +93,7 @@ final class CheckoutQuoteText {
         return text.replaceAll("\\h", "");
     }
 
-    private static boolean currencyMatches(String token, String currency) {
+    static boolean currencyMatches(String token, String currency) {
         if (token == null) return true;
         return switch (token.toLowerCase(Locale.ROOT)) {
             case "€", "euro", "euros" -> "EUR".equals(currency);

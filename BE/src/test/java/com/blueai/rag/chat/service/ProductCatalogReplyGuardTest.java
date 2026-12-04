@@ -1,0 +1,136 @@
+package com.blueai.rag.chat.service;
+
+import com.blueai.product.ProductAdvisor;
+import com.blueai.product.ProductCatalogToolAgent;
+import com.blueai.product.ProductFacts;
+import com.blueai.rag.conversation.model.AnswerStatus;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ProductCatalogReplyGuardTest {
+
+    private static final ReplyLanguagePolicy.State EN = new ReplyLanguagePolicy.State("en", true);
+    private static final ReplyLanguagePolicy.State VI = new ReplyLanguagePolicy.State("vi", true);
+
+    private static ProductFacts fact(String sku, String price, String currency, String env) {
+        return new ProductFacts(
+                sku,
+                "Travel eSIM " + sku,
+                Set.of("JP"),
+                7,
+                new ProductFacts.DataAllowance(BigDecimal.valueOf(10240), "MB", ProductFacts.DataAllowance.Period.TOTAL),
+                new BigDecimal(price),
+                currency,
+                new ProductFacts.Provenance("https://catalog.test", env, "snap-1", Instant.now())
+        );
+    }
+
+    private static ProductAdvisor.Grounding grounding(ProductAdvisor.Status status, ProductFacts... facts) {
+        return new ProductAdvisor.Grounding("PRODUCT CATALOGUE", List.of(), status, List.of(facts), Set.of());
+    }
+
+    @Test
+    void rejectsNullBlankAndFallbackLlmRepliesUsingDeterministicFallback() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        var nullReply = ProductCatalogReplyGuard.verifyOrFallback(null, g, EN);
+        assertThat(nullReply.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(nullReply.text()).contains("BLU-ESIM-JP-7D");
+
+        var blankReply = ProductCatalogReplyGuard.verifyOrFallback(GroundedReplyComposer.Reply.answered("   "), g, EN);
+        assertThat(blankReply.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(blankReply.text()).contains("BLU-ESIM-JP-7D");
+
+        var llmFallback = ProductCatalogReplyGuard.verifyOrFallback(GroundedReplyComposer.safeFallback(EN), g, EN);
+        assertThat(llmFallback.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(llmFallback.text()).contains("BLU-ESIM-JP-7D");
+
+        var staleGrounding = grounding(ProductAdvisor.Status.STALE);
+        var staleFallback = ProductCatalogReplyGuard.verifyOrFallback(null, staleGrounding, EN);
+        assertThat(staleFallback.fallback()).isTrue();
+        assertThat(staleFallback.status()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
+    }
+
+    @Test
+    void rejectsHallucinatedSkusInAllSupportedTokenShapes() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        var badBlu = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Try BLU-ESIM-JP-30D for 150,000 VND."), g, EN);
+        assertThat(badBlu.text()).contains("BLU-ESIM-JP-7D").doesNotContain("BLU-ESIM-JP-30D");
+
+        var badSkuPrefix = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("You can choose SKU: FAKE99 for 150,000 VND."), g, EN);
+        assertThat(badSkuPrefix.text()).contains("BLU-ESIM-JP-7D").doesNotContain("FAKE99");
+
+        var badCode = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Recommended plan is DASH-KR-1GB-7D at 150,000 VND."), g, EN);
+        assertThat(badCode.text()).contains("BLU-ESIM-JP-7D").doesNotContain("DASH-KR-1GB-7D");
+    }
+
+    @Test
+    void rejectsFabricatedOrCurrencyMismatchedPricesAndAllowsNonCurrencyNumbers() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var f2 = fact("DASH-JP-10GB-7D", "12.50", "EUR", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1, f2);
+
+        var wrongPrice = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("BLU-ESIM-JP-7D is 99,000 VND."), g, EN);
+        assertThat(wrongPrice.text()).contains("150,000 VND").doesNotContain("99,000");
+
+        var wrongCurrency = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("BLU-ESIM-JP-7D is $150000."), g, EN);
+        assertThat(wrongCurrency.text()).doesNotContain("$150000");
+
+        var validMultiFact = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(
+                        "Option 1: BLU-ESIM-JP-7D. (7 days, 10 GB) costs 150,000 VND; Option 2: DASH-JP-10GB-7D costs 12,50 €."),
+                g, EN);
+        assertThat(validMultiFact.text())
+                .contains("BLU-ESIM-JP-7D", "150,000 VND", "DASH-JP-10GB-7D", "12,50 €");
+    }
+
+    @Test
+    void rejectsLeakedCitationMarkers() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        var leaked = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("BLU-ESIM-JP-7D costs 150,000 VND [S1]."), g, EN);
+        assertThat(leaked.text()).doesNotContain("[S1]");
+        assertThat(leaked.text()).contains("BLU-ESIM-JP-7D");
+    }
+
+    @Test
+    void appendsSandboxNoticeOnlyWhenSandboxPresentAndMissingFromReply() {
+        var sandboxFact = fact("BLU-ESIM-JP-7D", "150000", "VND", "SANDBOX");
+        var sandboxGrounding = grounding(ProductAdvisor.Status.MATCHES, sandboxFact);
+
+        var missingNotice = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Gói BLU-ESIM-JP-7D có giá 150,000 VND."),
+                sandboxGrounding, VI);
+        assertThat(missingNotice.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(missingNotice.text()).contains(ProductCatalogToolAgent.sandboxNotice(VI));
+
+        var alreadyHasSandbox = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("BLU-ESIM-JP-7D is 150,000 VND (sandbox test data)."),
+                sandboxGrounding, EN);
+        assertThat(alreadyHasSandbox.text())
+                .isEqualTo("BLU-ESIM-JP-7D is 150,000 VND (sandbox test data).");
+
+        var prodFact = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var prodGrounding = grounding(ProductAdvisor.Status.MATCHES, prodFact);
+        var prodReply = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("BLU-ESIM-JP-7D is 150,000 VND."),
+                prodGrounding, EN);
+        assertThat(prodReply.text()).isEqualTo("BLU-ESIM-JP-7D is 150,000 VND.");
+    }
+}
