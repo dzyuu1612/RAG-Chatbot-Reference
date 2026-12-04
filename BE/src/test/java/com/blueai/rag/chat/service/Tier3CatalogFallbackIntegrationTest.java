@@ -410,4 +410,50 @@ class Tier3CatalogFallbackIntegrationTest {
         verify(completion, times(1)).complete(anyList());
         verifyNoInteractions(retrievalFactory);
     }
+
+    @Test
+    void openComparisonWithoutPriorSkusHandsOffToTier3AndRespectsPassToKbOrDisplayedGuard() throws Exception {
+        seedJapanPlans();
+        var config = botWithoutCheckoutNode(List.of(kbDoc.getId()));
+        String address = "127.30.5.1";
+        var session = runtime.createSession(config.bot().publicKey(), address);
+        var conversation = conversations.saveAndFlush(new Conversation(owner, "Open Comparison Tier3"));
+
+        String openCompareQuestion = "Mình đi Nhật 7 ngày, hay xem YouTube nhiều nên cần gói nhiều data, bạn so sánh giúp mình gói rẻ nhất và gói đắt nhất rồi tư vấn nên chọn gói nào nhé?";
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.95,"needs_kb_context":false,"countries":["JP"],"min_days":7,"sort_order":"PRICE_SPREAD","limit":6}
+                """);
+        when(completion.complete(anyList())).thenReturn(
+                "So sánh eSIM Nhật Bản 7 ngày: JP-BUDGET-86K (86,000 VND) tiết kiệm, còn JP-PRO-250K (250,000 VND) phù hợp xem YouTube nhiều. SANDBOX.");
+
+        var chatTurn = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(openCompareQuestion));
+        var previewTurn = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(openCompareQuestion, null));
+        var widgetTurn = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), openCompareQuestion), address);
+
+        for (String text : List.of(chatTurn.assistantMessage().content(), previewTurn.message(), widgetTurn.result().message())) {
+            assertThat(text).contains("JP-BUDGET-86K", "86,000 VND", "JP-PRO-250K", "250,000 VND", "SANDBOX");
+        }
+        assertThat(chatTurn.assistantMessage().answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(previewTurn.answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(widgetTurn.result().answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(persistedChatProductState(conversation.getId()).path("displayedSkus"))
+                .hasSize(2);
+
+        // When Tier 3 declines (PASS_TO_KB), deferred Tier 1 comparison clarification still applies safely
+        var conversation2 = conversations.saveAndFlush(new Conversation(owner, "Open Comparison Declined"));
+        var session2 = runtime.createSession(config.bot().publicKey(), address);
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"action":"KB_ONLY","confidence":0.90}
+                """);
+        var chatDeclined = chat.ask(owner.getId(), conversation2.getId(), new AskQuestionRequest(openCompareQuestion));
+        var previewDeclined = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(openCompareQuestion, null));
+        var widgetDeclined = runtime.message(session2.sessionId(), session2.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), openCompareQuestion), address);
+
+        assertThat(chatDeclined.assistantMessage().answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+        assertThat(previewDeclined.answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+        assertThat(widgetDeclined.result().answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+        assertThat(chatDeclined.assistantMessage().content()).contains("mã các gói cần so sánh");
+    }
 }

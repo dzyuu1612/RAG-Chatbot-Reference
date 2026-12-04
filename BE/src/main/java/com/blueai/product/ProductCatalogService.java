@@ -35,7 +35,7 @@ public class ProductCatalogService {
         public PageResult { items = List.copyOf(items); }
     }
     public enum Availability { READY, UNAVAILABLE, STALE }
-    public enum SortOrder { PRICE_ASC, PRICE_DESC, DATA_DESC, VALIDITY_ASC }
+    public enum SortOrder { PRICE_ASC, PRICE_DESC, PRICE_SPREAD, DATA_DESC, VALIDITY_ASC }
     public record AdviceSnapshot(Availability availability, List<ProductFacts> facts, List<ProductFacts> shorterPlans) {
         public AdviceSnapshot { facts = List.copyOf(facts); shorterPlans=List.copyOf(shorterPlans); }
         public AdviceSnapshot(Availability availability,List<ProductFacts> facts) { this(availability,facts,List.of()); }
@@ -295,6 +295,25 @@ public class ProductCatalogService {
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
 
+        if (effectiveSort == SortOrder.PRICE_SPREAD) {
+            int cheapestCount = Math.max(1, boundedLimit / 2);
+            int expensiveCount = Math.max(1, boundedLimit - cheapestCount);
+            List<ProductFacts> cheapest = eligible(
+                    spec, Sort.by("currencyCode", "sellingPrice", "sku"), data, effectiveRequirements, 0, cheapestCount);
+            List<ProductFacts> expensive = eligible(
+                    spec,
+                    Sort.by(Sort.Order.asc("currencyCode"), Sort.Order.desc("sellingPrice"), Sort.Order.asc("sku")),
+                    data, effectiveRequirements, 0, Math.max(expensiveCount, boundedLimit));
+            Map<String, ProductFacts> merged = new LinkedHashMap<>();
+            for (ProductFacts fact : cheapest) {
+                merged.putIfAbsent(fact.sku(), fact);
+            }
+            for (ProductFacts fact : expensive) {
+                if (merged.size() >= boundedLimit) break;
+                merged.putIfAbsent(fact.sku(), fact);
+            }
+            return new AdviceSnapshot(Availability.READY, List.copyOf(merged.values()));
+        }
         if (effectiveSort == SortOrder.DATA_DESC) {
             List<ProductFacts> pool = new ArrayList<>(
                     eligible(spec, Sort.by("currencyCode", "sellingPrice", "sku"), data, effectiveRequirements, 0, 128));
@@ -312,7 +331,7 @@ public class ProductCatalogService {
                     Sort.Order.asc("currencyCode"),
                     Sort.Order.asc("sellingPrice"),
                     Sort.Order.asc("sku"));
-            case DATA_DESC -> throw new IllegalStateException("Handled above");
+            case PRICE_SPREAD, DATA_DESC -> throw new IllegalStateException("Handled above");
         };
         return new AdviceSnapshot(Availability.READY, eligible(spec, sort, data, effectiveRequirements, 0, boundedLimit));
     }

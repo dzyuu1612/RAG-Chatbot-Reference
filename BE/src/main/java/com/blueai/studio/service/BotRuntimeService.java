@@ -381,11 +381,17 @@ public class BotRuntimeService {
                         ? ragChatService.resolveProductForWidgetTurn(
                                 snapshot, trimmedMessage, state.history(), originalProductState)
                         : null;
+                ProductAdvisor.Grounding deferredTier1Comparison = null;
                 RuntimeResponse result;
                 if (product != null && product.isOrderSelection()) {
                     result = handleWidgetOrderSelection(snapshot, state, trimmedMessage, language, product);
                 } else {
                     var productReply = product == null ? null : ragChatService.widgetProductReply(product, language);
+                    if (productReply != null && RagChatService.isOpenComparisonEligibleForTier3(
+                            product, trimmedMessage, originalProductState)) {
+                        deferredTier1Comparison = product;
+                        productReply = null;
+                    }
                     if (productReply != null) {
                         var reply = productReply.reply();
                         result = new RuntimeResponse(
@@ -410,15 +416,19 @@ public class BotRuntimeService {
                             } else {
                                 WidgetCoreReply turn;
                                 if (tier3 == null) {
-                                    turn = ragChatService.answerForWidgetTurn(
-                                            snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                    turn = deferredTier1Comparison != null
+                                            ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
+                                            : ragChatService.answerForWidgetTurn(
+                                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
                                 } else {
                                     turn = switch (tier3.outcome()) {
                                         case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
                                         case CATALOG_CONSULTATION -> ragChatService.answerWidgetProductConsultation(
                                                 snapshot, trimmedMessage, state.history(), language, tier3);
-                                        case PASS_TO_KB, ORDER_SELECTION -> ragChatService.answerWidgetKbOnly(
-                                                snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                        case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
+                                                ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
+                                                : ragChatService.answerWidgetKbOnly(
+                                                        snapshot, trimmedMessage, state.history(), language, originalProductState);
                                     };
                                 }
                                 if (turn == null) {

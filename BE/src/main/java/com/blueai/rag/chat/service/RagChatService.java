@@ -152,6 +152,7 @@ public class RagChatService {
         BilingualReplyService.bindLanguage(language);
         dialogContext = dialogCoordinator.languageContext(dialogContext, language);
         ProductConversationState originalProductState = dialogContext == null ? null : dialogContext.productState();
+        ProductAdvisor.Grounding deferredTier1Comparison = null;
         // Verified product advice/clarification precedes broad Dialog purchase intents.
         // Core-off bots retain their configured operational flow.
         boolean coreEnabled = activeConfiguration == null
@@ -164,12 +165,16 @@ public class RagChatService {
             }
             var verified = replyBuilder.productReply(product, language);
             if (verified != null) {
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
-                return replyBuilder.saveAnswer(
-                        conversation, question, verified.text(), product.sources(),
-                        context.sources(), AnswerOrigin.CORE, verified.status());
+                if (isOpenComparisonEligibleForTier3(product, question, originalProductState)) {
+                    deferredTier1Comparison = product;
+                } else {
+                    conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                            activeConfiguration,
+                            dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
+                    return replyBuilder.saveAnswer(
+                            conversation, question, verified.text(), product.sources(),
+                            context.sources(), AnswerOrigin.CORE, verified.status());
+                }
             }
         }
         var checkout = activeConfiguration == null ? null : pendingCheckoutProduct(activeConfiguration.snapshot(), dialogContext, false);
@@ -244,6 +249,18 @@ public class RagChatService {
                         context.sources(), AnswerOrigin.CORE, consultation.reply().status());
             }
             case PASS_TO_KB -> {
+                if (deferredTier1Comparison != null) {
+                    var deferredReply = replyBuilder.productReply(deferredTier1Comparison, language);
+                    if (deferredReply != null) {
+                        conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                                activeConfiguration,
+                                dialogCoordinator.languageContext(null, language)
+                                        .withProductState(deferredTier1Comparison.continuation())));
+                        yield replyBuilder.saveAnswer(
+                                conversation, question, deferredReply.text(), deferredTier1Comparison.sources(),
+                                context.sources(), AnswerOrigin.CORE, deferredReply.status());
+                    }
+                }
                 List<RagChatReplyBuilder.RetrievedChunk> chunks = context.contextRecall()
                         ? List.of()
                         : replyBuilder.retrieve(ownerId, context.retrievalQuery());
@@ -281,6 +298,7 @@ public class RagChatService {
                 request.message(), request.context(), dialogCoordinator.boundPreviewContext(base, request.history()));
         BilingualReplyService.bindLanguage(language);
         ProductConversationState originalProductState = request.context() == null ? null : request.context().productState();
+        ProductAdvisor.Grounding deferredTier1Comparison = null;
         if (!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
             List<LlmChatMessage> productHistory = new ArrayList<>();
             base.recentHistory().forEach(item -> productHistory.add(
@@ -294,12 +312,16 @@ public class RagChatService {
             }
             var verified = replyBuilder.productReply(product, language);
             if (verified != null) {
-                return new RuntimeResponse(
-                        verified.text(), null, Map.of(), "BlueAI Core",
-                        dialogCoordinator.languageContext(null, language).withProductState(product.continuation()),
-                        verified.fallback())
-                        .withEvidence(product.sources(), List.of())
-                        .withAnswerStatus(verified.status());
+                if (isOpenComparisonEligibleForTier3(product, request.message(), originalProductState)) {
+                    deferredTier1Comparison = product;
+                } else {
+                    return new RuntimeResponse(
+                            verified.text(), null, Map.of(), "BlueAI Core",
+                            dialogCoordinator.languageContext(null, language).withProductState(product.continuation()),
+                            verified.fallback())
+                            .withEvidence(product.sources(), List.of())
+                            .withAnswerStatus(verified.status());
+                }
             }
         }
         var checkout = pendingCheckoutProduct(snapshot, request.context(), false);
@@ -375,6 +397,18 @@ public class RagChatService {
                             .withAnswerStatus(consultation.reply().status());
                 }
                 case PASS_TO_KB -> {
+                    if (deferredTier1Comparison != null) {
+                        var deferredReply = replyBuilder.productReply(deferredTier1Comparison, language);
+                        if (deferredReply != null) {
+                            yield new RuntimeResponse(
+                                    deferredReply.text(), null, Map.of(), "BlueAI Core",
+                                    dialogCoordinator.languageContext(null, language)
+                                            .withProductState(deferredTier1Comparison.continuation()),
+                                    deferredReply.fallback())
+                                    .withEvidence(deferredTier1Comparison.sources(), List.of())
+                                    .withAnswerStatus(deferredReply.status());
+                        }
+                    }
                     List<RagSourceResponse> sources = context.contextRecall()
                             ? List.of()
                             : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, context.retrievalQuery()));
@@ -546,6 +580,24 @@ public class RagChatService {
         BilingualReplyService.bindLanguage(language);
         requireActiveUser(snapshot.ownerId());
         return replyBuilder.composeWidgetTurn(snapshot, question, history, language, state);
+    }
+
+    private static final java.util.regex.Pattern EXPLICIT_SKU_TOKEN = java.util.regex.Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_])(?:BLU-ESIM-[A-Za-z0-9._-]+|"
+                    + "SKU\\s*(?:[:=]\\s*[A-Za-z0-9._-]+|(?=[A-Za-z0-9_-]*(?:\\d|-|_))[A-Za-z0-9._-]+|(?-i:[A-Z0-9]{2,}))|"
+                    + "(?-i:(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+))(?![A-Za-z0-9_])");
+
+    public static boolean isOpenComparisonEligibleForTier3(
+            ProductAdvisor.Grounding product,
+            String question,
+            ProductConversationState originalProductState) {
+        return product != null
+                && product.status() == ProductAdvisor.Status.NEEDS_DETAILS
+                && product.details().contains(ProductAdvisor.Detail.COMPARISON)
+                && product.facts().isEmpty()
+                && (originalProductState == null || originalProductState.displayedSkus().isEmpty())
+                && question != null
+                && !EXPLICIT_SKU_TOKEN.matcher(question).find();
     }
 
     public ProductCatalogToolAgent.Resolution resolveTier3CatalogForWidgetTurn(

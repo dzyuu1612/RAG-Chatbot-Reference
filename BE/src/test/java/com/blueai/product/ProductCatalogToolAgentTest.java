@@ -462,6 +462,11 @@ class ProductCatalogToolAgentTest {
                     .extracting(ProductFacts::sku)
                     .containsExactly("JP-30-UNL", "JP-15-MID", "APAC-A1", "JP-7-SMALL");
 
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.PRICE_SPREAD, 4).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-7-SMALL", "APAC-A1", "JP-30-UNL", "JP-15-MID");
+
             assertThat(realCatalog.searchForLlmTool(null, "asia", "apac-a1", 10,
                     new ProductCatalogService.Budget(new BigDecimal("20"), "USD"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 6).facts())
@@ -473,6 +478,22 @@ class ProductCatalogToolAgentTest {
                     new ProductCatalogService.Budget(new BigDecimal("20"), "USD"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 6).availability())
                     .isEqualTo(ProductCatalogService.Availability.UNAVAILABLE);
+        }
+
+        @Test
+        void searchForLlmToolAcceptsThbAndRubBudgets() {
+            syncPlans(
+                    plan("TH-1", "TH", "Asia", 7, "3072", 1, "350", "THB"),
+                    plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB")
+            );
+            assertThat(realCatalog.searchForLlmTool(Set.of("TH"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("400"), "THB"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("TH-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("RU"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("1000"), "RUB"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("RU-1");
         }
     }
 }

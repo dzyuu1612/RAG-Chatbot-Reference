@@ -43,7 +43,7 @@ public class ProductCatalogToolAgent {
     private static final BigDecimal MAX_DATA_MB = new BigDecimal("1000000000");
 
     private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
-    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW");
+    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW", "RUB", "THB");
     private static final Set<String> VALID_NETWORKS = Set.of("4G", "5G");
     private static final Map<String, String> CANONICAL_REGIONS = Map.of(
             "global", "Global",
@@ -77,12 +77,12 @@ public class ProductCatalogToolAgent {
               "bundle_query": string | null,
               "min_days": integer (1..3650) | null,
               "max_budget_amount": positive number | null,
-              "max_budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | null,
+              "max_budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | null,
               "data_gb": positive number | null,
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
               "top_up_required": boolean | null,
-              "sort_order": "PRICE_ASC" | "PRICE_DESC" | "DATA_DESC" | "VALIDITY_ASC" | null,
+              "sort_order": "PRICE_ASC" | "PRICE_DESC" | "PRICE_SPREAD" | "DATA_DESC" | "VALIDITY_ASC" | null,
               "limit": integer (1..6) | null,
               "selected_sku": string | null,
               "option_index": integer (1..6) | null,
@@ -92,7 +92,8 @@ public class ProductCatalogToolAgent {
             - Never invent prices, SKUs, or availability.
             - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, refund/cancellation policies, or non-catalog questions.
             - Use "INSPECT_DISPLAYED" when the user asks details or compares previously displayed SKUs without confirming purchase.
-            - Use "SEARCH_CATALOG" when the user asks for plans, prices, recommendations, availability, cheapest/largest-data comparisons, or filtered browsing.
+            - Use "SEARCH_CATALOG" when the user asks for plans, prices, recommendations, availability, cheapest/most-expensive/largest-data comparisons across the catalog, or filtered browsing.
+            - Use "PRICE_SPREAD" for sort_order when the user asks to compare the cheapest and most expensive plans or compare options across the price range.
             - Use "SELECT_FOR_CHECKOUT" ONLY when the user explicitly chooses or confirms buying/ordering a specific plan (via SKU, 1-based option_index, or superlative preference).
             - Set "needs_kb_context" to true only if the question also asks policy, installation, compatibility, or support questions alongside catalog lookup.
             - When the user refines duration, budget, data, or sort without changing destination, preserve the destination from Existing conversation state in countries/region/bundle_query; if the user switches destination or asks to browse all plans, update or clear them.
