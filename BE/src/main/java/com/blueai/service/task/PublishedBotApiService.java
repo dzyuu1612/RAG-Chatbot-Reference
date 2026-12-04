@@ -2,6 +2,7 @@ package com.blueai.service.task;
 
 import static com.blueai.service.task.AiTaskRequestValidator.*;
 
+import com.blueai.model.quota.AiUsageActor;
 import com.blueai.model.task.PublishedApiPrincipal;
 import com.blueai.config.auth.ApiException;
 import com.blueai.model.auth.UserRole;
@@ -126,8 +127,11 @@ public class PublishedBotApiService {
             return Map.of("id", created.sessionId(), "token", encrypted);
         });
         String id = binding.get("id");
-        var reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
-                new RuntimeMessageRequest(hash(messageId), text, sourceUrl, customerContext));
+        final com.blueai.view.studio.BotStudioDtos.RuntimeMessageResponse reply;
+        try (var ignored = AiUsageActor.forOwner(principal.ownerId(), "COMPLETION")) {
+            reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
+                    new RuntimeMessageRequest(hash(messageId), text, sourceUrl, customerContext));
+        }
         tx.executeWithoutResult(status -> requireLiveKey(principal));
         return Map.of("answer", reply.result().message(), "fallback", reply.result().fallback(),
                 "userId", userId, "conversationId", conversationId, "messageId", messageId,

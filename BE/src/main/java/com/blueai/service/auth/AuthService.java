@@ -11,9 +11,12 @@ import com.blueai.model.auth.User;
 import com.blueai.model.auth.UserStatus;
 import com.blueai.repository.auth.RefreshTokenRepository;
 import com.blueai.repository.auth.UserRepository;
+import com.blueai.service.studio.WidgetClientAddressResolver;
 import com.blueai.service.studio.WidgetRateLimiter;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -24,6 +27,9 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -42,6 +48,8 @@ import java.util.UUID;
 public class AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String FALLBACK_DUMMY_BCRYPT_HASH =
+            "{bcrypt}$2a$10$7EqJtq98hPqEX7fNZaFWoOHiH.4cT1hQ2n9qA7c4G5Q0E1s7H8l6e";
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -51,7 +59,11 @@ public class AuthService {
     private final AuthAuditLogService auditLogService;
     private final EntityManager entityManager;
     private final WidgetRateLimiter rateLimiter;
+    private final WidgetClientAddressResolver clientAddressResolver;
     private final int loginAttemptsPerMinute;
+    private final int loginIpAttemptsPerMinute;
+    private final int unknownLoginAuditCapPerMinute;
+    private final String dummyPasswordHash;
 
     public AuthService(
             UserRepository userRepository,
@@ -62,7 +74,38 @@ public class AuthService {
             AuthAuditLogService auditLogService,
             EntityManager entityManager,
             WidgetRateLimiter rateLimiter,
-            @Value("${app.auth.login-attempts-per-minute:20}") int loginAttemptsPerMinute
+            int loginAttemptsPerMinute
+    ) {
+        this(
+                userRepository,
+                refreshTokenRepository,
+                passwordEncoder,
+                jwtEncoder,
+                jwtProperties,
+                auditLogService,
+                entityManager,
+                rateLimiter,
+                null,
+                loginAttemptsPerMinute,
+                30,
+                10
+        );
+    }
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtEncoder jwtEncoder,
+            JwtProperties jwtProperties,
+            AuthAuditLogService auditLogService,
+            EntityManager entityManager,
+            WidgetRateLimiter rateLimiter,
+            @Autowired(required = false) WidgetClientAddressResolver clientAddressResolver,
+            @Value("${app.auth.login-attempts-per-minute:20}") int loginAttemptsPerMinute,
+            @Value("${app.auth.login-ip-attempts-per-minute:30}") int loginIpAttemptsPerMinute,
+            @Value("${app.auth.unknown-login-audit-cap-per-minute:10}") int unknownLoginAuditCapPerMinute
     ) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -72,7 +115,16 @@ public class AuthService {
         this.auditLogService = auditLogService;
         this.entityManager = entityManager;
         this.rateLimiter = rateLimiter;
+        this.clientAddressResolver = clientAddressResolver;
         this.loginAttemptsPerMinute = loginAttemptsPerMinute;
+        this.loginIpAttemptsPerMinute = loginIpAttemptsPerMinute;
+        this.unknownLoginAuditCapPerMinute = unknownLoginAuditCapPerMinute;
+        String encodedDummy = passwordEncoder == null
+                ? null
+                : passwordEncoder.encode("blueai-dummy-timing-guard-password-not-valid");
+        this.dummyPasswordHash = (encodedDummy == null || encodedDummy.isBlank())
+                ? FALLBACK_DUMMY_BCRYPT_HASH
+                : encodedDummy;
     }
 
     @Transactional
@@ -92,15 +144,30 @@ public class AuthService {
     // Authentication failures intentionally commit their audit, never a session.
     @Transactional(noRollbackFor = ApiException.class)
     public AuthResponse login(LoginRequest request) {
+        return login(request, null);
+    }
+
+    @Transactional(noRollbackFor = ApiException.class)
+    public AuthResponse login(LoginRequest request, String clientAddress) {
+        String effectiveClientAddress = (clientAddress != null && !clientAddress.isBlank())
+                ? clientAddress.trim()
+                : resolveCurrentClientAddress();
+        if (effectiveClientAddress != null && !effectiveClientAddress.isBlank()) {
+            rateLimiter.check("login-ip:" + rateLimiter.clientKey(effectiveClientAddress), loginIpAttemptsPerMinute,
+                    Duration.ofMinutes(1), "Too many login attempts. Try again later.", "AUTH_RATE_LIMITED");
+        }
         String email = normalizeEmail(request.email());
         rateLimiter.check("login-account:" + rateLimiter.clientKey(email), loginAttemptsPerMinute,
                 Duration.ofMinutes(1), "Too many login attempts. Try again later.", "AUTH_RATE_LIMITED");
         if (request.password().getBytes(StandardCharsets.UTF_8).length > 72) {
+            passwordEncoder.matches("oversized-password-timing-guard", dummyPasswordHash);
             throw invalidCredentials();
         }
         User user = userRepository.findByEmail(email).orElse(null);
         if (user == null) {
-            auditLogService.recordInTransaction("LOGIN", "FAILURE", null, null);
+            // Always run BCrypt against a dummy hash so unknown emails have identical timing.
+            passwordEncoder.matches(request.password(), dummyPasswordHash);
+            recordUnknownAccountLoginFailure();
             throw invalidCredentials();
         }
         String verifiedPasswordHash = user.getPasswordHash();
@@ -339,6 +406,38 @@ public class AuthService {
 
     private ApiException invalidCredentials() {
         return new ApiException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "Email or password is invalid.");
+    }
+
+    private void recordUnknownAccountLoginFailure() {
+        if (unknownLoginAuditCapPerMinute <= 0) {
+            return;
+        }
+        try {
+            rateLimiter.check(
+                    "login-unknown-audit:global",
+                    unknownLoginAuditCapPerMinute,
+                    Duration.ofMinutes(1),
+                    "Unknown login audit cap reached.",
+                    "AUTH_AUDIT_CAPPED"
+            );
+            auditLogService.recordInTransaction("LOGIN", "FAILURE", null, null);
+        } catch (ApiException ignored) {
+            // Bounded audit cap prevents unbounded auth_audit_logs table growth on email spray attacks.
+        }
+    }
+
+    private String resolveCurrentClientAddress() {
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (!(attributes instanceof ServletRequestAttributes servletAttributes)) {
+            return null;
+        }
+        HttpServletRequest httpRequest = servletAttributes.getRequest();
+        if (httpRequest == null) {
+            return null;
+        }
+        return clientAddressResolver != null
+                ? clientAddressResolver.resolve(httpRequest)
+                : httpRequest.getRemoteAddr();
     }
 
     private String normalizeEmail(String email) {

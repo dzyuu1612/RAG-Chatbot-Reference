@@ -53,4 +53,48 @@ class AiQuotaApiIntegrationTest {
             .contentType(MediaType.APPLICATION_JSON).content("{\"inputBound\":10}" ))
             .andExpect(status().isOk()).andExpect(jsonPath("$.id").isNotEmpty());
     }
+
+    @Test void workerConfirmAcceptsSystemEmbeddingOnlyAndRejectsUserCompletionReservations() throws Exception {
+        User user = users.saveAndFlush(new User(
+                UUID.randomUUID() + "@worker-guard.test",
+                encoder.encode("QA-Token-Password123!"),
+                "Worker Guard QA",
+                UserRole.ADMIN
+        ));
+        AiTokenQuotaService.Reservation userReservation;
+        try (var ignored = com.blueai.model.quota.AiUsageActor.forOwner(user.getId(), "COMPLETION")) {
+            userReservation = quota.reserve("COMPLETION", 150, 50);
+        }
+
+        // Worker endpoint cannot settle a user's COMPLETION reservation
+        mvc.perform(post("/api/v1/internal/documents/ai-quota/confirm")
+                        .header("X-Worker-Api-Key", "test-worker-api-key-for-integration-tests")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "reservation", userReservation,
+                                "promptTokens", 5,
+                                "measurement", "COUNT_TOKENS"
+                        ))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WORKER_EMBEDDING_RESERVATION_REQUIRED"));
+
+        // Worker endpoint settles its own unattributed EMBEDDING reservation cleanly
+        String reservedJson = mvc.perform(post("/api/v1/internal/documents/ai-quota/reserve")
+                        .header("X-Worker-Api-Key", "test-worker-api-key-for-integration-tests")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"inputBound\":40}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        var workerReservation = mapper.readValue(reservedJson, AiTokenQuotaService.Reservation.class);
+
+        mvc.perform(post("/api/v1/internal/documents/ai-quota/confirm")
+                        .header("X-Worker-Api-Key", "test-worker-api-key-for-integration-tests")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "reservation", workerReservation,
+                                "promptTokens", 12,
+                                "measurement", "COUNT_TOKENS"
+                        ))))
+                .andExpect(status().isOk());
+    }
 }

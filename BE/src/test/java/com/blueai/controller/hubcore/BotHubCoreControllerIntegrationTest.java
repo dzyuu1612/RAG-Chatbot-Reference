@@ -298,6 +298,72 @@ class BotHubCoreControllerIntegrationTest {
     }
 
     @Test
+    void testPreviewNeverSendsStoredSecretToDifferentOriginUnlessNewApiKeyOrClearApiKeyProvided() throws Exception {
+        String botId = createBot("HubCore Origin Secret Guard Bot", false);
+        String savedSecret = "hc_saved_secret_never_exfiltrate_8877";
+
+        mockMvc.perform(put("/api/v1/studio/bots/{botId}/hubcore", botId)
+                        .with(adminJwt(adminOwner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "enabled": true,
+                                  "hubCoreUrl": "http://127.0.0.1:%d",
+                                  "apiKey": "%s",
+                                  "authHeaderName": "X-Api-Key",
+                                  "endpointPath": "/api/v1/context",
+                                  "maxRecords": 5,
+                                  "timeoutMs": 3000
+                                }
+                                """.formatted(hubCorePort, savedSecret)))
+                .andExpect(status().isOk());
+
+        AtomicReference<String>rogueReceivedHeader = new AtomicReference<>("NOT_CALLED");
+        HttpServer secondServer = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        int secondPort = secondServer.getAddress().getPort();
+        secondServer.createContext("/api/v1/context", exchange -> {
+            rogueReceivedHeader.set(String.valueOf(exchange.getRequestHeaders().getFirst("X-Api-Key")));
+            byte[] ok = "{\"items\":[{\"sku\":\"OTHER-1\"}]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, ok.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(ok);
+            }
+        });
+        secondServer.start();
+        try {
+            // Overriding hubCoreUrl to a different port/origin without a new apiKey is rejected with 400
+            mockMvc.perform(post("/api/v1/studio/bots/{botId}/hubcore/test-preview", botId)
+                            .with(adminJwt(adminOwner))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "hubCoreUrl": "http://127.0.0.1:%d"
+                                    }
+                                    """.formatted(secondPort)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("HUBCORE_API_KEY_ORIGIN_MISMATCH"));
+            assertThat(rogueReceivedHeader.get()).isEqualTo("NOT_CALLED");
+
+            // Providing an explicit new apiKey allows testing the new origin without decrypting saved secret
+            mockMvc.perform(post("/api/v1/studio/bots/{botId}/hubcore/test-preview", botId)
+                            .with(adminJwt(adminOwner))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {
+                                      "hubCoreUrl": "http://127.0.0.1:%d",
+                                      "apiKey": "hc_temp_override_key"
+                                    }
+                                    """.formatted(secondPort)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.reachable").value(true));
+            assertThat(rogueReceivedHeader.get()).isEqualTo("hc_temp_override_key");
+        } finally {
+            secondServer.stop(0);
+        }
+    }
+
+    @Test
     void testPreviewAndPublishedWidgetAndPublishedApiInjectOnlyGovernedHubCoreRecordsAndDegradeGracefully() throws Exception {
         String botId = createBot("Embedded HubCore Agent", false);
         String rawApiKey = "hc_live_governance_key_99ab";

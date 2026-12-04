@@ -3,6 +3,7 @@ package com.blueai.service.task;
 import static com.blueai.service.task.AiTaskRequestValidator.*;
 
 import com.blueai.config.task.AiTaskException;
+import com.blueai.model.quota.AiUsageActor;
 import com.blueai.model.task.AiClientPrincipal;
 import com.blueai.repository.task.IntegrationClientRepository;
 import com.blueai.config.auth.ApiException;
@@ -96,8 +97,11 @@ public class IntegrationBotService {
         String text = requiredText(body.path("input"), "text", 2000);
         String encrypted = tx.execute(status -> authorizedSession(client, sessionId, context));
         String requestId = hash(json(new TreeMap<>(context)));
-        var reply = runtimeCall(() -> runtime.message(sessionId, cipher.decrypt(sessionId, encrypted),
-                new RuntimeMessageRequest(requestId, text), "integration:" + client.clientId()));
+        final com.blueai.view.studio.BotStudioDtos.RuntimeMessageResponse reply;
+        try (var ignored = AiUsageActor.forOwner(client.ownerId(), "COMPLETION")) {
+            reply = runtimeCall(() -> runtime.message(sessionId, cipher.decrypt(sessionId, encrypted),
+                    new RuntimeMessageRequest(requestId, text), "integration:" + client.clientId()));
+        }
         // Recheck grants and ownership before exposing a newly generated or replayed answer.
         tx.executeWithoutResult(status -> authorizedSession(client, sessionId, context));
         return Map.of("sessionId", reply.sessionId(), "requestId", reply.requestId(),

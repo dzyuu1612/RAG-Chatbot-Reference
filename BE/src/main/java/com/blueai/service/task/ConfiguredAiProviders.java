@@ -1,8 +1,11 @@
 package com.blueai.service.task;
 
+import com.blueai.config.auth.ApiException;
 import com.blueai.config.task.AiTaskProperties;
 import com.blueai.config.task.AiTaskException;
 import com.blueai.config.rag.chat.RagChatProperties;
+import com.blueai.model.quota.AiUsageActor;
+import com.blueai.service.quota.AiTokenQuotaService;
 import com.blueai.service.system.GeminiUsageService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +42,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /** Configured provider adapters with bounded bodies and abortable deadline enforcement. */
 @Component
@@ -55,6 +59,12 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
     private final GeminiUsageService usageService;
     private final String workerApiKey;
     private final URI trustedWorkerOrigin;
+    private AiTokenQuotaService tokenQuota;
+
+    @Autowired(required = false)
+    public void setTokenQuota(AiTokenQuotaService tokenQuota) {
+        this.tokenQuota = tokenQuota;
+    }
 
     public ConfiguredAiProviders(
             RagChatProperties config, ObjectMapper mapper, AiTaskProperties ignored) {
@@ -110,24 +120,65 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
                     "AI_PROVIDER_NOT_CONFIGURED",
                     "Configured AI provider is unavailable.");
         }
+        if (!deadline.isAfter(Instant.now())) {
+            throw deadlineExceeded();
+        }
         List<Map<String, String>> messages = new ArrayList<>();
         messages.add(Map.of("role", "system", "content", system));
         messages.addAll(history);
         messages.add(Map.of("role", "user", "content", input));
+        String promptText = messages.stream()
+                .map(m -> m.getOrDefault("role", "") + ":" + m.getOrDefault("content", ""))
+                .collect(Collectors.joining("\n"));
+        AiTokenQuotaService.Reservation reservation = reserveQuota(
+                AiUsageActor.operationKind(),
+                AiTokenQuotaService.inputBound(promptText),
+                tokenQuota == null ? 0 : tokenQuota.maxOutputTokens()
+        );
+        Map<String, Object> payload;
+        if (reservation != null) {
+            payload = new LinkedHashMap<>();
+            payload.put("model", config.getLlmModel());
+            payload.put("messages", messages);
+            payload.put("temperature", 0.0);
+            payload.put("max_tokens", tokenQuota.maxOutputTokens());
+            payload.put("operation_id", reservation.id());
+        } else {
+            payload = Map.of(
+                    "model", config.getLlmModel(),
+                    "messages", messages,
+                    "temperature", 0.0
+            );
+        }
         JsonNode response =
                 post(
                         config.getLlmBaseUrl(),
                         config.getLlmChatPath(),
-                        Map.of(
-                                "model",
-                                config.getLlmModel(),
-                                "messages",
-                                messages,
-                                "temperature",
-                                0.0),
+                        payload,
                         config.getLlmApiKey(),
                         deadline,
-                        false);
+                        false,
+                        reservation);
+        JsonNode usage = response.path("usage");
+        boolean hasValidUsage = usage.path("prompt_tokens").isIntegralNumber()
+                && usage.path("completion_tokens").isIntegralNumber()
+                && usage.path("total_tokens").isIntegralNumber()
+                && usage.path("prompt_tokens").asLong() >= 0
+                && usage.path("completion_tokens").asLong() >= 0
+                && usage.path("total_tokens").asLong() >= usage.path("prompt_tokens").asLong()
+                && usage.path("total_tokens").asLong() >= usage.path("completion_tokens").asLong();
+        if (reservation != null && hasValidUsage) {
+            try {
+                tokenQuota.confirm(
+                        reservation,
+                        usage.path("prompt_tokens").asLong(),
+                        usage.path("completion_tokens").asLong(),
+                        usage.path("total_tokens").asLong()
+                );
+            } catch (DataAccessException | TransactionException exception) {
+                LOG.warn("Could not confirm AI token quota reservation for completed AI task.", exception);
+            }
+        }
         if (!response.isObject()
                 || !response.path("choices").isArray()
                 || response.path("choices").isEmpty()) {
@@ -135,11 +186,7 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
         }
         JsonNode content = response.path("choices").get(0).path("message").path("content");
         if (!content.isTextual()) throw invalid();
-        JsonNode usage = response.path("usage");
-        if (usageService != null
-                && usage.path("prompt_tokens").isIntegralNumber()
-                && usage.path("completion_tokens").isIntegralNumber()
-                && usage.path("total_tokens").isIntegralNumber()) {
+        if (usageService != null && hasValidUsage) {
             try {
                 usageService.record(
                         response.path("model").asText(config.getLlmModel()),
@@ -163,37 +210,87 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
                     "AI_RETRIEVAL_NOT_CONFIGURED",
                     "RAG retrieval is unavailable.");
         }
-        JsonNode response =
-                post(
-                        config.getRetrievalBaseUrl(),
-                        config.getRetrievalSearchPath(),
-                        Map.of(
-                                "userId",
-                                owner,
-                                "query",
-                                query,
-                                "limit",
-                                20,
-                                "allowedDocumentIds",
-                                allowlist),
-                        null,
-                        deadline,
-                        true);
-        if (!response.isObject()
-                || !response.path("matches").isArray()
-                || response.path("matches").size() > 20) throw invalid();
-        Set<String> chunkIds = new HashSet<>();
-        for (JsonNode match : response.path("matches")) {
-            if (!match.isObject()
-                    || !nonBlank(match.path("documentId"), 64)
-                    || !nonBlank(match.path("chunkId"), 128)
-                    || !nonBlank(match.path("content"), 6000)
-                    || !nonBlank(match.path("filename"), 255)
-                    || !chunkIds.add(match.path("chunkId").asText())) {
-                throw invalid();
-            }
+        if (!deadline.isAfter(Instant.now())) {
+            throw deadlineExceeded();
         }
-        return response.path("matches");
+        AiUsageActor.Scope scope = AiUsageActor.current() == null
+                ? AiUsageActor.forOwner(owner, "COMPLETION")
+                : () -> { };
+        try (scope) {
+            AiTokenQuotaService.Reservation reservation = reserveQuota(
+                    "EMBEDDING",
+                    AiTokenQuotaService.inputBound(query == null ? "" : query),
+                    0
+            );
+            JsonNode response =
+                    post(
+                            config.getRetrievalBaseUrl(),
+                            config.getRetrievalSearchPath(),
+                            Map.of(
+                                    "userId",
+                                    owner,
+                                    "query",
+                                    query,
+                                    "limit",
+                                    20,
+                                    "allowedDocumentIds",
+                                    allowlist),
+                            null,
+                            deadline,
+                            true,
+                            reservation);
+            if (reservation != null && response.isObject()
+                    && response.path("embeddingTokens").isIntegralNumber()
+                    && response.path("embeddingTokens").asLong() >= 0) {
+                long embTokens = response.path("embeddingTokens").asLong();
+                try {
+                    if ("COUNT_TOKENS".equals(response.path("embeddingCountMethod").asText())) {
+                        tokenQuota.confirmCountedInput(reservation, embTokens);
+                    } else {
+                        tokenQuota.confirm(reservation, embTokens, 0L, embTokens);
+                    }
+                } catch (DataAccessException | TransactionException exception) {
+                    LOG.warn("Could not confirm retrieval embedding quota reservation.", exception);
+                }
+            }
+            if (!response.isObject()
+                    || !response.path("matches").isArray()
+                    || response.path("matches").size() > 20) throw invalid();
+            Set<String> chunkIds = new HashSet<>();
+            for (JsonNode match : response.path("matches")) {
+                if (!match.isObject()
+                        || !nonBlank(match.path("documentId"), 64)
+                        || !nonBlank(match.path("chunkId"), 128)
+                        || !nonBlank(match.path("content"), 6000)
+                        || !nonBlank(match.path("filename"), 255)
+                        || !chunkIds.add(match.path("chunkId").asText())) {
+                    throw invalid();
+                }
+            }
+            return response.path("matches");
+        }
+    }
+
+    private AiTokenQuotaService.Reservation reserveQuota(String kind, long inputBound, int outputBound) {
+        if (tokenQuota == null) {
+            return null;
+        }
+        try {
+            return tokenQuota.reserve(kind, inputBound, outputBound);
+        } catch (ApiException exception) {
+            throw new AiTaskException(exception.getStatus(), exception.getCode(), exception.getMessage());
+        }
+    }
+
+    private void releaseQuota(AiTokenQuotaService.Reservation reservation) {
+        if (tokenQuota == null || reservation == null) {
+            return;
+        }
+        try {
+            tokenQuota.release(reservation);
+        } catch (RuntimeException exception) {
+            LOG.warn("Could not release rejected AI token quota reservation.", exception);
+        }
     }
 
     private JsonNode post(
@@ -202,8 +299,10 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
             Object payload,
             String apiKey,
             Instant deadline,
-            boolean retrieval) {
+            boolean retrieval,
+            AiTokenQuotaService.Reservation reservation) {
         if (!UPSTREAM_SLOTS.tryAcquire()) {
+            releaseQuota(reservation);
             throw new AiTaskException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "AI_PROVIDER_CAPACITY",
@@ -214,7 +313,10 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
         AtomicBoolean expired = new AtomicBoolean(false);
         try {
             long remainingMillis = Duration.between(Instant.now(), deadline).toMillis();
-            if (remainingMillis <= 0) throw deadlineExceeded();
+            if (remainingMillis <= 0) {
+                releaseQuota(reservation);
+                throw deadlineExceeded();
+            }
             URI target = URI.create(base + path);
             request = new HttpPost(target);
             request.setHeader("Content-Type", ContentType.APPLICATION_JSON.getMimeType());
@@ -248,6 +350,9 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
                     response -> {
                         int status = response.getCode();
                         if (status < 200 || status >= 300) {
+                            if (status == 429 || (status >= 400 && status < 500 && status != 408)) {
+                                releaseQuota(reservation);
+                            }
                             if (status == 429)
                                 throw new AiTaskException(
                                         HttpStatus.TOO_MANY_REQUESTS,

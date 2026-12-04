@@ -121,6 +121,11 @@ public class User {
     }
 
     public void changeRole(UserRole role) {
+        java.util.Objects.requireNonNull(role, "role must not be null");
+        if (this.role != role) {
+            this.authVersion++;
+            this.activeSessionId = null;
+        }
         this.role = role;
     }
 
