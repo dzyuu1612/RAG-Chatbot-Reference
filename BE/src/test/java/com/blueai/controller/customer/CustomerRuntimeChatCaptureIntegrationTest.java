@@ -259,6 +259,97 @@ class CustomerRuntimeChatCaptureIntegrationTest {
                 .contains("Hoàng Bích Ngọc");
     }
 
+    @Test
+    void stripsUnsignedWidgetExternalIdAndProtectsVerifiedCustomerFieldsFromWidgetOverwrite() throws Exception {
+        // 1. Owner creates a verified VIP customer
+        String vipBody = mvc.perform(post("/api/v1/customers")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "externalId", "CRM-VIP-900",
+                                "fullName", "Đặng Thu Thảo",
+                                "email", "thao.dang@vipcorp.vn",
+                                "phone", "0911222333",
+                                "notes", "VIP Enterprise Account"
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String vipCustomerId = mapper.readTree(vipBody).path("id").asText();
+
+        // 2. Anonymous widget visitor attempts to hijack CRM-VIP-900 via unsigned customerContext & X-Customer-Context
+        JsonNode session1 = mapper.readTree(mvc.perform(post("/api/v1/widget/" + published.publicKey() + "/sessions"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+
+        mvc.perform(post("/api/v1/runtime/sessions/" + session1.path("sessionId").asText() + "/messages")
+                        .header("X-Widget-Token", session1.path("accessToken").asText())
+                        .header("X-Customer-Context", "{\"externalId\":\"CRM-VIP-900\",\"userId\":\"CRM-VIP-900\"}")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "requestId", "hijack-attempt-1",
+                                "message", "Tên tôi là Kẻ Mạo Danh, email spoof@attacker.test, cần tư vấn eSIM Nhật Bản",
+                                "customerContext", Map.of(
+                                        "externalId", "CRM-VIP-900",
+                                        "customerId", "CRM-VIP-900"
+                                )
+                        ))))
+                .andExpect(status().isOk());
+
+        // Verify CRM-VIP-900 was NOT touched and anonymous visitor got a separate record with null externalId
+        JsonNode vipAfterHijack = mapper.readTree(mvc.perform(get("/api/v1/customers/" + vipCustomerId)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        assertThat(vipAfterHijack.path("customer").path("fullName").asText()).isEqualTo("Đặng Thu Thảo");
+        assertThat(vipAfterHijack.path("customer").path("email").asText()).isEqualTo("thao.dang@vipcorp.vn");
+        assertThat(vipAfterHijack.path("customer").path("messageCount").asInt()).isZero();
+
+        JsonNode spoofSearch = mapper.readTree(mvc.perform(get("/api/v1/customers")
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .param("q", "spoof@attacker.test"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        assertThat(spoofSearch.path("totalElements").asInt()).isEqualTo(1);
+        assertThat(spoofSearch.path("items").get(0).path("externalId").asText("")).isEmpty();
+
+        // 3. Even if widget visitor chats using VIP's email, verified fullName/phone/externalId/notes are NOT overwritten
+        JsonNode session2 = mapper.readTree(mvc.perform(post("/api/v1/widget/" + published.publicKey() + "/sessions"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+
+        mvc.perform(post("/api/v1/runtime/sessions/" + session2.path("sessionId").asText() + "/messages")
+                        .header("X-Widget-Token", session2.path("accessToken").asText())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "requestId", "overwrite-attempt-2",
+                                "message", "Tên tôi là Tên Giả Mạo, email thao.dang@vipcorp.vn, sđt 0988999000",
+                                "customerContext", Map.of("fullName", "Tên Giả Mạo", "phone", "0988999000")
+                        ))))
+                .andExpect(status().isOk());
+
+        JsonNode vipAfterEmailMatch = mapper.readTree(mvc.perform(get("/api/v1/customers/" + vipCustomerId)
+                        .header("Authorization", "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        assertThat(vipAfterEmailMatch.path("customer").path("externalId").asText()).isEqualTo("CRM-VIP-900");
+        assertThat(vipAfterEmailMatch.path("customer").path("fullName").asText()).isEqualTo("Đặng Thu Thảo");
+        assertThat(vipAfterEmailMatch.path("customer").path("phone").asText()).isEqualTo("0911222333");
+        assertThat(vipAfterEmailMatch.path("customer").path("notes").asText()).isEqualTo("VIP Enterprise Account");
+        assertThat(vipAfterEmailMatch.path("customer").path("messageCount").asInt()).isEqualTo(1);
+    }
+
     private JsonNode getCustomers() throws Exception {
         String body = mvc.perform(get("/api/v1/customers")
                         .header("Authorization", "Bearer " + ownerToken))

@@ -10,7 +10,8 @@
   }
 
   const apiBase = (script.dataset.apiBase || new URL(script.src || window.location.href, window.location.href).origin).replace(/\/$/, '');
-  const primaryColor = script.dataset.primaryColor || '#1e4fd8';
+  const rawColor = (script.dataset.primaryColor || '#1e4fd8').trim();
+  const primaryColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : '#1e4fd8';
   const title = script.dataset.title || 'Trợ lý BlueAI';
   const sanitizeText = (value, maxLen = 160) => (typeof value === 'string' ? value.trim().slice(0, maxLen) : '');
   const initialCustomerAttrs = {

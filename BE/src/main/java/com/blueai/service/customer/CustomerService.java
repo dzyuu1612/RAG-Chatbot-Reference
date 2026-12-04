@@ -153,6 +153,7 @@ public class CustomerService {
     public CustomerView createCustomer(String ownerId, UpsertCustomerRequest request) {
         String normalizedEmail = validateAndNormalizeEmail(request.email());
         String normalizedPhone = validateAndNormalizePhone(request.phone());
+        jsonCodec.validateCustomAttributesSize(request.customAttributes());
         if (!hasText(request.fullName())
                 && !hasText(normalizedEmail)
                 && !hasText(normalizedPhone)
@@ -258,6 +259,11 @@ public class CustomerService {
 
     @Transactional
     public UpsertResult upsertCustomer(CaptureCommand command) {
+        boolean unauthenticatedChannel = isUnauthenticatedChannel(command.sourceChannel());
+        if (command.sourceChannel() != CustomerSourceChannel.WIDGET_CHAT) {
+            jsonCodec.validateCustomAttributesSize(command.customAttributes());
+        }
+
         Optional<Customer> existingOpt = findMatchingCustomer(
                 command.ownerId(),
                 command.externalId(),
@@ -272,28 +278,28 @@ public class CustomerService {
                 command.sourceChannel() != null ? command.sourceChannel() : CustomerSourceChannel.MANUAL
         ));
 
-        if (hasText(command.externalId())) {
+        if (hasText(command.externalId()) && (created || !unauthenticatedChannel || !hasText(customer.getExternalId()))) {
             customer.setExternalId(cleanNullable(command.externalId(), 128));
         }
-        if (hasText(command.fullName())) {
+        if (hasText(command.fullName()) && (created || !unauthenticatedChannel || !hasText(customer.getFullName()))) {
             customer.setFullName(cleanNullable(command.fullName(), 160));
         }
-        if (hasText(command.email())) {
+        if (hasText(command.email()) && (created || !unauthenticatedChannel || !hasText(customer.getEmail()))) {
             String normalizedEmail = extractorService.normalizeEmail(command.email());
             if (normalizedEmail != null) {
                 customer.setEmail(normalizedEmail);
             }
         }
-        if (hasText(command.phone())) {
+        if (hasText(command.phone()) && (created || !unauthenticatedChannel || !hasText(customer.getPhone()))) {
             String normalizedPhone = extractorService.normalizePhone(command.phone());
             if (normalizedPhone != null) {
                 customer.setPhone(normalizedPhone);
             }
         }
-        if (hasText(command.company())) {
+        if (hasText(command.company()) && (created || !unauthenticatedChannel || !hasText(customer.getCompany()))) {
             customer.setCompany(cleanNullable(command.company(), 160));
         }
-        if (hasText(command.country())) {
+        if (hasText(command.country()) && (created || !unauthenticatedChannel || !hasText(customer.getCountry()))) {
             customer.setCountry(cleanNullable(command.country(), 120));
         }
         if (created && command.sourceChannel() != null) {
@@ -311,7 +317,7 @@ public class CustomerService {
         if (hasText(command.interestsSummary())) {
             customer.setInterestsSummary(cleanNullable(command.interestsSummary(), 4000));
         }
-        if (hasText(command.notes())) {
+        if (hasText(command.notes()) && (created || !unauthenticatedChannel || !hasText(customer.getNotes()))) {
             customer.setNotes(cleanNullable(command.notes(), 4000));
         }
 
@@ -323,13 +329,25 @@ public class CustomerService {
 
         if (command.customAttributes() != null && !command.customAttributes().isEmpty()) {
             Map<String, Object> mergedAttrs = new LinkedHashMap<>(jsonCodec.readObjectMap(customer.getCustomAttributesJson()));
-            mergedAttrs.putAll(CustomerJsonCodec.normalizeObjectMap(command.customAttributes()));
-            customer.setCustomAttributesJson(jsonCodec.writeObjectMap(mergedAttrs));
+            Map<String, Object> incomingAttrs = CustomerJsonCodec.normalizeObjectMap(command.customAttributes());
+            if (!created && unauthenticatedChannel) {
+                for (Map.Entry<String, Object> entry : incomingAttrs.entrySet()) {
+                    mergedAttrs.putIfAbsent(entry.getKey(), entry.getValue());
+                }
+            } else {
+                mergedAttrs.putAll(incomingAttrs);
+            }
+            if (command.sourceChannel() == CustomerSourceChannel.WIDGET_CHAT) {
+                customer.setCustomAttributesJson(jsonCodec.writeObjectMapBounded(mergedAttrs, customer.getCustomAttributesJson()));
+            } else {
+                customer.setCustomAttributesJson(jsonCodec.writeObjectMap(mergedAttrs));
+            }
         }
 
+        CustomerLeadStatus effectiveRequestedStatus = unauthenticatedChannel ? null : command.requestedLeadStatus();
         CustomerLeadStatus nextStatus = extractorService.resolveAutoPromotedLeadStatus(
                 created ? CustomerLeadStatus.NEW : customer.getLeadStatus(),
-                command.requestedLeadStatus(),
+                effectiveRequestedStatus,
                 customer.getEmail(),
                 customer.getPhone()
         );
@@ -489,6 +507,11 @@ public class CustomerService {
 
     public static Map<String, String> buildExtractedSummaryMap(ExtractedCustomerAttributes extracted) {
         return extracted == null ? Map.of() : extracted.extractedFields();
+    }
+
+    private static boolean isUnauthenticatedChannel(CustomerSourceChannel channel) {
+        return channel == CustomerSourceChannel.CUSTOMER_EMBED
+                || channel == CustomerSourceChannel.WIDGET_CHAT;
     }
 
     private static boolean hasText(String value) {

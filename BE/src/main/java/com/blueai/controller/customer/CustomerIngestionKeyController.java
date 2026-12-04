@@ -3,7 +3,9 @@ package com.blueai.controller.customer;
 import com.blueai.service.customer.CustomerKeyService;
 import com.blueai.view.customer.CreateCustomerIngestionKeyRequest;
 import com.blueai.view.customer.CreateCustomerIngestionKeyResponse;
+import com.blueai.view.customer.CreateCustomerViewerTokenRequest;
 import com.blueai.view.customer.CustomerIngestionKeyView;
+import com.blueai.view.customer.CustomerViewerTokenResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -53,5 +55,17 @@ public class CustomerIngestionKeyController {
     ) {
         keyService.deleteKey(jwt.getSubject(), id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{keyId}/viewer-token")
+    public ResponseEntity<CustomerViewerTokenResponse> createViewerToken(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable("keyId") String keyId,
+            @Valid @RequestBody CreateCustomerViewerTokenRequest request
+    ) {
+        CustomerViewerTokenResponse minted = keyService.mintViewerTokenForOwner(jwt.getSubject(), keyId, request);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(minted);
     }
 }

@@ -404,9 +404,12 @@ export const CustomersWorkspaceView: React.FC<CustomersWorkspaceViewProps> = ({ 
           creatingKey={controller.creatingKey}
           revokingKeyId={controller.revokingKeyId}
           newlyCreatedKey={controller.newlyCreatedKey}
+          mintingViewerToken={controller.mintingViewerToken}
+          mintedViewerToken={controller.mintedViewerToken}
           onCreateKey={controller.createIngestionKey}
           onDismissCreatedKey={controller.dismissCreatedKeyBanner}
           onRevokeKey={controller.revokeIngestionKey}
+          onCreateViewerToken={controller.createViewerToken}
           onNotify={showToast}
         />
       )}

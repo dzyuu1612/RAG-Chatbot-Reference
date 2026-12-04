@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Code2,
   Copy,
   Globe,
   KeyRound,
   Plus,
   ShieldAlert,
+  ShieldCheck,
   Terminal,
   Trash2,
   Webhook,
@@ -16,7 +18,9 @@ import {
   buildExternalCustomerApiExamples,
   type CreateCustomerIngestionKeyRequest,
   type CreateCustomerIngestionKeyResponse,
+  type CreateCustomerViewerTokenRequest,
   type CustomerIngestionKeyView,
+  type CustomerViewerTokenResponse,
 } from '../../models/customer/customerTypes';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -28,9 +32,15 @@ export interface CustomerEmbedAndApiPanelProps {
   creatingKey: boolean;
   revokingKeyId: string | null;
   newlyCreatedKey: CreateCustomerIngestionKeyResponse | null;
+  mintingViewerToken?: boolean;
+  mintedViewerToken?: CustomerViewerTokenResponse | null;
   onCreateKey: (payload: CreateCustomerIngestionKeyRequest) => Promise<CreateCustomerIngestionKeyResponse | null>;
   onDismissCreatedKey: () => void;
   onRevokeKey: (id: string) => Promise<boolean>;
+  onCreateViewerToken?: (
+    keyId: string,
+    payload: CreateCustomerViewerTokenRequest,
+  ) => Promise<CustomerViewerTokenResponse | null>;
   onNotify?: (message: string, type?: 'success' | 'info' | 'warning') => void;
 }
 
@@ -40,9 +50,12 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
   creatingKey,
   revokingKeyId,
   newlyCreatedKey,
+  mintingViewerToken = false,
+  mintedViewerToken = null,
   onCreateKey,
   onDismissCreatedKey,
   onRevokeKey,
+  onCreateViewerToken,
   onNotify,
 }) => {
   const defaultOrigin = typeof window !== 'undefined' && window.location?.origin
@@ -55,25 +68,43 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
 
   const [embedMode, setEmbedMode] = useState<'capture' | 'profile'>('capture');
+  const [selectedKeyId, setSelectedKeyId] = useState('');
   const [selectedEmbedKey, setSelectedEmbedKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(defaultOrigin);
   const [primaryColor, setPrimaryColor] = useState('#1e4fd8');
   const [embedTitle, setEmbedTitle] = useState('Kết nối cùng BlueAI');
   const [sampleExternalId, setSampleExternalId] = useState('CUS-1001');
-  const [sampleApiToken, setSampleApiToken] = useState('YOUR_X_CUSTOMER_API_KEY');
+  const [sampleViewerToken, setSampleViewerToken] = useState('vtok1.SHORT_LIVED_VIEWER_TOKEN');
+  const [viewerTokenTtlSeconds, setViewerTokenTtlSeconds] = useState(300);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const profileCapableKeys = keys.filter(item => item.active && item.allowEmbedRead);
 
   useEffect(() => {
     if (!selectedEmbedKey && keys.length > 0) {
       setSelectedEmbedKey(keys[0].embedPublicKey);
     }
-  }, [keys, selectedEmbedKey]);
+    if (!selectedKeyId && profileCapableKeys.length > 0) {
+      setSelectedKeyId(profileCapableKeys[0].id);
+    }
+  }, [keys, profileCapableKeys, selectedEmbedKey, selectedKeyId]);
 
   useEffect(() => {
     if (newlyCreatedKey) {
       setSelectedEmbedKey(newlyCreatedKey.key.embedPublicKey);
+      if (newlyCreatedKey.key.allowEmbedRead) {
+        setSelectedKeyId(newlyCreatedKey.key.id);
+      }
     }
   }, [newlyCreatedKey]);
+
+  useEffect(() => {
+    if (mintedViewerToken) {
+      setSelectedEmbedKey(mintedViewerToken.embedPublicKey);
+      setSampleExternalId(mintedViewerToken.externalId);
+      setSampleViewerToken(mintedViewerToken.viewerToken);
+    }
+  }, [mintedViewerToken]);
 
   const copyText = async (id: string, text: string, label: string) => {
     try {
@@ -104,6 +135,25 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
     }
   };
 
+  const handleMintViewerToken = async () => {
+    if (!onCreateViewerToken) return;
+    const targetKey = keys.find(item => item.id === selectedKeyId) ?? profileCapableKeys[0];
+    if (!targetKey) {
+      onNotify?.('Hãy tạo hoặc chọn một khóa bật allowEmbedRead trước khi cấp Viewer Token.', 'warning');
+      return;
+    }
+    const cleanExternalId = sampleExternalId.trim();
+    if (!cleanExternalId) {
+      onNotify?.('Vui lòng nhập mã khách hàng (externalId) để tạo Viewer Token.', 'warning');
+      return;
+    }
+    const clampedTtl = Math.max(60, Math.min(900, Number(viewerTokenTtlSeconds) || 300));
+    await onCreateViewerToken(targetKey.id, {
+      externalId: cleanExternalId,
+      ttlSeconds: clampedTtl,
+    });
+  };
+
   const activeSnippet = buildCustomerEmbedSnippet({
     baseUrl,
     embedPublicKey: selectedEmbedKey || 'emb_public_key_demo',
@@ -111,7 +161,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
     primaryColor,
     title: embedTitle,
     externalId: sampleExternalId,
-    apiToken: sampleApiToken,
+    viewerToken: sampleViewerToken,
   });
 
   const apiExamples = buildExternalCustomerApiExamples(
@@ -137,7 +187,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
                 </h3>
               </div>
               <p className="text-xs text-emerald-800 dark:text-emerald-300">
-                Sao chép ngay <code className="font-mono font-bold">rawApiKey</code> bên dưới để cấu hình vào CRM/ERP hoặc thẻ nhúng hồ sơ. Máy chủ chỉ lưu bản băm một chiều.
+                Sao chép ngay <code className="font-mono font-bold">rawApiKey</code> bên dưới cho máy chủ Backend CRM/ERP (header <code className="font-mono font-bold">X-Customer-Api-Key</code>). Tuyệt đối không đặt khóa này trong HTML trình duyệt; thẻ nhúng hồ sơ phải dùng <code className="font-mono font-bold">data-viewer-token</code> ngắn hạn.
               </p>
             </div>
             <Button variant="outline" size="sm" onClick={onDismissCreatedKey}>
@@ -147,7 +197,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
 
           <div className="mt-4 grid gap-3 lg:grid-cols-2">
             <div className="rounded-xl border border-emerald-200 bg-white p-3 dark:border-emerald-800/80 dark:bg-slate-900">
-              <p className="text-[11px] font-bold uppercase text-slate-400">Secret API Key (X-Customer-Api-Key)</p>
+              <p className="text-[11px] font-bold uppercase text-slate-400">Secret API Key — Chỉ dùng ở Backend (X-Customer-Api-Key)</p>
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <code className="truncate font-mono text-xs font-bold text-slate-900 dark:text-slate-100" data-testid="raw-api-key-value">
                   {newlyCreatedKey.rawApiKey}
@@ -191,7 +241,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
             Tạo Khóa Kết nối Website & Hệ thống ngoài
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            Mỗi khóa cấp đồng thời một <strong>Embed Public Key</strong> (dùng cho <code>customer-embed.js</code>) và một <strong>Secret API Key</strong> (dùng cho header <code>X-Customer-Api-Key</code>).
+            Mỗi khóa cấp đồng thời một <strong>Embed Public Key</strong> (dùng cho <code>customer-embed.js</code>) và một <strong>Secret API Key</strong> máy chủ (dùng cho header <code>X-Customer-Api-Key</code>).
           </p>
 
           <form onSubmit={handleCreateKey} className="mt-4 space-y-3.5">
@@ -212,7 +262,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
 
             <label className="block">
               <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Allowed Origins (CORS cho Website nhúng, phân tách dấu phẩy)
+                Allowed Origins (CORS bắt buộc khớp Origin cho Website nhúng, phân tách dấu phẩy)
               </span>
               <input
                 type="text"
@@ -233,10 +283,10 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
               />
               <span>
                 <strong className="block text-slate-800 dark:text-slate-200">
-                  Cho phép đọc thẻ Hồ sơ khách hàng qua Embed (allowEmbedRead)
+                  Cho phép đọc thẻ Hồ sơ khách hàng qua Viewer Token ngắn hạn (allowEmbedRead)
                 </strong>
                 <span className="text-slate-500 dark:text-slate-400">
-                  Bật khi bạn cần nhúng thẻ <code>data-mode="profile"</code> hiển thị thông tin khách hàng sang hệ thống nội bộ / đối tác.
+                  Bật khi bạn cần nhúng thẻ <code>data-mode="profile"</code> kèm <code>data-viewer-token</code> (HMAC 5 phút khóa theo từng <code>externalId</code>).
                 </span>
               </span>
             </label>
@@ -255,7 +305,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
               Danh sách Khóa đang hoạt động ({keys.length})
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Chọn một khóa bên dưới để nạp trực tiếp vào trình tạo mã nhúng Website.
+              Chọn một khóa bên dưới để nạp trực tiếp vào trình tạo mã nhúng Website hoặc cấp Viewer Token ngắn hạn.
             </p>
           </div>
 
@@ -297,7 +347,10 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
                         <Button
                           variant="soft"
                           size="sm"
-                          onClick={() => setSelectedEmbedKey(k.embedPublicKey)}
+                          onClick={() => {
+                            setSelectedEmbedKey(k.embedPublicKey);
+                            if (k.allowEmbedRead) setSelectedKeyId(k.id);
+                          }}
                         >
                           Dùng mã nhúng
                         </Button>
@@ -352,7 +405,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
               Mã nhúng sang Website khác (customer-embed.js — Shadow DOM cô lập CSS & chống XSS)
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Dán đoạn mã HTML bên dưới vào bất kỳ Website bán hàng, WordPress, Webflow hoặc trang quản trị đối tác để thu thập Lead hoặc hiển thị thẻ thông tin khách hàng 360°.
+              Chế độ <code>capture</code> không gửi bất kỳ token nào; chế độ <code>profile</code> sử dụng <strong>Viewer Token ngắn hạn</strong> (<code>data-viewer-token</code> / <code>X-Embed-Viewer-Token</code>) khóa chặt theo đúng một <code>externalId</code>.
             </p>
           </div>
 
@@ -427,30 +480,121 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
         </div>
 
         {embedMode === 'profile' && (
-          <div className="grid gap-3 rounded-xl border border-cobalt-200/70 bg-cobalt-50/40 p-3.5 sm:grid-cols-2 dark:border-cobalt-900/60 dark:bg-cobalt-950/20">
+          <div className="space-y-3 rounded-2xl border border-cobalt-200/80 bg-cobalt-50/40 p-4 dark:border-cobalt-900/60 dark:bg-cobalt-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-cobalt-600 dark:text-cobalt-400" />
+                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Tạo Viewer Token ngắn hạn (5 phút)
+                </h3>
+              </div>
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <Clock className="h-3.5 w-3.5" />
+                HMAC-SHA256 khóa theo <code>(embedPublicKey, externalId, exp)</code>
+              </span>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Khóa cấp quyền đọc (allowEmbedRead)
+                </span>
+                <select
+                  aria-label="Chọn khóa tạo Viewer Token"
+                  value={selectedKeyId}
+                  onChange={e => {
+                    const nextId = e.target.value;
+                    setSelectedKeyId(nextId);
+                    const matched = keys.find(item => item.id === nextId);
+                    if (matched) setSelectedEmbedKey(matched.embedPublicKey);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {profileCapableKeys.length === 0 ? (
+                    <option value="">Chưa có khóa bật allowEmbedRead</option>
+                  ) : (
+                    profileCapableKeys.map(item => (
+                      <option key={item.id} value={item.id}>
+                        {item.name} ({item.embedPublicKey})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Mã khách hàng cần hiển thị (data-external-id)
+                </span>
+                <input
+                  type="text"
+                  value={sampleExternalId}
+                  onChange={e => setSampleExternalId(e.target.value)}
+                  placeholder="CUS-1001"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Thời hạn TTL (60 – 900 giây)
+                </span>
+                <input
+                  type="number"
+                  min={60}
+                  max={900}
+                  step={30}
+                  value={viewerTokenTtlSeconds}
+                  onChange={e => setViewerTokenTtlSeconds(Number(e.target.value) || 300)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+
+              <div className="flex items-end">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  className="w-full"
+                  loading={mintingViewerToken}
+                  disabled={!onCreateViewerToken || profileCapableKeys.length === 0}
+                  onClick={() => void handleMintViewerToken()}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  Tạo Viewer Token ngắn hạn (5 phút)
+                </Button>
+              </div>
+            </div>
+
             <label className="block">
               <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Mã khách hàng cần hiển thị (data-external-id)
+                Viewer Token đọc hồ sơ (data-viewer-token / X-Embed-Viewer-Token)
               </span>
-              <input
-                type="text"
-                value={sampleExternalId}
-                onChange={e => setSampleExternalId(e.target.value)}
-                placeholder="CUS-1001"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Token xác thực đọc hồ sơ (data-api-token)
-              </span>
-              <input
-                type="text"
-                value={sampleApiToken}
-                onChange={e => setSampleApiToken(e.target.value)}
-                placeholder="YOUR_X_CUSTOMER_API_KEY"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={sampleViewerToken}
+                  onChange={e => setSampleViewerToken(e.target.value)}
+                  placeholder="vtok1.SHORT_LIVED_VIEWER_TOKEN"
+                  data-testid="viewer-token-input"
+                  className="min-w-60 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
+                />
+                <Button
+                  type="button"
+                  variant="soft"
+                  size="sm"
+                  onClick={() => void copyText('viewer-token', sampleViewerToken, 'Viewer Token')}
+                >
+                  {copiedId === 'viewer-token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  Sao chép Viewer Token
+                </Button>
+              </div>
+              {mintedViewerToken && (
+                <p className="mt-1.5 text-[11px] text-emerald-700 dark:text-emerald-300" data-testid="viewer-token-expiry">
+                  Đã cấp cho <code>{mintedViewerToken.externalId}</code> • Hết hạn lúc{' '}
+                  <strong>{new Date(mintedViewerToken.expiresAt).toLocaleTimeString('vi-VN')}</strong>
+                </p>
+              )}
             </label>
           </div>
         )}
@@ -480,14 +624,14 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
         <div>
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
             <Webhook className="h-5 w-5 text-cobalt-600" />
-            Tài liệu REST API / Webhook cho Hệ thống khác đẩy dữ liệu vào BlueAI
+            Tài liệu REST API / Webhook & Cấp Viewer Token từ Backend Đối tác
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Sử dụng header xác thực <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-cobalt-700 dark:bg-slate-800 dark:text-cobalt-300">X-Customer-Api-Key</code> để đồng bộ hồ sơ khách hàng theo thời gian thực từ CRM, ERP, tổng đài CSKH hoặc cổng thanh toán.
+            Máy chủ đối tác dùng header <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-semibold text-cobalt-700 dark:bg-slate-800 dark:text-cobalt-300">X-Customer-Api-Key</code> để đồng bộ dữ liệu khách hàng hoặc đổi lấy <strong>Viewer Token 5 phút</strong> (<code>vtok1.*</code>) cho đúng một khách hàng trước khi trả trang web về trình duyệt.
           </p>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid gap-4 lg:grid-cols-2">
           {/* Endpoint 1: Single Upsert */}
           <div className="flex flex-col rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-900/40">
             <div className="mb-2 flex items-center justify-between gap-2">
@@ -553,6 +697,29 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
               <Terminal className="h-3.5 w-3.5 shrink-0 text-cobalt-600" />
               <span>Xác thực bắt buộc: <code>X-Customer-Api-Key</code></span>
             </div>
+          </div>
+
+          {/* Endpoint 4: Mint 5-minute Scoped Viewer Token for Partner Browser Embed */}
+          <div className="flex flex-col rounded-2xl border border-cobalt-200/80 bg-cobalt-50/40 p-4 dark:border-cobalt-900/60 dark:bg-cobalt-950/20">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <Badge variant="inferred" size="sm" className="font-mono">
+                POST /api/v1/external/customers/&#123;externalId&#125;/viewer-token
+              </Badge>
+              <button
+                type="button"
+                onClick={() => void copyText('curl-viewer-token', apiExamples.mintViewerTokenCurl, 'lệnh curl tạo Viewer Token')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-cobalt-600 hover:underline dark:text-cobalt-400"
+              >
+                <Copy className="h-3 w-3" />
+                Copy
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-slate-600 dark:text-slate-400">
+              Backend đối tác gọi server-to-server bằng <code>X-Customer-Api-Key</code> để tạo <code>viewerToken</code> ngắn hạn (mặc định 300s = 5 phút, chỉ đọc đúng 1 <code>externalId</code>) gắn vào thuộc tính <code>data-viewer-token</code> trên trình duyệt.
+            </p>
+            <pre className="mt-auto max-h-56 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-cyan-200">
+              <code>{apiExamples.mintViewerTokenCurl}</code>
+            </pre>
           </div>
         </div>
       </Card>

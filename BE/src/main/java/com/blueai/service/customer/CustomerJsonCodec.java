@@ -1,9 +1,12 @@
 package com.blueai.service.customer;
 
+import com.blueai.config.auth.ApiException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -13,6 +16,8 @@ import java.util.Set;
 
 @Component
 public class CustomerJsonCodec {
+
+    public static final int MAX_CUSTOM_ATTRIBUTES_BYTES = 16 * 1024;
 
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {};
     private static final TypeReference<Map<String, Object>> OBJECT_MAP_TYPE = new TypeReference<>() {};
@@ -48,11 +53,50 @@ public class CustomerJsonCodec {
         }
     }
 
+    public void validateCustomAttributesSize(Map<String, Object> attributes) {
+        Map<String, Object> normalized = normalizeObjectMap(attributes);
+        if (normalized.isEmpty()) {
+            return;
+        }
+        String serialized = serializeObjectMap(normalized);
+        if (serialized.getBytes(StandardCharsets.UTF_8).length > MAX_CUSTOM_ATTRIBUTES_BYTES) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "CUSTOM_ATTRIBUTES_TOO_LARGE",
+                    "customAttributes must not exceed 16 KB."
+            );
+        }
+    }
+
     public String writeObjectMap(Map<String, Object> attributes) {
         Map<String, Object> normalized = normalizeObjectMap(attributes);
         if (normalized.isEmpty()) {
             return null;
         }
+        String serialized = serializeObjectMap(normalized);
+        if (serialized.getBytes(StandardCharsets.UTF_8).length > MAX_CUSTOM_ATTRIBUTES_BYTES) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "CUSTOM_ATTRIBUTES_TOO_LARGE",
+                    "customAttributes must not exceed 16 KB."
+            );
+        }
+        return serialized;
+    }
+
+    public String writeObjectMapBounded(Map<String, Object> attributes, String fallbackExistingJson) {
+        Map<String, Object> normalized = normalizeObjectMap(attributes);
+        if (normalized.isEmpty()) {
+            return fallbackExistingJson;
+        }
+        String serialized = serializeObjectMap(normalized);
+        if (serialized.getBytes(StandardCharsets.UTF_8).length > MAX_CUSTOM_ATTRIBUTES_BYTES) {
+            return fallbackExistingJson;
+        }
+        return serialized;
+    }
+
+    private String serializeObjectMap(Map<String, Object> normalized) {
         try {
             return objectMapper.writeValueAsString(normalized);
         } catch (Exception ex) {

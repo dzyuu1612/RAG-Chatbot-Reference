@@ -6,14 +6,17 @@ import com.blueai.model.customer.CustomerSourceChannel;
 import com.blueai.service.customer.CustomerAttributeExtractorService.ExtractedCustomerAttributes;
 import com.blueai.service.customer.CustomerService.CaptureCommand;
 import com.blueai.service.customer.CustomerService.UpsertResult;
+import com.blueai.service.studio.WidgetRateLimiter;
 import com.blueai.view.customer.CustomerEmbedCollectRequest;
 import com.blueai.view.customer.CustomerEmbedCollectResponse;
 import com.blueai.view.customer.CustomerEmbedConfigView;
 import com.blueai.view.customer.CustomerView;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,28 +28,38 @@ public class CustomerEmbedService {
     private static final List<String> COLLECT_FIELDS = List.of(
             "fullName", "email", "phone", "company", "country", "message"
     );
+    private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
 
     private final CustomerKeyService keyService;
     private final CustomerOriginValidator originValidator;
     private final CustomerService customerService;
     private final CustomerAttributeExtractorService extractorService;
+    private final CustomerJsonCodec jsonCodec;
+    private final WidgetRateLimiter rateLimiter;
+    private final int maxCollectPerKeyPerMinute;
 
     public CustomerEmbedService(
             CustomerKeyService keyService,
             CustomerOriginValidator originValidator,
             CustomerService customerService,
-            CustomerAttributeExtractorService extractorService
+            CustomerAttributeExtractorService extractorService,
+            CustomerJsonCodec jsonCodec,
+            WidgetRateLimiter rateLimiter,
+            @Value("${app.customer.rate-limit.embed-collect-per-key:120}") int maxCollectPerKeyPerMinute
     ) {
         this.keyService = keyService;
         this.originValidator = originValidator;
         this.customerService = customerService;
         this.extractorService = extractorService;
+        this.jsonCodec = jsonCodec;
+        this.rateLimiter = rateLimiter;
+        this.maxCollectPerKeyPerMinute = maxCollectPerKeyPerMinute;
     }
 
     @Transactional(readOnly = true)
     public CustomerEmbedConfigView getConfig(String embedPublicKey, String originHeader) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
-        originValidator.verifyOriginAllowed(key.getAllowedOrigins(), originHeader);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
         List<String> modes = key.isAllowEmbedRead()
                 ? List.of("capture", "profile")
                 : List.of("capture");
@@ -68,10 +81,18 @@ public class CustomerEmbedService {
             CustomerEmbedCollectRequest request
     ) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
-        originValidator.verifyOriginAllowed(key.getAllowedOrigins(), originHeader);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
+        rateLimiter.check(
+                "cust-embed-collect-key:" + key.getId(),
+                maxCollectPerKeyPerMinute,
+                RATE_LIMIT_WINDOW,
+                "Too many customer lead submissions for this embed key. Please try again later.",
+                "CUSTOMER_RATE_LIMITED"
+        );
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_EMBED_PAYLOAD", "Embed collect payload is required.");
         }
+        jsonCodec.validateCustomAttributesSize(request.customAttributes());
 
         String textForExtraction = firstNonBlank(request.message(), request.interestsSummary());
         ExtractedCustomerAttributes extracted = extractorService.extract(textForExtraction, request.customAttributes());
@@ -163,12 +184,12 @@ public class CustomerEmbedService {
     public CustomerView getProfile(
             String embedPublicKey,
             String externalId,
-            String rawToken,
+            String rawViewerToken,
             String originHeader
     ) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
-        originValidator.verifyOriginAllowed(key.getAllowedOrigins(), originHeader);
-        keyService.verifyEmbedReadToken(key, rawToken);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
+        keyService.verifyEmbedViewerToken(key, externalId, rawViewerToken);
         return customerService.getByExternalId(key.getOwnerId(), externalId);
     }
 

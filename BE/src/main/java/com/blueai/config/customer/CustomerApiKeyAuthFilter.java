@@ -75,7 +75,7 @@ public class CustomerApiKeyAuthFilter extends OncePerRequestFilter {
         CustomerIngestionKey key = authenticated.get();
         String origin = request.getHeader("Origin");
         try {
-            originValidator.verifyOriginAllowed(key.getAllowedOrigins(), origin);
+            originValidator.verifyExternalOriginAllowed(key.getAllowedOrigins(), origin);
         } catch (ApiException ex) {
             writeJsonError(
                     response,

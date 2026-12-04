@@ -9,6 +9,7 @@ import com.blueai.service.customer.CustomerService.UpsertResult;
 import com.blueai.view.customer.BatchExternalCustomerIngestRequest;
 import com.blueai.view.customer.BatchExternalCustomerIngestResponse;
 import com.blueai.view.customer.CustomerView;
+import com.blueai.view.customer.CustomerViewerTokenResponse;
 import com.blueai.view.customer.ExternalCustomerIngestRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,14 +24,20 @@ import java.util.Map;
 public class CustomerExternalIngestionService {
 
     private final CustomerService customerService;
+    private final CustomerKeyService keyService;
     private final CustomerAttributeExtractorService extractorService;
+    private final CustomerJsonCodec jsonCodec;
 
     public CustomerExternalIngestionService(
             CustomerService customerService,
-            CustomerAttributeExtractorService extractorService
+            CustomerKeyService keyService,
+            CustomerAttributeExtractorService extractorService,
+            CustomerJsonCodec jsonCodec
     ) {
         this.customerService = customerService;
+        this.keyService = keyService;
         this.extractorService = extractorService;
+        this.jsonCodec = jsonCodec;
     }
 
     @Transactional
@@ -70,10 +77,25 @@ public class CustomerExternalIngestionService {
         return customerService.getByExternalId(principal.ownerId(), externalId);
     }
 
+    @Transactional
+    public CustomerViewerTokenResponse mintViewerToken(
+            CustomerIngestionPrincipal principal,
+            String externalId,
+            Integer ttlSeconds
+    ) {
+        return keyService.mintViewerTokenForPrincipal(
+                principal.keyId(),
+                principal.ownerId(),
+                externalId,
+                ttlSeconds
+        );
+    }
+
     private UpsertResult ingestInternal(String ownerId, ExternalCustomerIngestRequest request) {
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_INGEST_PAYLOAD", "Customer ingest item cannot be null.");
         }
+        jsonCodec.validateCustomAttributesSize(request.customAttributes());
         ExtractedCustomerAttributes extracted = extractorService.extract(request.message(), request.customAttributes());
 
         String externalId = firstNonBlank(request.externalId(), extracted.externalId());

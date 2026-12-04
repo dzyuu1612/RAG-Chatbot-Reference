@@ -97,6 +97,18 @@ export interface CreateCustomerIngestionKeyResponse {
   rawApiKey: string;
 }
 
+export interface CreateCustomerViewerTokenRequest {
+  externalId: string;
+  ttlSeconds?: number;
+}
+
+export interface CustomerViewerTokenResponse {
+  embedPublicKey: string;
+  externalId: string;
+  viewerToken: string;
+  expiresAt: string;
+}
+
 export interface CustomerListParams {
   q?: string;
   leadStatus?: string;
@@ -210,7 +222,7 @@ export interface EmbedSnippetOptions {
   primaryColor?: string;
   title?: string;
   externalId?: string;
-  apiToken?: string;
+  viewerToken?: string;
 }
 
 export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string {
@@ -223,14 +235,14 @@ export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string 
 
   if (options.mode === 'profile') {
     const externalId = escapeHtmlAttr(options.externalId?.trim() || 'CUS-1001');
-    const apiToken = escapeHtmlAttr(options.apiToken?.trim() || 'YOUR_CUSTOMER_API_KEY');
+    const viewerToken = escapeHtmlAttr(options.viewerToken?.trim() || 'vtok1.SHORT_LIVED_VIEWER_TOKEN');
     return `<div id="blueai-customer-profile"></div>
 <script
   src="${escapeHtmlAttr(cleanBase)}/customer-embed.js"
   data-embed-key="${embedKey}"
   data-mode="profile"
   data-external-id="${externalId}"
-  data-api-token="${apiToken}"
+  data-viewer-token="${viewerToken}"
   data-target="#blueai-customer-profile"
   data-primary-color="${color}"${titleAttr}
   defer
@@ -276,7 +288,7 @@ export function buildExternalCustomerApiExamples(baseUrl: string, apiKeyPlacehol
   -H "Content-Type: application/json" \\
   -H "X-Customer-Api-Key: ${key}" \\
   -d '{
-    "customers": [
+    "items": [
       {
         "externalId": "CRM-88421",
         "fullName": "Nguyễn Minh Châu",
@@ -300,9 +312,17 @@ export function buildExternalCustomerApiExamples(baseUrl: string, apiKeyPlacehol
   -H "Accept: application/json" \\
   -H "X-Customer-Api-Key: ${key}"`;
 
+  const mintViewerTokenCurl = `curl -X POST "${cleanBase}/api/v1/external/customers/CRM-88421/viewer-token" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Customer-Api-Key: ${key}" \\
+  -d '{
+    "ttlSeconds": 300
+  }'`;
+
   return {
     upsertSingleCurl,
     upsertBatchCurl,
     getByExternalIdCurl,
+    mintViewerTokenCurl,
   };
 }

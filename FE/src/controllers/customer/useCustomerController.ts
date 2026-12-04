@@ -3,11 +3,13 @@ import { customerApi, type CustomerApi } from '../../models/customer/customerApi
 import type {
   CreateCustomerIngestionKeyRequest,
   CreateCustomerIngestionKeyResponse,
+  CreateCustomerViewerTokenRequest,
   CustomerDetailView,
   CustomerIngestionKeyView,
   CustomerLeadStatus,
   CustomerStatsView,
   CustomerView,
+  CustomerViewerTokenResponse,
   UpsertCustomerRequest,
 } from '../../models/customer/customerTypes';
 
@@ -74,6 +76,8 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
   const [creatingKey, setCreatingKey] = useState(false);
   const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<CreateCustomerIngestionKeyResponse | null>(null);
+  const [mintingViewerToken, setMintingViewerToken] = useState(false);
+  const [mintedViewerToken, setMintedViewerToken] = useState<CustomerViewerTokenResponse | null>(null);
 
   const listSeqRef = useRef(0);
   const detailSeqRef = useRef(0);
@@ -308,8 +312,12 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     try {
       await api.deleteIngestionKey(id);
       if (!mountedRef.current) return true;
+      const revoked = keys.find(item => item.id === id);
       setKeys(prev => prev.filter(item => item.id !== id));
       setNewlyCreatedKey(prev => (prev?.key.id === id ? null : prev));
+      if (revoked) {
+        setMintedViewerToken(prev => (prev?.embedPublicKey === revoked.embedPublicKey ? null : prev));
+      }
       notify('Đã thu hồi khóa kết nối.', 'success');
       return true;
     } catch (err) {
@@ -319,6 +327,27 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
       return false;
     } finally {
       if (mountedRef.current) setRevokingKeyId(null);
+    }
+  }, [api, keys, notify]);
+
+  const createViewerToken = useCallback(async (
+    keyId: string,
+    payload: CreateCustomerViewerTokenRequest,
+  ): Promise<CustomerViewerTokenResponse | null> => {
+    setMintingViewerToken(true);
+    try {
+      const minted = await api.createViewerToken(keyId, payload);
+      if (!mountedRef.current) return minted;
+      setMintedViewerToken(minted);
+      notify(`Đã tạo Viewer Token ngắn hạn cho khách hàng "${minted.externalId}".`, 'success');
+      return minted;
+    } catch (err) {
+      if (mountedRef.current) {
+        notify(extractErrorMessage(err, 'Không thể tạo Viewer Token ngắn hạn.'), 'warning');
+      }
+      return null;
+    } finally {
+      if (mountedRef.current) setMintingViewerToken(false);
     }
   }, [api, notify]);
 
@@ -340,6 +369,8 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     creatingKey,
     revokingKeyId,
     newlyCreatedKey,
+    mintingViewerToken,
+    mintedViewerToken,
     setSearchQuery,
     setLeadStatusFilter,
     setSourceChannelFilter,
@@ -355,6 +386,7 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     createIngestionKey,
     dismissCreatedKeyBanner,
     revokeIngestionKey,
+    createViewerToken,
   };
 }
 
