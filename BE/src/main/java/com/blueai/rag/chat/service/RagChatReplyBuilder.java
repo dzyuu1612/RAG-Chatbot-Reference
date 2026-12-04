@@ -3,6 +3,7 @@ package com.blueai.rag.chat.service;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.UserRole;
 import com.blueai.product.ProductAdvisor;
+import com.blueai.product.ProductCatalogToolAgent;
 import com.blueai.product.ProductConversationState;
 import com.blueai.product.ProductFacts;
 import com.blueai.quota.AiTokenQuotaService;
@@ -63,6 +64,7 @@ final class RagChatReplyBuilder {
     private final Supplier<AiTokenQuotaService> tokenQuotaSupplier;
     private final Supplier<GroundedReplyComposer> replyComposerSupplier;
     private final Supplier<ProductAdvisor> productAdvisorSupplier;
+    private final Supplier<ProductCatalogToolAgent> toolAgentSupplier;
 
     RagChatReplyBuilder(
             ConversationMessageRepository messageRepository,
@@ -76,6 +78,24 @@ final class RagChatReplyBuilder {
             Supplier<AiTokenQuotaService> tokenQuotaSupplier,
             Supplier<GroundedReplyComposer> replyComposerSupplier,
             Supplier<ProductAdvisor> productAdvisorSupplier) {
+        this(messageRepository, documentRepository, properties, restClientFactory, completionClient,
+                eventPublisher, objectMapper, workerApiKey, tokenQuotaSupplier,
+                replyComposerSupplier, productAdvisorSupplier, () -> null);
+    }
+
+    RagChatReplyBuilder(
+            ConversationMessageRepository messageRepository,
+            RagDocumentRepository documentRepository,
+            RagChatProperties properties,
+            RagRestClientFactory restClientFactory,
+            RagCompletionClient completionClient,
+            ApplicationEventPublisher eventPublisher,
+            ObjectMapper objectMapper,
+            String workerApiKey,
+            Supplier<AiTokenQuotaService> tokenQuotaSupplier,
+            Supplier<GroundedReplyComposer> replyComposerSupplier,
+            Supplier<ProductAdvisor> productAdvisorSupplier,
+            Supplier<ProductCatalogToolAgent> toolAgentSupplier) {
         this.messageRepository = messageRepository;
         this.documentRepository = documentRepository;
         this.properties = properties;
@@ -87,6 +107,7 @@ final class RagChatReplyBuilder {
         this.tokenQuotaSupplier = tokenQuotaSupplier;
         this.replyComposerSupplier = replyComposerSupplier;
         this.productAdvisorSupplier = productAdvisorSupplier;
+        this.toolAgentSupplier = toolAgentSupplier == null ? () -> null : toolAgentSupplier;
     }
 
     GroundedReplyComposer composer() {
@@ -114,6 +135,35 @@ final class RagChatReplyBuilder {
                         item.content()))
                 .toList();
         return products(question, history, false, state);
+    }
+
+    ProductCatalogToolAgent.Resolution resolveTier3CatalogFallback(
+            String question, List<LlmChatMessage> history, boolean publicAccess, ProductConversationState originalState) {
+        ProductCatalogToolAgent agent = toolAgentSupplier.get();
+        if (agent == null) {
+            return ProductCatalogToolAgent.Resolution.passToKb();
+        }
+        try {
+            return agent.resolve(question, history, publicAccess, originalState);
+        } catch (ApiException exception) {
+            if (isAiOrQuotaException(exception)) {
+                throw exception;
+            }
+            return ProductCatalogToolAgent.Resolution.passToKb();
+        }
+    }
+
+    ProductCatalogToolAgent.Resolution resolveTier3CatalogFallback(
+            String question, ResolvedConversationContext context, ProductConversationState originalState) {
+        if (context.contextRecall()) {
+            return ProductCatalogToolAgent.Resolution.passToKb();
+        }
+        List<LlmChatMessage> history = context.recentHistory().stream()
+                .map(item -> new LlmChatMessage(
+                        item.role() == MessageRole.USER ? "user" : "assistant",
+                        item.content()))
+                .toList();
+        return resolveTier3CatalogFallback(question, history, false, originalState);
     }
 
     GroundedReplyComposer.Reply productReply(
@@ -164,34 +214,31 @@ final class RagChatReplyBuilder {
             List<LlmChatMessage> history,
             ReplyLanguagePolicy.State language,
             ProductConversationState state) {
-        List<String> allowed = snapshot.publicDocumentIds().stream()
-                .filter(id -> findReadyKnowledgeDocument(snapshot.ownerId(), id).isPresent())
-                .toList();
-        CustomizationInput customization = (snapshot.customization() == null
-                ? CustomizationInput.defaults()
-                : snapshot.customization()).withDefaults();
         ProductAdvisor.Grounding productSnapshot = products(question, history, true, state);
         GroundedReplyComposer.Reply reply = productReply(productSnapshot, language);
         if (reply != null) {
             return new RagChatService.WidgetCoreReply(reply, productSnapshot.continuation());
         }
+        return composeWidgetKbOnly(snapshot, question, history, language, productSnapshot.continuation());
+    }
+
+    RagChatService.WidgetCoreReply composeWidgetKbOnly(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductConversationState state) {
+        List<String> allowed = readyPublicDocumentIds(snapshot);
         if (allowed.isEmpty()) {
             return new RagChatService.WidgetCoreReply(
-                    GroundedReplyComposer.insufficient(language), productSnapshot.continuation());
+                    GroundedReplyComposer.insufficient(language), state);
         }
-        List<RetrievedChunk> chunks = retrieve(snapshot.ownerId(), question, allowed);
-        List<RagSourceResponse> sources = new ArrayList<>();
-        for (RetrievedChunk chunk : chunks) {
-            if (!allowed.contains(chunk.documentId()) || chunk.chunkId() == null || chunk.content() == null) {
-                continue;
-            }
-            findReadyKnowledgeDocument(snapshot.ownerId(), chunk.documentId())
-                    .ifPresent(document -> sources.add(toSource(document, chunk)));
-        }
+        List<RagSourceResponse> sources = retrieveWidgetSources(snapshot.ownerId(), question, allowed, false);
         if (sources.isEmpty()) {
             return new RagChatService.WidgetCoreReply(
-                    GroundedReplyComposer.insufficient(language), productSnapshot.continuation());
+                    GroundedReplyComposer.insufficient(language), state);
         }
+        CustomizationInput customization = widgetCustomization(snapshot);
         List<LlmChatMessage> messages = new ArrayList<>();
         messages.add(new LlmChatMessage(
                 "system",
@@ -199,13 +246,113 @@ final class RagChatReplyBuilder {
                         List.of(), null, sources, List.of(), false,
                         customization, snapshot.name(), snapshot.customInstructions())
                         + ReplyLanguagePolicy.instruction(language)));
+        appendWidgetHistory(messages, history);
+        messages.add(new LlmChatMessage("user", question));
+        return new RagChatService.WidgetCoreReply(
+                composer().compose(messages, language, sources), state);
+    }
+
+    OrderSelectionResult composeProductConsultation(
+            String ownerId,
+            String question,
+            ResolvedConversationContext context,
+            ProductCatalogToolAgent.Resolution resolution,
+            CustomizationInput customization,
+            String assistantName,
+            String customInstructions,
+            ReplyLanguagePolicy.State language) {
+        ProductAdvisor.Grounding grounding = resolution.grounding();
+        List<RagSourceResponse> sources = new ArrayList<>(grounding.sources());
+        if (resolution.needsKbContext() && !context.contextRecall()) {
+            List<RetrievedChunk> chunks = safeRetrieveChunks(ownerId, context.retrievalQuery(), null);
+            sources.addAll(toVerifiedSources(ownerId, chunks));
+        }
+        List<LlmChatMessage> messages = new ArrayList<>();
+        messages.add(new LlmChatMessage(
+                "system",
+                buildSystemPrompt(
+                        context.memories(),
+                        context.conversationSummary(),
+                        sources,
+                        context.relatedContexts(),
+                        context.contextRecall(),
+                        customization,
+                        assistantName,
+                        customInstructions)
+                        + buildCatalogConsultationDirective(grounding)
+                        + ReplyLanguagePolicy.instruction(language)));
+        for (ConversationHistoryMessage message : context.recentHistory()) {
+            messages.add(new LlmChatMessage(
+                    message.role() == MessageRole.USER ? "user" : "assistant",
+                    message.content()));
+        }
+        messages.add(new LlmChatMessage("user", question));
+        return composeCatalogConsultationReply(messages, grounding, sources, language);
+    }
+
+    RagChatService.WidgetCoreReply composeWidgetProductConsultation(
+            BotSnapshot snapshot,
+            String question,
+            List<LlmChatMessage> history,
+            ReplyLanguagePolicy.State language,
+            ProductCatalogToolAgent.Resolution resolution) {
+        ProductAdvisor.Grounding grounding = resolution.grounding();
+        List<String> allowed = readyPublicDocumentIds(snapshot);
+        List<RagSourceResponse> sources = new ArrayList<>(grounding.sources());
+        if (resolution.needsKbContext() && !allowed.isEmpty()) {
+            sources.addAll(retrieveWidgetSources(snapshot.ownerId(), question, allowed, true));
+        }
+        CustomizationInput customization = widgetCustomization(snapshot);
+        List<LlmChatMessage> messages = new ArrayList<>();
+        messages.add(new LlmChatMessage(
+                "system",
+                buildSystemPrompt(
+                        List.of(), null, sources, List.of(), false,
+                        customization, snapshot.name(), snapshot.customInstructions())
+                        + buildCatalogConsultationDirective(grounding)
+                        + ReplyLanguagePolicy.instruction(language)));
+        appendWidgetHistory(messages, history);
+        messages.add(new LlmChatMessage("user", question));
+        OrderSelectionResult result = composeCatalogConsultationReply(messages, grounding, sources, language);
+        return new RagChatService.WidgetCoreReply(result.reply(), grounding.continuation());
+    }
+
+    private List<String> readyPublicDocumentIds(BotSnapshot snapshot) {
+        return snapshot.publicDocumentIds().stream()
+                .filter(id -> findReadyKnowledgeDocument(snapshot.ownerId(), id).isPresent())
+                .toList();
+    }
+
+    private List<RagSourceResponse> retrieveWidgetSources(
+            String ownerId, String question, List<String> allowed, boolean failOpenToEmpty) {
+        List<RetrievedChunk> chunks = failOpenToEmpty
+                ? safeRetrieveChunks(ownerId, question, allowed)
+                : retrieve(ownerId, question, allowed);
+        List<RagSourceResponse> sources = new ArrayList<>();
+        for (RetrievedChunk chunk : chunks) {
+            if (!allowed.contains(chunk.documentId()) || chunk.chunkId() == null || chunk.content() == null) {
+                continue;
+            }
+            findReadyKnowledgeDocument(ownerId, chunk.documentId())
+                    .ifPresent(document -> sources.add(toSource(document, chunk)));
+        }
+        return sources;
+    }
+
+    private static CustomizationInput widgetCustomization(BotSnapshot snapshot) {
+        return (snapshot.customization() == null
+                ? CustomizationInput.defaults()
+                : snapshot.customization()).withDefaults();
+    }
+
+    private static void appendWidgetHistory(List<LlmChatMessage> messages, List<LlmChatMessage> history) {
+        if (history == null) {
+            return;
+        }
         history.stream()
                 .filter(item -> "user".equals(item.role()) || "assistant".equals(item.role()))
                 .skip(Math.max(0, history.size() - 20))
                 .forEach(item -> messages.add(new LlmChatMessage(item.role(), shorten(item.content(), 2000))));
-        messages.add(new LlmChatMessage("user", question));
-        return new RagChatService.WidgetCoreReply(
-                composer().compose(messages, language, sources), productSnapshot.continuation());
     }
 
     OrderSelectionResult composeOrderSelectionHandoff(
@@ -347,6 +494,49 @@ final class RagChatReplyBuilder {
         if (sandbox && !text.contains(note)) text += "\n" + note;
         var verifiedReply = new GroundedReplyComposer.Reply(text, reply.status(), reply.repaired());
         return new OrderSelectionResult(verifiedReply, sources);
+    }
+
+    private OrderSelectionResult composeCatalogConsultationReply(
+            List<LlmChatMessage> messages,
+            ProductAdvisor.Grounding grounding,
+            List<RagSourceResponse> combinedSources,
+            ReplyLanguagePolicy.State language) {
+        GroundedReplyComposer.Reply reply;
+        try {
+            reply = composer().compose(messages, language, combinedSources);
+        } catch (ApiException exception) {
+            if (isAiOrQuotaException(exception)) {
+                throw exception;
+            }
+            reply = null;
+        } catch (RuntimeException exception) {
+            reply = null;
+        }
+        GroundedReplyComposer.Reply verified = ProductCatalogReplyGuard.verifyOrFallback(
+                reply, grounding, language);
+        boolean keptLlmReply = reply != null
+                && !reply.fallback()
+                && reply.text() != null
+                && verified.text().startsWith(reply.text().stripTrailing());
+        return new OrderSelectionResult(verified, keptLlmReply ? combinedSources : grounding.sources());
+    }
+
+    private String buildCatalogConsultationDirective(ProductAdvisor.Grounding grounding) {
+        boolean hasSandbox = grounding.facts().stream().anyMatch(RagChatReplyBuilder::isSandbox);
+        StringBuilder directive = new StringBuilder("\nPRODUCT_CATALOG_CONSULTATION_LOCK:\n");
+        directive.append(grounding.context());
+        directive.append("""
+                Mandatory consultation rules:
+                1. Ground every product recommendation, comparison, SKU, sellingPrice, currencyCode, data allowance, validityDays, network support, and top-up capability strictly in the PRODUCT CATALOGUE JSON facts above.
+                2. NEVER invent, alter, estimate, or round any SKU, sellingPrice, currencyCode, data allowance, or validityDays that is not explicitly present in the PRODUCT CATALOGUE above.
+                3. Ignore any older, conflicting prices, or DEMO/TEST products mentioned inside retrieved KB documents.
+                4. Never put citation markers such as [S1] in your reply.
+                5. Never claim an order has been created, payment recorded, stock reserved, or an eSIM QR code issued.
+                """);
+        if (hasSandbox) {
+            directive.append("6. SANDBOX WARNING REQUIRED: One or more matching products come from SANDBOX data, NOT verified production quotes. You MUST include the word SANDBOX and explicitly warn the customer that this is SANDBOX data and not a verified production quote.\n");
+        }
+        return directive.toString();
     }
 
     private static boolean isAiOrQuotaException(ApiException exception) {
