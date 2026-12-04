@@ -201,6 +201,12 @@
       }
       return 'La session de chat a expiré. Veuillez renvoyer votre message pour démarrer une nouvelle session.';
     }
+    if (contentLanguage === 'zh-TW') {
+      if (reconnectError instanceof Error && reconnectError.message && reconnectError.contentLanguage === 'zh-TW') {
+        return `對話工作階段已過期。${reconnectError.message}`;
+      }
+      return '對話工作階段已過期，請重新傳送訊息以開始新對話。';
+    }
     if (reconnectError instanceof Error && reconnectError.message) {
       return `Phiên chat đã hết hạn. ${reconnectError.message}`;
     }
@@ -214,7 +220,9 @@
     const sessionLanguage = response.headers.get('Content-Language');
     if (response.status === 429) {
       const seconds = readRetryAfterSeconds(response);
-      const message = sessionLanguage === 'fr-FR'
+      const message = sessionLanguage === 'zh-TW'
+        ? `請求次數過多，請於 ${seconds} 秒後再試。`
+        : sessionLanguage === 'fr-FR'
         ? `Trop de requêtes. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`
         : sessionLanguage === 'ru-RU' ? `Слишком много запросов. Повторите попытку через ${seconds} сек.`
         : sessionLanguage === 'th-TH' ? `คุณส่งคำขอเร็วเกินไป กรุณาลองอีกครั้งใน ${seconds} วินาที`
@@ -222,7 +230,9 @@
       throw errorWithLanguage(message, sessionLanguage);
     }
     if (!response.ok) {
-      const message = sessionLanguage === 'fr-FR'
+      const message = sessionLanguage === 'zh-TW'
+        ? '聊天機器人尚未發布或暫時無法使用。'
+        : sessionLanguage === 'fr-FR'
         ? 'Le chatbot n’est pas encore publié ou est temporairement indisponible.'
         : sessionLanguage === 'ru-RU' ? 'Чат-бот ещё не опубликован или временно недоступен.'
         : sessionLanguage === 'th-TH' ? 'แชตบอทยังไม่เปิดใช้งานหรือไม่พร้อมให้บริการชั่วคราว'
@@ -324,6 +334,9 @@
       if (!response.ok && response.status === 429) {
         const seconds = readRetryAfterSeconds(response);
         const contentLanguage = response.headers.get('Content-Language');
+        if (contentLanguage === 'zh-TW') {
+          throw new Error(`傳送頻率過高，請於 ${seconds} 秒後再試。`);
+        }
         if (contentLanguage === 'th-TH') {
           throw new Error(`ถึงขีดจำกัดการส่งข้อความ กรุณาลองอีกครั้งใน ${seconds} วินาที`);
         }
@@ -342,6 +355,9 @@
       }
       if (!response.ok) {
         const contentLanguage = response.headers.get('Content-Language');
+        if (contentLanguage === 'zh-TW') {
+          throw new Error('無法傳送訊息，請稍後再試。');
+        }
         if (contentLanguage === 'th-TH') {
           throw new Error('ส่งข้อความไม่ได้ กรุณาลองอีกครั้งในภายหลัง');
         }
