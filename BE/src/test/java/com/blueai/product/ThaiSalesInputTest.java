@@ -220,4 +220,42 @@ class ThaiSalesInputTest {
         var perPerson = ProductSalesRequirements.update(reqs, "ต่อคน", true);
         assertThat(perPerson.groupBudget()).isFalse();
     }
+
+    @Test
+    void handlesThaiHighestPriceSelectionAndHybridSignalsWithoutQuestionFalsePositives() {
+        for (String selection : List.of(
+                "เลือกแพ็กเกจที่แพงที่สุดค่ะ",
+                "ขอสั่งซื้อแพ็กเกจที่แพงที่สุด",
+                "เอาตัวที่ราคาสูงสุด",
+                "อยากสั่งซื้อแพ็กเกจที่แพงที่สุดค่ะ",
+                "เอาอันที่แพงสุดครับ")) {
+            assertThat(ProductSelection.preference(selection)).as(selection)
+                    .isEqualTo(ProductSelection.Preference.HIGHEST_PRICE);
+            assertThat(ProductSelection.isOrderSelection(selection)).as(selection).isTrue();
+        }
+        for (String nonOrder : List.of(
+                "แพ็กเกจไหนแพงที่สุด?",
+                "แพ็กเกจที่แพงที่สุดราคาเท่าไหร่",
+                "ขอเลือกแพ็กเกจที่ถูกที่สุดหรือแพงที่สุดค่ะ",
+                "ขอซื้อแพ็กเกจที่แพงที่สุดได้ไหม",
+                "ไม่เอาแพ็กเกจที่แพงที่สุด")) {
+            assertThat(ProductSelection.isOrderSelection(nonOrder)).as(nonOrder).isFalse();
+        }
+        assertThat(ProductSelection.preference("ขอเลือกแพ็กเกจที่ถูกที่สุดหรือแพงที่สุดค่ะ"))
+                .isEqualTo(ProductSelection.Preference.NONE);
+
+        for (String signal : List.of(
+                "แนะนำแพ็กเกจท่องเที่ยวต่างประเทศ",
+                "มีเน็ต กิกะไบต์เท่าไหร่",
+                "ราคาแพงหรือถูก",
+                "เลือกสั่งซื้อแพคเกจดาต้า",
+                "แพ็คเกจ")) {
+            assertThat(ThaiSalesInput.hybridSignal(ProductCatalogService.normalize(signal))).as(signal).isTrue();
+        }
+        for (String nonSignal : List.of("สวัสดีค่ะ", "ขอบคุณค่ะ", "วันนี้อากาศดีมาก", "hello world")) {
+            assertThat(ThaiSalesInput.hybridSignal(ProductCatalogService.normalize(nonSignal))).as(nonSignal).isFalse();
+        }
+        System.setProperty(FLAG, "false");
+        assertThat(ThaiSalesInput.hybridSignal("แนะนำแพ็กเกจท่องเที่ยวต่างประเทศ")).isFalse();
+    }
 }

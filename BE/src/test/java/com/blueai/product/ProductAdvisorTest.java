@@ -196,4 +196,50 @@ class ProductAdvisorTest {
         String text=result.deterministicReply(new ReplyLanguagePolicy.State("en",true)).orElseThrow();
         assertThat(text).contains("Japan", "phone model").doesNotContain("DEMO");
     }
+
+    @Test void displayedQuoteSignaturesArePersistedAcrossAllLanguagesAndValidateHighestPrice() {
+        List<ProductFacts> jpPlans = new ArrayList<>(List.of(
+                plan("JP-LOW", "Japan Low", "9.9500", "USD", 7),
+                plan("JP-HIGH", "Japan High", "29.9500", "USD", 7)
+        ));
+        when(catalog.publicAdviceEnabled()).thenReturn(true);
+        when(catalog.adviceSnapshot(anySet(), any(), any(), any()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, jpPlans));
+        when(catalog.comparisonSnapshot(anyList()))
+                .thenAnswer(inv -> {
+                    List<String> skus = inv.getArgument(0);
+                    return new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY,
+                            jpPlans.stream().filter(f -> skus.contains(f.sku())).toList());
+                });
+
+        var offers = advisor.grounding("Recommend Japan eSIM 7 days", List.of(), true, null);
+        assertThat(offers.continuation().displayedQuoteSignatures()).containsKeys("JP-LOW", "JP-HIGH");
+
+        var highest = advisor.grounding("I'll take the most expensive plan", List.of(), true, offers.continuation());
+        assertThat(highest.isOrderSelection()).isTrue();
+        assertThat(highest.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-HIGH");
+
+        jpPlans.removeIf(f -> f.sku().equals("JP-HIGH"));
+        jpPlans.add(plan("JP-HIGH", "Japan High", "39.9500", "USD", 7));
+        var changed = advisor.grounding("I'll take the most expensive plan", List.of(), true, offers.continuation());
+        assertThat(changed.isOrderSelection()).isFalse();
+        assertThat(changed.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(changed.details()).contains(ProductAdvisor.Detail.SELECTION);
+    }
+
+    @Test void conversationStateAcceptsRubAndThbBudgetCurrencies() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (String currency : List.of("RUB", "THB")) {
+                var state = new ProductConversationState(
+                        1, Set.of("JP"), List.of(7), false, false, false, false,
+                        null, null, "500", currency, false, null, false, null, false, List.of());
+                assertThat(validator.validate(state)).isEmpty();
+            }
+            var invalid = new ProductConversationState(
+                    1, Set.of("JP"), List.of(7), false, false, false, false,
+                    null, null, "500", "XXX", false, null, false, null, false, List.of());
+            assertThat(validator.validate(invalid)).isNotEmpty();
+        }
+    }
 }

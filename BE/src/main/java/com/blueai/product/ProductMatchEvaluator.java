@@ -198,8 +198,7 @@ final class ProductMatchEvaluator {
                 continuation = continuation.withSelectedSku(answer.facts().getFirst().sku());
             }
             continuation = continuation.withDisplayedSkus(skus);
-            if (displayed && (com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()
-                    || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled())) {
+            if (displayed) {
                 Map<String, String> signatures = new LinkedHashMap<>(continuation.displayedQuoteSignatures());
                 for (ProductFacts fact : answer.facts()) {
                     String signature = ProductSelection.quoteSignature(fact);
