@@ -48,6 +48,10 @@ class ThaiSalesInputTest {
         var range = parser.parse("ไป 7-10 วัน", List.of(), opening.continuation());
         assertThat(range.days()).isNull();
         assertThat(range.details()).contains(ProductAdvisor.Detail.MULTIPLE_DURATIONS);
+        var countrySlot = parser.parse("I want to buy an eSIM", List.of(), null);
+        for (String place : List.of("Thái", "thai")) {
+            assertThat(parser.parse(place, List.of(), countrySlot.continuation()).countries()).containsExactly("TH");
+        }
         var dates = parser.parse("เดินทางวันที่ 1 มกราคม พ.ศ. 2570", List.of(), opening.continuation());
         assertThat(dates.details()).contains(ProductAdvisor.Detail.INVALID_DATES);
         var budget = parser.parse("งบไม่เกิน ๒๐๐,๐๐๐ ดอง", List.of(), opening.continuation());

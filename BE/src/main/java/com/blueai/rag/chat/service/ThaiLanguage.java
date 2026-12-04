@@ -8,7 +8,7 @@ public final class ThaiLanguage {
     private static final Pattern COMMAND = Pattern.compile(
             "^(?:ช่วย|กรุณา|โปรด)?\\s*(?:ตอบ|พูด|อธิบาย|เปลี่ยน)\\s*(?:เป็น|ด้วย|ใช้)?\\s*ภาษา\\s*(ไทย|อังกฤษ|เวียดนาม|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|รัสเซีย)(?:\\s*(?:ให้หน่อย|ได้ไหม))?(?:\\s*(?:ครับ|ค่ะ|คะ|นะ))?[.!?？]*$");
     private static final Pattern LATIN_COMMAND = Pattern.compile(
-            "(?:(?:please )?(?:answer|reply|respond|speak) in thai|(?:vui long |hay )?(?:tra loi|noi) bang tieng thai|thai|tieng thai)(?: please| nhe)?");
+            "(?:(?:please )?(?:answer|reply|respond|speak) in thai|(?:vui long |hay )?(?:tra loi|noi) bang tieng thai|tieng thai)(?: please| nhe)?");
     private static final Pattern QUANTITY_SLOT = Pattern.compile(
             "(?:[0-9๐-๙]{1,4}|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สามสิบ(?:เอ็ด)?)\\s*(?:วัน|สัปดาห์|เดือน)?\\s*(?:ครับ|ค่ะ|คะ|นะ)?[.!?？]*");
 
