@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import type { StudioDialogNode } from '../api/blueAiApi';
+import { dialogReply, patchDialogReply } from './dialogTranslations';
+
+const node: StudioDialogNode = {
+  name: 'Welcome', type: 'WELCOME', matchIntent: '', matchEntityName: '', matchEntityValue: '',
+  requiredEntityName: '', responseText: 'Xin chào', missingEntityPrompt: '', priority: 1,
+  englishResponseText: 'Hello', englishMissingEntityPrompt: 'Your device?',
+};
+
+describe('Dialog language dictionaries', () => {
+  it('reads old English fields only when the language dictionary was omitted', () => {
+    expect(dialogReply(node, 'en').responseText).toBe('Hello');
+    expect(dialogReply({ ...node, translations: {} }, 'en')).toEqual({});
+  });
+  it('preserves other languages and prompt fields when editing an English response', () => {
+    const original = { ...node, translations: { en: { responseText: 'Hello', missingEntityPrompt: 'Device?' }, ja: { responseText: 'こんにちは' } } };
+    const patch = patchDialogReply(original, 'en', { responseText: 'Welcome' });
+    expect(patch.translations?.en).toEqual({ responseText: 'Welcome', missingEntityPrompt: 'Device?' });
+    expect(patch.translations?.ja.responseText).toBe('こんにちは');
+    expect(original.translations.en.responseText).toBe('Hello');
+    expect(patch.englishResponseText).toBe('Welcome');
+  });
+  it('upgrades a legacy draft and retains an explicit empty translation', () => {
+    const patched = { ...node, ...patchDialogReply(node, 'en', { responseText: '' }) };
+    expect(dialogReply(patched, 'en').responseText).toBe('');
+    expect(dialogReply(patched, 'en').missingEntityPrompt).toBe('Your device?');
+  });
+
+  it.each([
+    ['responseText', '欢迎来到 {{location}}'],
+    ['missingEntityPrompt', '请选择设备'],
+    ['irrelevantResponseText', '请再说一次'],
+  ] as const)('edits and clears Chinese %s without changing other translations', (field, text) => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello', missingEntityPrompt: 'Device?', irrelevantResponseText: 'Please repeat' },
+        'zh-CN': { responseText: '你好', missingEntityPrompt: '什么设备？', irrelevantResponseText: '我没听懂' },
+        ja: { responseText: 'こんにちは' },
+        vi: { responseText: 'Xin chào' },
+      },
+    };
+    const snapshot = structuredClone(original);
+    const edit = patchDialogReply(original, 'zh-CN', { [field]: text });
+    const edited = { ...original, ...edit };
+    expect(edit).toEqual({ translations: { ...original.translations, 'zh-CN': { ...original.translations['zh-CN'], [field]: text } } });
+    expect(dialogReply(edited, 'zh-CN')[field]).toBe(text);
+    const clear = patchDialogReply(edited, 'zh-CN', { [field]: '' });
+    const cleared = { ...edited, ...clear };
+    expect(clear).toEqual({ translations: { ...original.translations, 'zh-CN': { ...original.translations['zh-CN'], [field]: '' } } });
+    expect(dialogReply(cleared, 'zh-CN')[field]).toBe('');
+    expect(cleared.englishResponseText).toBe(original.englishResponseText);
+    expect(cleared.englishMissingEntityPrompt).toBe(original.englishMissingEntityPrompt);
+    expect(original).toEqual(snapshot);
+  });
+
+  it.each([undefined, null])('retains legacy English fields when first adding Chinese to a %s dictionary', translations => {
+    const original = { ...node, translations, englishIrrelevantResponseText: 'Please repeat' };
+    const edit = patchDialogReply(original, 'zh-CN', { responseText: '你好 {{location}}' });
+    const edited = { ...original, ...edit };
+    expect(edit).toEqual({ translations: {
+      en: { responseText: 'Hello', missingEntityPrompt: 'Your device?', irrelevantResponseText: 'Please repeat' },
+      'zh-CN': { responseText: '你好 {{location}}' },
+    } });
+    expect(dialogReply(edited, 'en')).toEqual(dialogReply(original, 'en'));
+    expect(edited.englishResponseText).toBe('Hello');
+    expect(edited.englishMissingEntityPrompt).toBe('Your device?');
+    expect(edited.englishIrrelevantResponseText).toBe('Please repeat');
+    expect(dialogReply(original, 'zh-CN')).toEqual({});
+  });
+
+  it('reads the Russian alias and upgrades it when the translation is edited', () => {
+    const ru = { responseText: 'Здравствуйте', missingEntityPrompt: 'На сколько дней?' };
+    const original = { ...node, translations: { ru, 'fr-FR': { responseText: 'Bonjour' } } };
+    expect(dialogReply(original, 'ru-RU')).toEqual(ru);
+    const edit = patchDialogReply(original, 'ru-RU', { responseText: 'Чем могу помочь?' });
+    expect(edit.translations).toEqual({
+      'fr-FR': { responseText: 'Bonjour' },
+      'ru-RU': { ...ru, responseText: 'Чем могу помочь?' },
+    });
+    expect(dialogReply({ ...original, translations: { ...original.translations, 'ru-RU': { responseText: '' } } }, 'ru-RU'))
+      .toEqual({ responseText: '' });
+  });
+
+  it('uses the French alias only when the canonical translation is absent', () => {
+    const fr = { responseText: 'Bonjour', missingEntityPrompt: 'Quel appareil ?' };
+    const locales = ['en', 'ja', 'ko', 'zh-CN', 'de', 'es', 'pt', 'it', 'id', 'fil', 'ms', 'th', 'ar', 'ru', 'nl'];
+    const otherTranslations = Object.fromEntries(locales.map(code => [code, { responseText: code }]));
+    const original = { ...node, translations: { ...otherTranslations, fr } };
+    expect(dialogReply(original, 'fr-FR')).toEqual(fr);
+
+    const patch = patchDialogReply(original, 'fr-FR', { responseText: '' });
+    const updated = { ...original, ...patch };
+    const canonical = { ...fr, responseText: '' };
+    expect(dialogReply(updated, 'fr-FR')).toEqual(canonical);
+    expect(dialogReply({ ...original, translations: { ...original.translations, 'fr-FR': canonical } }, 'fr-FR'))
+      .toEqual(canonical);
+    expect(updated.translations).toEqual({ ...otherTranslations, 'fr-FR': canonical });
+    expect(Object.keys(updated.translations!).length).toBe(16);
+    expect(original.translations.fr).toEqual(fr);
+  });
+
+  it('keeps Chinese translations while synchronizing an edited English legacy field', () => {
+    const original = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' } } };
+    const edit = patchDialogReply(original, 'en', { responseText: 'Welcome' });
+    expect(edit.translations?.['zh-CN']).toEqual(original.translations['zh-CN']);
+    expect(edit.translations?.ja).toEqual(original.translations.ja);
+    expect(edit.translations?.en.responseText).toBe('Welcome');
+    expect(edit.englishResponseText).toBe('Welcome');
+  });
+
+  it.each([
+    ['th-TH', 'th', 'สวัสดี'],
+    ['ko-KR', 'ko', '안녕하세요'],
+  ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
+    const legacyOnly = { ...node, translations: { [legacy]: { responseText: text } } };
+    expect(dialogReply(legacyOnly, canonical)).toEqual({ responseText: text });
+
+    const both = { ...node, translations: { [legacy]: { responseText: text }, [canonical]: { responseText: `${text}!` } } };
+    expect(dialogReply(both, canonical)).toEqual({ responseText: `${text}!` });
+  });
+
+  it.each([
+    ['fr-FR', 'fr'],
+    ['ru-RU', 'ru'],
+    ['th-TH', 'th'],
+    ['ko-KR', 'ko'],
+    ['ja-JP', 'ja'],
+  ] as const)('removes legacy %s even when canonical %s already exists without touching other legacy keys', (canonical, legacy) => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        fr: { responseText: 'fr-legacy' },
+        ru: { responseText: 'ru-legacy' },
+        th: { responseText: 'th-legacy' },
+        ko: { responseText: 'ko-legacy' },
+        ja: { responseText: 'ja-legacy' },
+        [canonical]: { responseText: 'canonical-before', missingEntityPrompt: 'prompt' },
+      },
+    };
+    const edit = patchDialogReply(original, canonical, { responseText: 'canonical-after' });
+    expect(edit.translations?.[legacy]).toBeUndefined();
+    expect(edit.translations?.[canonical]).toEqual({ responseText: 'canonical-after', missingEntityPrompt: 'prompt' });
+    for (const otherLegacy of ['fr', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
+      expect(edit.translations?.[otherLegacy]).toEqual({ responseText: `${otherLegacy}-legacy` });
+    }
+  });
+});

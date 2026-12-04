@@ -1,11 +1,11 @@
 import React from 'react';
-import { AuthProvider, useAuth } from './auth/AuthContext';
-import { LoginPage } from './components/auth/LoginPage';
-import { loadChatWorkspace } from './components/layout/workspaceLoaders';
-import { blueAiApi } from './api/blueAiApi';
-import { PasswordChangePage } from './components/auth/PasswordChangeForm';
+import { AuthProvider, useAuth } from './controllers/auth/AuthContext';
+import { LoginPage } from './views/auth/LoginPage';
+import { loadChatWorkspace } from './controllers/layout/workspaceLoaders';
+import { blueAiApi } from './models/api/blueAiApi';
+import { PasswordChangePage } from './views/auth/PasswordChangeForm';
 
-const loadAppShell = () => import('./components/layout/AppShell');
+const loadAppShell = () => import('./views/layout/AppShell');
 const AppShell = React.lazy(() => loadAppShell().then(module => ({ default: module.AppShell })));
 
 const SessionFallback = () => (
