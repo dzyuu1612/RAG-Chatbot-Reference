@@ -293,7 +293,8 @@ public class RagChatService {
                         activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
                         activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
                         activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                        language);
+                        language,
+                        originalProductState);
                 conversation.updateDialogState(dialogCoordinator.writeDialogState(
                         activeConfiguration,
                         dialogCoordinator.languageContext(
@@ -464,7 +465,7 @@ public class RagChatService {
                             : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, context.retrievalQuery()));
                     GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
                             request.message(), context, sources, snapshot.customization(),
-                            snapshot.name(), snapshot.customInstructions(), language);
+                            snapshot.name(), snapshot.customInstructions(), language, originalProductState);
                     yield new RuntimeResponse(
                             reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
                             dialogCoordinator.languageContext(result.context(), language)

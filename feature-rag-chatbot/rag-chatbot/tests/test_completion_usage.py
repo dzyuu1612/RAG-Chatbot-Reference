@@ -199,6 +199,20 @@ class CompletionUsageTest(unittest.TestCase):
             [call.kwargs["model"] for call in self.factory.call_args_list],
         )
 
+    def test_empty_response_fails_over_to_fallback_model(self):
+        empty = Mock()
+        empty.invoke.return_value = SimpleNamespace(
+            content="",
+            usage_metadata={"input_tokens": 120, "output_tokens": 0, "total_tokens": 120},
+        )
+        self.factory.side_effect = [empty, self.llm]
+        response = self.ask(operation_id="op-empty", max_tokens=1024)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("test-backup", response.json()["model"])
+        self.assertEqual("Answer", response.json()["choices"][0]["message"]["content"])
+        self.assertEqual(["test-primary", "test-backup"],
+                         [call.kwargs["model"] for call in self.factory.call_args_list])
+
 
 if __name__ == "__main__":
     unittest.main()

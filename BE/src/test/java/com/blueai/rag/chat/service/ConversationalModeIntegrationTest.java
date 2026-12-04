@@ -357,7 +357,7 @@ class ConversationalModeIntegrationTest {
                 """);
         doAnswer(invocation -> {
             capturedCompletePrompts.add(List.copyOf(invocation.getArgument(0)));
-            return "Máy iPhone Lock (khóa mạng) hiện không hỗ trợ cài eSIM quốc tế cho tới khi mở khóa nhà mạng. Bạn có thể bấm *#06# hoặc kiểm tra mục Giới thiệu để xác nhận tình trạng mở khóa trước khi dùng nhé.";
+            return "Với gói SKU TH-20GB-30D bạn đang chọn, máy iPhone Lock (khóa mạng) hiện không hỗ trợ cài eSIM quốc tế cho tới khi mở khóa nhà mạng. Bạn có thể bấm *#06# hoặc kiểm tra mục Giới thiệu để xác nhận tình trạng mở khóa trước khi dùng nhé.";
         }).when(completion).complete(anyList());
 
         String turn4Question = "mình sử dụng iphone lock";
@@ -371,7 +371,7 @@ class ConversationalModeIntegrationTest {
         assertThat(previewTurn4.answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
         assertThat(widgetTurn4.result().answerStatus()).isEqualTo(AnswerStatus.ANSWERED);
         for (String text : List.of(chatTurn4.assistantMessage().content(), previewTurn4.message(), widgetTurn4.result().message())) {
-            assertThat(text).contains("iPhone Lock", "mở khóa");
+            assertThat(text).contains("TH-20GB-30D", "iPhone Lock", "mở khóa");
         }
         assertThat(capturedCompletePrompts).hasSize(3).allSatisfy(msgs ->
                 assertThat(msgs.getFirst().content()).contains("Carrier Lock Rule"));

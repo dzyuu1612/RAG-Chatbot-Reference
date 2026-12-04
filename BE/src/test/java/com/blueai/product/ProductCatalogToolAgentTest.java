@@ -116,24 +116,24 @@ class ProductCatalogToolAgentTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+            when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                     {"action":"SEARCH_CATALOG","confidence":0.69,"countries":["JP"]}
                     """);
             assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_1", List.of(), false, null).outcome())
                     .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
 
-            when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+            when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                     {"action":"KB_ONLY","confidence":0.95,"needs_kb_context":true}
                     """);
             assertThat(agent.resolve("How do I scan the QR code?", List.of(), false, null).outcome())
                     .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
 
-            when(completionClient.completeJson(anyList(), eq(512))).thenReturn(
+            when(completionClient.completeJson(anyList(), eq(1024))).thenReturn(
                     "{\"action\":\"SEARCH_CATALOG\",\"confidence\":0.95}{\"extra\":1}");
             assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_2", List.of(), false, null).outcome())
                     .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
 
-            when(completionClient.completeJson(anyList(), eq(512))).thenReturn(
+            when(completionClient.completeJson(anyList(), eq(1024))).thenReturn(
                     "{\"action\":\"SEARCH_CATALOG\",\"action\":\"KB_ONLY\",\"confidence\":0.95}");
             assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_3", List.of(), false, null).outcome())
                     .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
@@ -147,17 +147,17 @@ class ProductCatalogToolAgentTest {
 
     @Test
     void rethrowsRateLimitAndAiApiExceptionsAndFallsBackOnOtherErrors() {
-        when(completionClient.completeJson(anyList(), eq(512)))
+        when(completionClient.completeJson(anyList(), eq(1024)))
                 .thenThrow(new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT", "limit"));
         assertThatThrownBy(() -> agent.resolve("Japan eSIM", List.of(), false, null))
                 .isInstanceOf(ApiException.class);
 
-        when(completionClient.completeJson(anyList(), eq(512)))
+        when(completionClient.completeJson(anyList(), eq(1024)))
                 .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "AI_QUOTA_EXCEEDED", "quota"));
         assertThatThrownBy(() -> agent.resolve("Japan eSIM", List.of(), false, null))
                 .isInstanceOf(ApiException.class);
 
-        when(completionClient.completeJson(anyList(), eq(512)))
+        when(completionClient.completeJson(anyList(), eq(1024)))
                 .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "LLM_REQUEST_FAILED", "down"));
         assertThat(agent.resolve("Japan eSIM", List.of(), false, null).outcome())
                 .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
@@ -166,7 +166,7 @@ class ProductCatalogToolAgentTest {
     @Test
     void searchCatalogReturnsGroundingWithProductSourcesAndValidatedContinuation() {
         var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(10240), false, "150000", "VND", "SANDBOX");
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 ```json
                 {
                   "action": "SEARCH_CATALOG",
@@ -215,7 +215,7 @@ class ProductCatalogToolAgentTest {
     @Test
     void searchCatalogClearsRegionAndBundleWhenCountriesArePresent() {
         var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "86000", "VND", "SANDBOX");
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {
                   "action": "SEARCH_CATALOG",
                   "confidence": 0.94,
@@ -253,7 +253,7 @@ class ProductCatalogToolAgentTest {
 
     @Test
     void searchCatalogEmptyOrStaleOrUnavailableReturnsDeterministic() {
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SEARCH_CATALOG","confidence":0.90,"countries":["JP"],"min_days":7}
                 """);
 
@@ -283,7 +283,7 @@ class ProductCatalogToolAgentTest {
         var state = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
                 null, null, null, null, false, null, false, null, false, List.of("JP-1", "JP-2"));
 
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"INSPECT_DISPLAYED","confidence":0.89,"needs_kb_context":false}
                 """);
         when(catalog.snapshotBySkus(List.of("JP-1", "JP-2")))
@@ -311,7 +311,7 @@ class ProductCatalogToolAgentTest {
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jpCheap, jpExp)));
 
         // 1. Select by option_index = 2
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"option_index":2}
                 """);
         var byIndex = agent.resolve("I'll take option 2", List.of(), false, state);
@@ -323,7 +323,7 @@ class ProductCatalogToolAgentTest {
                 .containsEntry("JP-EXP", ProductSelection.quoteSignature(jpExp));
 
         // 2. Select by CHEAPEST preference
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"CHEAPEST"}
                 """);
         var byCheapest = agent.resolve("Buy the cheapest one", List.of(), false, state);
@@ -334,7 +334,7 @@ class ProductCatalogToolAgentTest {
         var jpCheapRepriced = fact("JP-CHEAP", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "120000", "VND", "PRODUCTION");
         when(catalog.snapshotBySkus(List.of("JP-CHEAP", "JP-EXP")))
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jpCheapRepriced, jpExp)));
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"selected_sku":"JP-CHEAP"}
                 """);
         var repriced = agent.resolve("Buy JP-CHEAP", List.of(), false, state);
@@ -353,7 +353,7 @@ class ProductCatalogToolAgentTest {
                 Map.of("JP-A", ProductSelection.quoteSignature(tieA), "JP-B", ProductSelection.quoteSignature(tieB)));
         when(catalog.snapshotBySkus(List.of("JP-A", "JP-B")))
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(tieA, tieB)));
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"CHEAPEST"}
                 """);
         var tied = agent.resolve("Buy cheapest", List.of(), false, tieState);
@@ -369,7 +369,7 @@ class ProductCatalogToolAgentTest {
                 Map.of("JP-VND", ProductSelection.quoteSignature(vndPlan), "JP-USD", ProductSelection.quoteSignature(usdPlan)));
         when(catalog.snapshotBySkus(List.of("JP-VND", "JP-USD")))
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(vndPlan, usdPlan)));
-        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
                 {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"HIGHEST_PRICE"}
                 """);
         var multiCurrency = agent.resolve("Buy highest price", List.of(), false, multiCurrencyState);
@@ -395,7 +395,7 @@ class ProductCatalogToolAgentTest {
 
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<List<LlmChatMessage>> messagesCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
-        when(completionClient.completeJson(messagesCaptor.capture(), eq(512))).thenReturn("""
+        when(completionClient.completeJson(messagesCaptor.capture(), eq(1024))).thenReturn("""
                 {
                   "action": "SEARCH_CATALOG",
                   "confidence": 0.94,

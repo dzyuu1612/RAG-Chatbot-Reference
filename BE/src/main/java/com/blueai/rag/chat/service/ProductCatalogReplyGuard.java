@@ -80,8 +80,41 @@ public final class ProductCatalogReplyGuard {
      * token without flagging ordinary hyphenated terms, device codes, or travel prose.
      */
     public static boolean containsUnauthorizedSkuToken(String text) {
-        return text != null
-                && (BLU_ESIM_SKU.matcher(text).find() || EXPLICIT_SKU_PREFIX.matcher(text).find());
+        return containsUnauthorizedSkuToken(text, Set.of());
+    }
+
+    /**
+     * Variant allowing previously verified SKUs from active conversation state (e.g., answering
+     * support/lock questions about an already-displayed or selected SKU on {@code PASS_TO_KB}).
+     */
+    public static boolean containsUnauthorizedSkuToken(String text, Set<String> allowedSkus) {
+        if (text == null) {
+            return false;
+        }
+        if (allowedSkus == null || allowedSkus.isEmpty()) {
+            return BLU_ESIM_SKU.matcher(text).find() || EXPLICIT_SKU_PREFIX.matcher(text).find();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        for (String sku : allowedSkus) {
+            if (sku != null && !sku.isBlank()) {
+                normalized.add(sku.trim().toUpperCase(Locale.ROOT));
+            }
+        }
+        Matcher bluMatcher = BLU_ESIM_SKU.matcher(text);
+        while (bluMatcher.find()) {
+            if (!normalized.contains(bluMatcher.group().toUpperCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        Matcher prefixMatcher = EXPLICIT_SKU_PREFIX.matcher(text);
+        while (prefixMatcher.find()) {
+            String token = prefixMatcher.group(1) != null ? prefixMatcher.group(1)
+                    : (prefixMatcher.group(2) != null ? prefixMatcher.group(2) : prefixMatcher.group(3));
+            if (token != null && !normalized.contains(token.toUpperCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean containsAnySkuToken(String text) {

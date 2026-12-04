@@ -38,10 +38,12 @@ import org.springframework.web.client.RestClientResponseException;
 
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -275,7 +277,7 @@ final class RagChatReplyBuilder {
                         + ReplyLanguagePolicy.instruction(language)));
         appendWidgetHistory(messages, history);
         messages.add(new LlmChatMessage("user", question));
-        GroundedReplyComposer.Reply reply = guardUngroundedReply(composer().compose(messages, language, sources), language);
+        GroundedReplyComposer.Reply reply = guardUngroundedReply(composer().compose(messages, language, sources), language, state);
         return new RagChatService.WidgetCoreReply(reply, state);
     }
 
@@ -829,6 +831,18 @@ final class RagChatReplyBuilder {
             String assistantName,
             String customInstructions,
             ReplyLanguagePolicy.State language) {
+        return askLlm(question, context, sources, customization, assistantName, customInstructions, language, null);
+    }
+
+    GroundedReplyComposer.Reply askLlm(
+            String question,
+            ResolvedConversationContext context,
+            List<RagSourceResponse> sources,
+            CustomizationInput customization,
+            String assistantName,
+            String customInstructions,
+            ReplyLanguagePolicy.State language,
+            ProductConversationState productState) {
         List<LlmChatMessage> messages = new ArrayList<>();
         messages.add(new LlmChatMessage(
                 "system",
@@ -848,22 +862,37 @@ final class RagChatReplyBuilder {
                     message.content()));
         }
         messages.add(new LlmChatMessage("user", question));
-        return guardUngroundedReply(composer().compose(messages, language, sources), language);
+        return guardUngroundedReply(composer().compose(messages, language, sources), language, productState);
     }
 
     private GroundedReplyComposer.Reply guardUngroundedReply(
             GroundedReplyComposer.Reply reply,
-            ReplyLanguagePolicy.State language) {
+            ReplyLanguagePolicy.State language,
+            ProductConversationState state) {
         if (properties.isConversationalModeEnabled()
                 && reply != null
                 && !reply.fallback()
-                && ProductCatalogReplyGuard.containsUnauthorizedSkuToken(reply.text())) {
+                && ProductCatalogReplyGuard.containsUnauthorizedSkuToken(reply.text(), allowedSkusFromState(state))) {
             ReplyLanguagePolicy.State safeLang = language == null
                     ? new ReplyLanguagePolicy.State("vi", false)
                     : language;
             return GroundedReplyComposer.safeFallback(safeLang);
         }
         return reply;
+    }
+
+    private static Set<String> allowedSkusFromState(ProductConversationState state) {
+        if (state == null) {
+            return Set.of();
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        if (state.displayedSkus() != null) {
+            allowed.addAll(state.displayedSkus());
+        }
+        if (state.selectedSku() != null && !state.selectedSku().isBlank()) {
+            allowed.add(state.selectedSku());
+        }
+        return allowed;
     }
 
     String buildSystemPrompt(

@@ -41,6 +41,7 @@ def _is_transient_completion_error(error: Exception) -> bool:
             "TIMEOUT",
             "TIMED OUT",
             "CONNECTION RESET",
+            "EMPTY RESPONSE",
         )
     )
 

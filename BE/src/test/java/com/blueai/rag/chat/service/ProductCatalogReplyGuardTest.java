@@ -161,5 +161,13 @@ class ProductCatalogReplyGuardTest {
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("Đón xe tại suvarnabhumi-airport")).isFalse();
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(null)).isFalse();
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("   ")).isFalse();
+
+        Set<String> allowed = Set.of("BLU-ESIM-JP-7D", "DASH-JP-10GB-7D");
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Gói BLU-ESIM-JP-7D (SKU DASH-JP-10GB-7D) dùng cho máy quốc tế không khóa mạng.", allowed)).isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Bạn thử gói BLU-ESIM-FAKE-99D này nhé.", allowed)).isTrue();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Mã thay thế SKU FAKE-999", allowed)).isTrue();
     }
 }
