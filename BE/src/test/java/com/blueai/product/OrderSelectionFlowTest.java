@@ -806,4 +806,89 @@ class OrderSelectionFlowTest {
         // Russian displayedSkus must be guarded when russianEnabled() is false
         assertThat(ProductSelection.displayedSkus("Пакеты из синхронизированного каталога (вариантов: 1)\n- VN-1 — VN")).isEmpty();
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "mình sử dụng iphone lock",
+            "điện thoại khóa mạng dùng được không?",
+            "carrier-lock phone",
+            "my iphone is sim locked",
+            "mon iphone est verrouillé",
+            "有锁手机能用吗",
+            "컨트리락 아이폰",
+            "simロックのスマホ"
+    })
+    void standaloneDeviceLockRoutesToSupportWithoutCapabilities(String question) {
+        var grounding = advisor.grounding(question, List.of(), true, null, true);
+        assertThat(grounding.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        assertThat(grounding.details()).doesNotContain(ProductAdvisor.Detail.CAPABILITIES);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "мой телефон заблокирован под оператора",
+            "у меня сим-лок айфон",
+            "телефон привязан к оператору"
+    })
+    void standaloneRussianDeviceLockRoutesToSupportWithoutCapabilities(String question) {
+        withRussian(() -> {
+            var grounding = advisor.grounding(question, List.of(), true, null, true);
+            assertThat(grounding.status()).isEqualTo(ProductAdvisor.Status.NONE);
+            assertThat(grounding.details()).doesNotContain(ProductAdvisor.Detail.CAPABILITIES);
+        });
+    }
+
+    @Test
+    void terminalCompatibilityInJapaneseStillTriggersCapabilities() {
+        var grounding = advisor.grounding("アメリカeSIM30日を探しています。端末対応を確認してください。", List.of(), true, null);
+        assertThat(grounding.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
+        assertThat(grounding.details()).contains(ProductAdvisor.Detail.CAPABILITIES);
+    }
+
+    @Test
+    void conversationalModeEnrichesUnfilteredAdviceMatchesWithDataDescUpToFourSkusAndPreservesFiltered() {
+        var vn1 = fact("VN-CHEAP-1", Set.of("VN"), 7, BigDecimal.valueOf(1024), false, "50000", "VND", "SANDBOX");
+        var vn2 = fact("VN-CHEAP-2", Set.of("VN"), 7, BigDecimal.valueOf(3072), false, "80000", "VND", "SANDBOX");
+        var vn3 = fact("VN-MID-3", Set.of("VN"), 7, BigDecimal.valueOf(5120), false, "120000", "VND", "SANDBOX");
+        var vn4 = fact("VN-DATA-4", Set.of("VN"), 7, BigDecimal.valueOf(20480), false, "220000", "VND", "SANDBOX");
+        var vn5 = fact("VN-UNL-5", Set.of("VN"), 7, null, true, "350000", "VND", "SANDBOX");
+        plans.addAll(List.of(vn1, vn2, vn3, vn4, vn5));
+
+        when(catalog.searchForLlmTool(
+                eq(Set.of("VN")),
+                isNull(),
+                isNull(),
+                eq(7),
+                isNull(),
+                isNull(),
+                any(ProductSalesRequirements.class),
+                eq(ProductCatalogService.SortOrder.DATA_DESC),
+                eq(3)))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(
+                        ProductCatalogService.Availability.READY, List.of(vn5, vn4, vn3)));
+
+        // Legacy 4-arg mode stays at 3 cheapest matches without enrichment
+        var nonConv = advisor.grounding("Tư vấn eSIM Việt Nam 7 ngày", List.of(), true, null);
+        assertThat(nonConv.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(nonConv.facts()).extracting(ProductFacts::sku)
+                .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-MID-3");
+
+        // Conversational mode enriches unfiltered ADVICE MATCHES to 2 cheap + 2 highest-data SKUs (max 4)
+        var enriched = advisor.grounding("Tư vấn eSIM Việt Nam 7 ngày", List.of(), true, null, true);
+        assertThat(enriched.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(enriched.facts()).extracting(ProductFacts::sku)
+                .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-UNL-5", "VN-DATA-4");
+        assertThat(enriched.continuation().displayedSkus())
+                .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-UNL-5", "VN-DATA-4");
+        assertThat(enriched.continuation().displayedQuoteSignatures())
+                .containsOnlyKeys("VN-CHEAP-1", "VN-CHEAP-2", "VN-UNL-5", "VN-DATA-4");
+
+        // Budget-filtered advice must NOT widen results
+        clearInvocations(catalog);
+        var budgeted = advisor.grounding("Tư vấn eSIM Việt Nam 7 ngày dưới 150000 VND", List.of(), true, null, true);
+        assertThat(budgeted.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(budgeted.facts()).extracting(ProductFacts::sku)
+                .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-MID-3");
+        verify(catalog, never()).searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt());
+    }
 }

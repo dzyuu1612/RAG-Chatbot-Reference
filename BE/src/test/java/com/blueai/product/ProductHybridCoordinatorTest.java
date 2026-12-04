@@ -225,4 +225,36 @@ class ProductHybridCoordinatorTest {
         assertThat(coordinator.shouldInvokeHybridFallback(extractor, "เอาตัวกลาง", null, selectionWithOrderSelection, true, withDisplayed))
                 .isFalse();
     }
+
+    @Test
+    void conversationalModeSkipsZoneAWhenTier3EnabledButKeepsZoneBAndEnrichesUnfilteredAdvice() {
+        ProductHybridCoordinator coordinator = new ProductHybridCoordinator(catalog, new ProductMatchEvaluator(catalog, mapper));
+        ProductHybridExtractor extractor = new ProductHybridExtractor(completion, mapper, true);
+
+        var noneGrounding = new ProductAdvisor.Grounding("", List.of(), ProductAdvisor.Status.NONE, List.of(), Set.of());
+        var missingDaysGrounding = new ProductAdvisor.Grounding("", List.of(), ProductAdvisor.Status.NEEDS_DETAILS,
+                List.of(), Set.of(ProductAdvisor.Detail.DAYS));
+
+        // Direct coordinator check: skipZoneA=true skips Zone A (NONE), keeps Zone B (NEEDS_DETAILS)
+        assertThat(coordinator.shouldInvokeHybridFallback(
+                extractor, "Recommend a Tokyo trip plan", null, noneGrounding, true, null, true)).isFalse();
+        assertThat(coordinator.shouldInvokeHybridFallback(
+                extractor, "Recommend a Tokyo trip plan", null, noneGrounding, true, null, false)).isTrue();
+        assertThat(coordinator.shouldInvokeHybridFallback(
+                extractor, "แนะนำท่องเที่ยวโตเกียว 1 อาทิตย์", null, missingDaysGrounding, true, null, true)).isTrue();
+
+        // ProductAdvisor.grounding(..., conversationalMode=true) with llmCatalogFallbackEnabled=true skips Zone A
+        when(catalog.llmCatalogFallbackEnabled()).thenReturn(true);
+        var skippedZoneA = advisor.grounding("แนะนำท่องเที่ยวโตเกียว 1 อาทิตย์ ราคาประหยัด", List.of(), true, null, true);
+        assertThat(skippedZoneA.status()).isEqualTo(ProductAdvisor.Status.NONE);
+        verifyNoInteractions(completion);
+
+        // Zone B (NEEDS_DETAILS missing DAYS, > 15 chars) still runs when conversationalMode=true
+        when(completion.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","countries":["JP"],"days":7,"confidence":0.92}
+                """);
+        var zoneBResult = advisor.grounding("Tôi muốn mua eSIM đi Tokyo khoảng một tuần hơn chút", List.of(), true, null, true);
+        assertThat(zoneBResult.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        verify(completion).completeJson(anyList(), anyInt());
+    }
 }

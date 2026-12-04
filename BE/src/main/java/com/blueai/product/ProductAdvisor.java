@@ -78,12 +78,14 @@ public class ProductAdvisor {
         }
     }
 
+    private final ProductCatalogService catalog;
     private final ProductQueryParser queryParser;
     private final ProductMatchEvaluator matchEvaluator;
     private final ProductHybridCoordinator hybridCoordinator;
     private ProductHybridExtractor hybridExtractor;
 
     public ProductAdvisor(ProductCatalogService catalog, ObjectMapper mapper) {
+        this.catalog = catalog;
         this.queryParser = new ProductQueryParser();
         this.matchEvaluator = new ProductMatchEvaluator(catalog, mapper);
         this.hybridCoordinator = new ProductHybridCoordinator(catalog, matchEvaluator);
@@ -123,18 +125,134 @@ public class ProductAdvisor {
     }
 
     public Grounding grounding(String question, List<LlmChatMessage> history, boolean publicAccess, ProductConversationState state) {
-        return resolve(question, history, publicAccess, state);
+        return resolve(question, history, publicAccess, state, false);
+    }
+
+    public Grounding grounding(String question, List<LlmChatMessage> history, boolean publicAccess, ProductConversationState state, boolean conversationalMode) {
+        return resolve(question, history, publicAccess, state, conversationalMode);
     }
 
     private Grounding resolve(String question, List<LlmChatMessage> history, boolean publicAccess) {
-        return resolve(question, history, publicAccess, null);
+        return resolve(question, history, publicAccess, null, false);
     }
 
-    private Grounding resolve(String question, List<LlmChatMessage> history, boolean publicAccess, ProductConversationState state) {
+    private Grounding resolve(String question, List<LlmChatMessage> history, boolean publicAccess, ProductConversationState state, boolean conversationalMode) {
         String safeQuestion = question == null ? "" : question;
         List<LlmChatMessage> safeHistory = history == null ? List.of() : history;
         ProductQueryParser.Query query = queryParser.parse(safeQuestion, safeHistory, state);
         Grounding answer = matchEvaluator.finalizeGrounding(query, matchEvaluator.evaluate(query, publicAccess));
-        return hybridCoordinator.applyIfNeeded(hybridExtractor, safeQuestion, safeHistory, query, answer, publicAccess, state);
+        boolean skipZoneA = conversationalMode && catalog.llmCatalogFallbackEnabled();
+        ProductHybridCoordinator.HybridResult hybridResult = hybridCoordinator.resolveWithEffectiveQuery(
+                hybridExtractor, safeQuestion, safeHistory, query, answer, publicAccess, state, skipZoneA);
+        Grounding afterHybrid = hybridResult.grounding();
+        if (!conversationalMode) {
+            return afterHybrid;
+        }
+        return enrichUnfilteredAdvice(afterHybrid, hybridResult.effectiveQuery());
+    }
+
+    private Grounding enrichUnfilteredAdvice(Grounding finalAnswer, ProductQueryParser.Query effectiveQuery) {
+        if (finalAnswer == null || finalAnswer.status() != Status.MATCHES
+                || finalAnswer.isOrderSelection()
+                || finalAnswer.details().contains(Detail.BROWSE)
+                || finalAnswer.details().contains(Detail.COMPARISON)
+                || finalAnswer.details().contains(Detail.ORDER_SELECTION)
+                || finalAnswer.facts().isEmpty()) {
+            return finalAnswer;
+        }
+        if (effectiveQuery == null
+                || effectiveQuery.sku() != null
+                || effectiveQuery.budget() != null
+                || effectiveQuery.data() != null
+                || effectiveQuery.ordinalSelected()
+                || effectiveQuery.selectionPreference() != ProductSelection.Preference.NONE
+                || effectiveQuery.priceChoice() != null) {
+            return finalAnswer;
+        }
+        ProductConversationState continuation = finalAnswer.continuation();
+        if (continuation != null && (continuation.budgetAmount() != null
+                || continuation.data() != null
+                || continuation.selectedSku() != null)) {
+            return finalAnswer;
+        }
+        boolean hasDestination = !finalAnswer.request().countries().isEmpty()
+                || (continuation != null && (continuation.region() != null || continuation.bundleQuery() != null));
+        if (!hasDestination) {
+            return finalAnswer;
+        }
+
+        ProductSalesRequirements effectiveRequirements = continuation != null && continuation.requirements() != null
+                ? continuation.requirements()
+                : ProductSalesRequirements.empty();
+        ProductCatalogService.AdviceSnapshot highDataSnapshot = null;
+        try {
+            highDataSnapshot = catalog.searchForLlmTool(
+                    finalAnswer.request().countries(),
+                    continuation == null ? null : continuation.region(),
+                    continuation == null ? null : continuation.bundleQuery(),
+                    finalAnswer.request().days(),
+                    null,
+                    null,
+                    effectiveRequirements,
+                    ProductCatalogService.SortOrder.DATA_DESC,
+                    3
+            );
+        } catch (RuntimeException ignored) {
+        }
+        if (highDataSnapshot == null
+                || highDataSnapshot.availability() != ProductCatalogService.Availability.READY
+                || highDataSnapshot.facts().isEmpty()) {
+            return finalAnswer;
+        }
+
+        List<ProductFacts> highDataFacts = highDataSnapshot.facts().stream()
+                .filter(ProductQuality::eligible)
+                .filter(effectiveRequirements::matches)
+                .toList();
+        if (highDataFacts.isEmpty()) {
+            return finalAnswer;
+        }
+
+        Map<String, ProductFacts> bySku = new LinkedHashMap<>();
+        int initialCount = 0;
+        for (ProductFacts fact : finalAnswer.facts()) {
+            if (initialCount >= 2) break;
+            if (bySku.putIfAbsent(fact.sku(), fact) == null) {
+                initialCount++;
+            }
+        }
+        int highDataCount = 0;
+        for (ProductFacts fact : highDataFacts) {
+            if (highDataCount >= 2 || bySku.size() >= 4) break;
+            if (bySku.putIfAbsent(fact.sku(), fact) == null) {
+                highDataCount++;
+            }
+        }
+        for (ProductFacts fact : finalAnswer.facts()) {
+            if (bySku.size() >= 4) break;
+            bySku.putIfAbsent(fact.sku(), fact);
+        }
+
+        List<ProductFacts> merged = List.copyOf(bySku.values());
+        List<String> originalSkus = finalAnswer.facts().stream().map(ProductFacts::sku).toList();
+        List<String> mergedSkus = merged.stream().map(ProductFacts::sku).toList();
+        if (mergedSkus.equals(originalSkus)) {
+            return finalAnswer;
+        }
+
+        Grounding rebuilt = matchEvaluator.result(Status.MATCHES, merged, finalAnswer.details(), finalAnswer.request());
+        if (continuation == null) {
+            return rebuilt;
+        }
+        Map<String, String> signatures = new LinkedHashMap<>(continuation.displayedQuoteSignatures());
+        for (ProductFacts fact : merged) {
+            String signature = ProductSelection.quoteSignature(fact);
+            if (signature != null) signatures.put(fact.sku(), signature);
+            else signatures.remove(fact.sku());
+        }
+        ProductConversationState updatedContinuation = continuation
+                .withDisplayedSkus(mergedSkus)
+                .withDisplayedQuoteSignatures(signatures);
+        return rebuilt.continuing(updatedContinuation);
     }
 }

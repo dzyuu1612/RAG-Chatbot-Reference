@@ -90,9 +90,12 @@ public class ProductCatalogToolAgent {
             }
             Rules:
             - Never invent prices, SKUs, or availability.
-            - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, refund/cancellation policies, or non-catalog questions.
+            - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, device/carrier/SIM lock, phone model compatibility, refund/cancellation policies, or pure travel/weather/airport/transport and non-catalog questions.
             - Use "INSPECT_DISPLAYED" when the user asks details or compares previously displayed SKUs without confirming purchase.
             - Use "SEARCH_CATALOG" when the user asks for plans, prices, recommendations, availability, cheapest/most-expensive/largest-data comparisons across the catalog, or filtered browsing.
+            - For low-data complaints or objections (e.g., too little data, need more GB), use "SEARCH_CATALOG" with sort_order="DATA_DESC", limit=6, preserving destination/days from Existing conversation state.
+            - For high-price complaints or objections (e.g., too expensive, cheaper options), use "SEARCH_CATALOG" with sort_order="PRICE_ASC", preserving destination/days from Existing conversation state.
+            - For app or data sufficiency questions (e.g., whether data is enough for maps, social, video, or calls), use "SEARCH_CATALOG" with sort_order="DATA_DESC", limit=4, or "INSPECT_DISPLAYED" when asking specifically about previously displayed SKUs.
             - Use "PRICE_SPREAD" for sort_order when the user asks to compare the cheapest and most expensive plans or compare options across the price range.
             - Use "SELECT_FOR_CHECKOUT" ONLY when the user explicitly chooses or confirms buying/ordering a specific plan (via SKU, 1-based option_index, or superlative preference).
             - Set "needs_kb_context" to true only if the question also asks policy, installation, compatibility, or support questions alongside catalog lookup.

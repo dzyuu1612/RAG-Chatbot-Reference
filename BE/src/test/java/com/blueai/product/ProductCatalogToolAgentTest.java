@@ -387,6 +387,52 @@ class ProductCatalogToolAgentTest {
                 .contains("SANDBOX");
     }
 
+    @Test
+    void routesLowDataObjectionToSearchCatalogDataDescAndIncludesPromptGuidance() {
+        var jpHigh = fact("JP-UNL", Set.of("JP"), 7, null, true, "300000", "VND", "SANDBOX");
+        var state = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false, List.of("JP-SMALL"));
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<LlmChatMessage>> messagesCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        when(completionClient.completeJson(messagesCaptor.capture(), eq(512))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.94,
+                  "needs_kb_context": false,
+                  "countries": ["JP"],
+                  "min_days": 7,
+                  "sort_order": "DATA_DESC",
+                  "limit": 6
+                }
+                """);
+        when(catalog.searchForLlmTool(
+                eq(Set.of("JP")),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                eq(7),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                any(),
+                eq(ProductCatalogService.SortOrder.DATA_DESC),
+                eq(6)))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(
+                        ProductCatalogService.Availability.READY, List.of(jpHigh)));
+
+        var resolution = agent.resolve("ít dung lượng quá, có gói nhiều data hơn không?", List.of(), false, state);
+        assertThat(resolution.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(resolution.grounding().facts()).containsExactly(jpHigh);
+
+        String systemPrompt = messagesCaptor.getValue().getFirst().content();
+        assertThat(systemPrompt)
+                .contains("DATA_DESC")
+                .contains("PRICE_ASC")
+                .contains("INSPECT_DISPLAYED")
+                .contains("KB_ONLY")
+                .contains("carrier/SIM lock")
+                .contains("weather/airport/transport");
+    }
+
     @Nested
     @SpringBootTest(classes = BlueAiAuthApplication.class,
             properties = {"app.products.api-key=synthetic-key", "app.products.auto-sync-enabled=false"})

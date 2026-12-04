@@ -258,4 +258,13 @@ class ThaiSalesInputTest {
         System.setProperty(FLAG, "false");
         assertThat(ThaiSalesInput.hybridSignal("แนะนำแพ็กเกจท่องเที่ยวต่างประเทศ")).isFalse();
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ล็อกซิม", "ล็อกเครื่อง", "เครื่องล็อก", "iPhone ล็อกซิม"})
+    void standaloneDeviceAndSimLockPhrasesRouteToSupportWithoutCapabilities(String input) {
+        assertThat(ThaiSalesInput.support(ProductCatalogService.normalize(input))).isTrue();
+        var query = parser.parse(input, List.of(), null);
+        assertThat(query.intent()).isFalse();
+        assertThat(query.details()).doesNotContain(ProductAdvisor.Detail.CAPABILITIES);
+    }
 }
