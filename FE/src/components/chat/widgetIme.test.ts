@@ -121,6 +121,84 @@ describe('standalone widget IME submission', () => {
     expect(submitted()).toHaveLength(1);
   });
 
+  it('recognizes Thai Baht, numerals, and leading vowels in \\u0E01-\\u0E5B on 401/410 reconnect failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    input.value = '฿๑๐๐';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('เซสชันแชตหมดอายุ'));
+    expect(input.value).toBe('฿๑๐๐');
+  });
+
+  it('shows Russian session-expired guidance for Cyrillic input when 401/410 reconnect fails', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    input.value = 'Сколько стоит eSIM?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Сеанс чата истёк'));
+    expect(input.value).toBe('Сколько стоит eSIM?');
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it('handles French Content-Language on 429, !response.ok, and 401/410 reconnect failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'fr-FR', 'Retry-After': '19' },
+    }));
+    input.value = 'Quel forfait pour Paris ?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 secondes'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': 'fr-FR' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Impossible d’envoyer le message'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 410,
+      headers: { 'Content-Language': 'fr-FR' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La session de chat a expiré'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+  });
+
+  it.each([
+    ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
+    ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
+    ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],
+    ['vi', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
+    ['en', 'RAG_RATE_LIMITED', '27', '27 giây'],
+    ['zh-CN', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
+    ['ko-KR', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
+    ['ja-JP', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
+  ] as const)('displays expected 429 Retry-After message for %s (%s) while keeping fallback for non-FR/RU/TH locales', async (contentLanguage, code, retryAfter, expectedText) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code }), {
+      status: 429,
+      headers: { 'Content-Language': contentLanguage, 'Retry-After': retryAfter },
+    }));
+    input.value = 'Check 429 parity';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expectedText));
+    expect(input.value).toBe('Check 429 parity');
+  });
+
+  it.each(['vi', 'en', 'zh-CN', 'ko-KR', 'ja-JP'] as const)('preserves existing !response.ok fallback in widget for %s', async (contentLanguage) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'LLM_REQUEST_FAILED' }), {
+      status: 502,
+      headers: { 'Content-Language': contentLanguage },
+    }));
+    input.value = 'Check 502 fallback';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('Không thể gửi tin nhắn.'));
+    expect(input.value).toBe('Check 502 fallback');
+  });
+
   it('auto-reinitializes on HTTP 410 SESSION_EXPIRED without page reload and preserves draft on failure', async () => {
     let sessionSeq = 1;
     let firstMessage = true;

@@ -32,7 +32,9 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? `ถึงขีดจำกัดการส่งข้อความ กรุณาลองอีกครั้งใน ${seconds} วินาที`
       : 'ถึงขีดจำกัดการส่งข้อความ กรุณารอสักครู่แล้วลองใหม่',
     network: 'เชื่อมต่อไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
-    access: 'เปิดแชตไม่ได้ กรุณาเข้าสู่ระบบอีกครั้งหรือติดต่อฝ่ายบริการลูกค้า',
+    access: status === 401
+      ? 'เซสชันหมดอายุแล้ว กรุณาเข้าสู่ระบบอีกครั้งเพื่อดำเนินการต่อ'
+      : 'ไม่สามารถเข้าถึงแชตนี้ได้ กรุณาเปิดแชตอื่นหรือติดต่อฝ่ายบริการลูกค้า',
     service: 'บริการขัดข้องชั่วคราว กรุณาลองใหม่ในภายหลังหรือติดต่อฝ่ายบริการลูกค้า',
   } : details?.contentLanguage === 'ru-RU' ? {
     language: 'Не удалось подготовить ответ на нужном языке. Попробуйте позже или обратитесь в службу поддержки.',
@@ -46,8 +48,26 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? `Достигнут лимит запросов. Повторите попытку через ${seconds} сек.`
       : 'Достигнут лимит запросов. Подождите немного и попробуйте снова.',
     network: 'Не удалось подключиться. Проверьте интернет и попробуйте снова.',
-    access: 'Не удалось открыть чат. Войдите снова или обратитесь в службу поддержки.',
+    access: status === 401
+      ? 'Сеанс истёк. Войдите снова, чтобы продолжить.'
+      : 'Не удалось открыть чат. Откройте другой чат или обратитесь в службу поддержки.',
     service: 'Сервис временно недоступен. Попробуйте позже или обратитесь в службу поддержки.',
+  } : details?.contentLanguage === 'fr-FR' ? {
+    language: 'Impossible de répondre en français pour le moment. Veuillez réessayer ou contacter le support.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'Votre message est trop long. Veuillez le raccourcir ou démarrer une nouvelle conversation.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Cette conversation a atteint la limite de messages. Veuillez démarrer une nouvelle conversation pour continuer.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'Le quota d’utilisation de l’IA est épuisé. Veuillez patienter jusqu’au renouvellement du quota.'
+      : seconds
+      ? `Limite d’envoi atteinte. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`
+      : 'Limite d’envoi atteinte. Veuillez patienter un instant avant de réessayer.',
+    network: 'Connexion impossible. Vérifiez votre connexion Internet puis réessayez.',
+    access: status === 401
+      ? 'Votre session a expiré. Veuillez vous reconnecter pour continuer.'
+      : 'Impossible d’accéder à cette conversation. Veuillez ouvrir une autre conversation ou contacter le support.',
+    service: 'Le service est temporairement indisponible. Veuillez réessayer plus tard ou contacter le support.',
   } : {
     language: 'Chưa thể tạo phản hồi đúng ngôn ngữ. Vui lòng thử lại hoặc liên hệ hỗ trợ.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413

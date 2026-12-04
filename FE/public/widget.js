@@ -182,14 +182,53 @@
     return Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60;
   };
 
+  const errorWithLanguage = (message, contentLanguage) => {
+    const error = new Error(message);
+    error.contentLanguage = contentLanguage;
+    return error;
+  };
+
+  const sessionExpiredMessage = (thaiInput, russianInput, contentLanguage, reconnectError) => {
+    if (thaiInput || contentLanguage === 'th-TH') {
+      return 'เซสชันแชตหมดอายุ กรุณาส่งข้อความอีกครั้งเพื่อเริ่มแชตใหม่';
+    }
+    if (russianInput || contentLanguage === 'ru-RU') {
+      return 'Сеанс чата истёк. Отправьте сообщение ещё раз, чтобы начать новый чат.';
+    }
+    if (contentLanguage === 'fr-FR') {
+      if (reconnectError instanceof Error && reconnectError.message && reconnectError.contentLanguage === 'fr-FR') {
+        return `La session de chat a expiré. ${reconnectError.message}`;
+      }
+      return 'La session de chat a expiré. Veuillez renvoyer votre message pour démarrer une nouvelle session.';
+    }
+    if (reconnectError instanceof Error && reconnectError.message) {
+      return `Phiên chat đã hết hạn. ${reconnectError.message}`;
+    }
+    return 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.';
+  };
+
   const openSession = async (announceWelcome = true) => {
     status.textContent = 'Đang kết nối…';
     notice.classList.remove('visible');
     const response = await fetch(`${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions`, { method: 'POST' });
+    const sessionLanguage = response.headers.get('Content-Language');
     if (response.status === 429) {
-      throw new Error(`Bạn đang gửi yêu cầu quá nhanh. Vui lòng thử lại sau ${readRetryAfterSeconds(response)} giây.`);
+      const seconds = readRetryAfterSeconds(response);
+      const message = sessionLanguage === 'fr-FR'
+        ? `Trop de requêtes. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`
+        : sessionLanguage === 'ru-RU' ? `Слишком много запросов. Повторите попытку через ${seconds} сек.`
+        : sessionLanguage === 'th-TH' ? `คุณส่งคำขอเร็วเกินไป กรุณาลองอีกครั้งใน ${seconds} วินาที`
+        : `Bạn đang gửi yêu cầu quá nhanh. Vui lòng thử lại sau ${seconds} giây.`;
+      throw errorWithLanguage(message, sessionLanguage);
     }
-    if (!response.ok) throw new Error('Chatbot chưa được phát hành hoặc tạm thời không khả dụng.');
+    if (!response.ok) {
+      const message = sessionLanguage === 'fr-FR'
+        ? 'Le chatbot n’est pas encore publié ou est temporairement indisponible.'
+        : sessionLanguage === 'ru-RU' ? 'Чат-бот ещё не опубликован или временно недоступен.'
+        : sessionLanguage === 'th-TH' ? 'แชตบอทยังไม่เปิดใช้งานหรือไม่พร้อมให้บริการชั่วคราว'
+        : 'Chatbot chưa được phát hành hoặc tạm thời không khả dụng.';
+      throw errorWithLanguage(message, sessionLanguage);
+    }
     const session = await response.json();
     sessionId = session.sessionId;
     accessToken = session.accessToken;
@@ -267,45 +306,52 @@
     status.textContent = 'Đang trả lời…';
     try {
       let response = await sendRuntimeMessage(createRequestId(), message);
-      const thaiInput = /[\u0E01-\u0E3A]/u.test(message);
+      const thaiInput = /[\u0E01-\u0E5B]/u.test(message);
+      const russianInput = /\p{Script=Cyrillic}/u.test(message);
+      const initialLanguage = response.headers.get('Content-Language');
       if (response.status === 401 || response.status === 410) {
         resetSession();
         try {
           await openSession(false);
         } catch (reconnectError) {
-          throw new Error(
-            thaiInput ? 'เซสชันแชตหมดอายุ กรุณาส่งข้อความอีกครั้งเพื่อเริ่มแชตใหม่'
-              : reconnectError instanceof Error && reconnectError.message
-              ? `Phiên chat đã hết hạn. ${reconnectError.message}`
-              : 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.',
-          );
+          const reconnectLanguage = (reconnectError && typeof reconnectError === 'object' ? reconnectError.contentLanguage : undefined)
+            || initialLanguage;
+          throw new Error(sessionExpiredMessage(thaiInput, russianInput, reconnectLanguage, reconnectError));
         }
         status.textContent = 'Đang trả lời…';
         response = await sendRuntimeMessage(createRequestId(), message);
       }
       if (!response.ok && response.status === 429) {
         const seconds = readRetryAfterSeconds(response);
-        if (response.headers.get('Content-Language') === 'th-TH') {
+        const contentLanguage = response.headers.get('Content-Language');
+        if (contentLanguage === 'th-TH') {
           throw new Error(`ถึงขีดจำกัดการส่งข้อความ กรุณาลองอีกครั้งใน ${seconds} วินาที`);
         }
-        if (response.headers.get('Content-Language') === 'ru-RU') {
+        if (contentLanguage === 'ru-RU') {
           throw new Error(`Достигнут лимит запросов. Повторите попытку через ${seconds} сек.`);
+        }
+        if (contentLanguage === 'fr-FR') {
+          throw new Error(`Limite d’envoi atteinte. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`);
         }
         throw new Error(`Bạn đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau ${seconds} giây.`);
       }
       if (response.status === 401 || response.status === 410) {
         resetSession();
-        throw new Error(thaiInput
-          ? 'เซสชันแชตหมดอายุ กรุณาส่งข้อความอีกครั้งเพื่อเริ่มแชตใหม่'
-          : 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.');
+        const contentLanguage = response.headers.get('Content-Language') || initialLanguage;
+        throw new Error(sessionExpiredMessage(thaiInput, russianInput, contentLanguage));
       }
       if (!response.ok) {
-        if (response.headers.get('Content-Language') === 'th-TH') {
+        const contentLanguage = response.headers.get('Content-Language');
+        if (contentLanguage === 'th-TH') {
           throw new Error('ส่งข้อความไม่ได้ กรุณาลองอีกครั้งในภายหลัง');
         }
-        throw new Error(response.headers.get('Content-Language') === 'ru-RU'
-          ? 'Не удалось отправить сообщение. Попробуйте позже.'
-          : 'Không thể gửi tin nhắn.');
+        if (contentLanguage === 'ru-RU') {
+          throw new Error('Не удалось отправить сообщение. Попробуйте позже.');
+        }
+        if (contentLanguage === 'fr-FR') {
+          throw new Error('Impossible d’envoyer le message. Veuillez réessayer plus tard.');
+        }
+        throw new Error('Không thể gửi tin nhắn.');
       }
       const payload = await response.json();
       if (input.value === draft) input.value = '';
