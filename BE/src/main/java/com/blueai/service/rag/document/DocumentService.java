@@ -4,37 +4,40 @@ import com.blueai.config.auth.ApiException;
 import com.blueai.model.auth.User;
 import com.blueai.model.auth.UserRole;
 import com.blueai.model.auth.UserStatus;
-import com.blueai.repository.auth.UserRepository;
-import com.blueai.view.rag.document.DocumentUploadResponse;
-import com.blueai.view.rag.document.DocumentProcessingResultRequest;
-import com.blueai.view.rag.document.DocumentPageResponse;
-import com.blueai.view.rag.document.DocumentResponse;
-import com.blueai.view.rag.document.WorkerDocumentResponse;
 import com.blueai.model.rag.document.DocumentStatus;
 import com.blueai.model.rag.document.RagDocument;
+import com.blueai.repository.auth.UserRepository;
 import com.blueai.repository.rag.document.RagDocumentRepository;
+import com.blueai.view.rag.document.DocumentPageResponse;
+import com.blueai.view.rag.document.DocumentProcessingResultRequest;
+import com.blueai.view.rag.document.DocumentResponse;
+import com.blueai.view.rag.document.DocumentUploadResponse;
+import com.blueai.view.rag.document.WorkerDocumentResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -57,6 +60,7 @@ public class DocumentService {
 
     private final UserRepository userRepository;
     private final RagDocumentRepository documentRepository;
+    private final DocumentStoragePort storagePort;
     private final Path storageRoot;
     private final long maxSizeBytes;
     private final Duration processingTimeout;
@@ -87,10 +91,36 @@ public class DocumentService {
         );
     }
 
+    public DocumentService(
+            UserRepository userRepository,
+            RagDocumentRepository documentRepository,
+            String storageDirectory,
+            long maxSizeBytes,
+            Duration processingTimeout,
+            int maxProcessingAttempts,
+            Duration retryBaseDelay,
+            int maxDocumentsPerUser,
+            long maxStorageBytesPerUser
+    ) {
+        this(
+                userRepository,
+                documentRepository,
+                new LocalFileDocumentStorageAdapter(storageDirectory),
+                storageDirectory,
+                maxSizeBytes,
+                processingTimeout,
+                maxProcessingAttempts,
+                retryBaseDelay,
+                maxDocumentsPerUser,
+                maxStorageBytesPerUser
+        );
+    }
+
     @Autowired
     public DocumentService(
             UserRepository userRepository,
             RagDocumentRepository documentRepository,
+            DocumentStoragePort storagePort,
             @Value("${app.documents.storage-dir}") String storageDirectory,
             @Value("${app.documents.max-size-bytes}") long maxSizeBytes,
             @Value("${app.documents.processing-timeout:10m}") Duration processingTimeout,
@@ -101,6 +131,7 @@ public class DocumentService {
     ) {
         this.userRepository = userRepository;
         this.documentRepository = documentRepository;
+        this.storagePort = storagePort;
         this.storageRoot = Path.of(storageDirectory).toAbsolutePath().normalize();
         this.maxSizeBytes = maxSizeBytes;
         this.processingTimeout = processingTimeout;
@@ -122,9 +153,9 @@ public class DocumentService {
         enforceOwnerQuota(owner.getId(), file.getSize());
         String documentId = UUID.randomUUID().toString();
         String storageKey = owner.getId() + "/" + documentId + details.extension();
-        Path destination = resolveStoragePath(storageKey);
 
-        storeFile(file, destination);
+        byte[] contentBytes = readAndValidateUploadedBytes(file, details.extension());
+        storagePort.store(storageKey, contentBytes, details.contentType());
         try {
             RagDocument document = new RagDocument(
                     owner,
@@ -138,7 +169,7 @@ public class DocumentService {
             documentRepository.saveAndFlush(document);
             return DocumentUploadResponse.from(document);
         } catch (RuntimeException exception) {
-            deleteStoredFile(destination);
+            storagePort.delete(storageKey);
             throw exception;
         }
     }
@@ -207,11 +238,6 @@ public class DocumentService {
         return documents.stream().map(WorkerDocumentResponse::from).toList();
     }
 
-    /**
-     * A worker that crashes between claiming a document and reporting its result would
-     * otherwise leave the row in PROCESSING forever, invisible to both the queue and the
-     * uploader.
-     */
     private void requeueStaleProcessingDocuments() {
         List<RagDocument> stale = documentRepository.findByStatusAndProcessingStartedAtBefore(
                 DocumentStatus.PROCESSING,
@@ -245,19 +271,48 @@ public class DocumentService {
             );
         }
 
-        Path storedFile = resolveStoragePath(document.getStorageKey());
-        if (!Files.isRegularFile(storedFile)) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "DOCUMENT_FILE_NOT_FOUND", "Document file was not found in storage.");
+        Optional<Path> directLocalPath = storagePort.resolveLocalPath(document.getStorageKey());
+        if (directLocalPath.isPresent()) {
+            Path storedFile = directLocalPath.get();
+            if (!Files.isRegularFile(storedFile)) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "DOCUMENT_FILE_NOT_FOUND", "Document file was not found in storage.");
+            }
+            try {
+                return new StoredDocumentFile(
+                        storedFile,
+                        document.getOriginalFilename(),
+                        document.getContentType(),
+                        Files.size(storedFile)
+                );
+            } catch (IOException exception) {
+                throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "DOCUMENT_STORAGE_READ_FAILED", "Unable to read document.");
+            }
+        }
+
+        byte[] remoteBytes = storagePort.readBytes(document.getStorageKey());
+        Path cacheRoot = storageRoot.resolve(".remote-cache").normalize();
+        String normalizedKey = LocalFileDocumentStorageAdapter.validateAndNormalizeStorageKey(document.getStorageKey());
+        Path stagedPath = cacheRoot.resolve(normalizedKey).normalize();
+        if (!stagedPath.startsWith(cacheRoot)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_STORAGE_PATH", "Document storage path is invalid.");
         }
         try {
+            Files.createDirectories(stagedPath.getParent());
+            Files.write(
+                    stagedPath,
+                    remoteBytes,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING,
+                    StandardOpenOption.WRITE
+            );
             return new StoredDocumentFile(
-                    storedFile,
+                    stagedPath,
                     document.getOriginalFilename(),
                     document.getContentType(),
-                    Files.size(storedFile)
+                    remoteBytes.length
             );
-        } catch (IOException exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "DOCUMENT_STORAGE_READ_FAILED", "Unable to read document.");
+        } catch (IOException ex) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "DOCUMENT_STORAGE_READ_FAILED", "Unable to stage document.");
         }
     }
 
@@ -349,17 +404,27 @@ public class DocumentService {
         if (document.getDeletedAt() == null || document.getDeletedAt().isAfter(cutoff)) {
             return;
         }
-        if (!deleteStoredFile(resolveStoragePath(document.getStorageKey()))) {
+        if (!storagePort.delete(document.getStorageKey())) {
             throw new ApiException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
                     "DOCUMENT_STORAGE_PURGE_FAILED",
                     "Document storage could not be purged; the tombstone will be retried."
             );
         }
-        // File deletion is intentionally one-way before the DB finalize. If the
-        // transaction rolls back, the tombstone remains and a retry treats the
-        // already-missing file as success; sensitive bytes are never restored.
+        deleteRemoteCacheIfPresent(document.getStorageKey());
         documentRepository.delete(document);
+    }
+
+    private void deleteRemoteCacheIfPresent(String storageKey) {
+        try {
+            Path cacheRoot = storageRoot.resolve(".remote-cache").normalize();
+            String normalizedKey = LocalFileDocumentStorageAdapter.validateAndNormalizeStorageKey(storageKey);
+            Path stagedPath = cacheRoot.resolve(normalizedKey).normalize();
+            if (stagedPath.startsWith(cacheRoot)) {
+                Files.deleteIfExists(stagedPath);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private Duration retryDelayFor(int attemptCount) {
@@ -468,20 +533,12 @@ public class DocumentService {
         return extensionStart < 1 ? "" : filename.substring(extensionStart).toLowerCase(Locale.ROOT);
     }
 
-    private Path resolveStoragePath(String storageKey) {
-        Path destination = storageRoot.resolve(storageKey).normalize();
-        if (!destination.startsWith(storageRoot)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_STORAGE_PATH", "Document storage path is invalid.");
-        }
-        return destination;
-    }
-
-    private void storeFile(MultipartFile file, Path destination) {
+    private byte[] readAndValidateUploadedBytes(MultipartFile file, String extension) {
+        Path tempValidationFile = null;
         try {
-            Files.createDirectories(destination.getParent());
+            ByteArrayOutputStream bufferOut = new ByteArrayOutputStream((int) Math.min(file.getSize(), 65_536));
             long written = 0;
-            try (InputStream input = file.getInputStream(); var output = Files.newOutputStream(
-                    destination, java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)) {
+            try (InputStream input = file.getInputStream()) {
                 byte[] buffer = new byte[8192];
                 int read;
                 while ((read = input.read(buffer)) != -1) {
@@ -489,28 +546,29 @@ public class DocumentService {
                     if (written > maxSizeBytes) {
                         throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE", "Document exceeds the upload limit.");
                     }
-                    output.write(buffer, 0, read);
+                    bufferOut.write(buffer, 0, read);
                 }
             }
             if (written == 0 || written != file.getSize()) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_FILE_CONTENT", "Document length is invalid.");
             }
-            DocumentContentValidator.validate(destination, extensionOf(destination.getFileName().toString()));
-        } catch (ApiException exception) {
-            deleteStoredFile(destination);
-            throw exception;
-        } catch (IOException exception) {
-            deleteStoredFile(destination);
+            byte[] contentBytes = bufferOut.toByteArray();
+            Files.createDirectories(storageRoot);
+            tempValidationFile = Files.createTempFile(storageRoot, ".upload-validate-", extension);
+            Files.write(tempValidationFile, contentBytes, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+            DocumentContentValidator.validate(tempValidationFile, extension);
+            return contentBytes;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (IOException ex) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "DOCUMENT_STORAGE_FAILED", "Unable to store document.");
-        }
-    }
-
-    private boolean deleteStoredFile(Path destination) {
-        try {
-            Files.deleteIfExists(destination);
-            return true;
-        } catch (IOException ignored) {
-            return false;
+        } finally {
+            if (tempValidationFile != null) {
+                try {
+                    Files.deleteIfExists(tempValidationFile);
+                } catch (IOException ignored) {
+                }
+            }
         }
     }
 

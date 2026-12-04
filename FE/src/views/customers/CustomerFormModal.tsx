@@ -44,6 +44,7 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [interestsSummary, setInterestsSummary] = useState(initialCustomer?.interestsSummary ?? '');
   const [tagsRaw, setTagsRaw] = useState((initialCustomer?.tags ?? []).join(', '));
   const [notes, setNotes] = useState(initialCustomer?.notes ?? '');
+  const [consentGiven, setConsentGiven] = useState(Boolean(initialCustomer?.consentGiven));
   const [attrEntries, setAttrEntries] = useState<CustomAttributeEntry[]>(() => {
     const existing = customAttributesToEntries(initialCustomer?.customAttributes);
     return existing.length > 0 ? existing : [{ key: '', value: '' }];
@@ -94,6 +95,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
       tags: parseTagsInput(tagsRaw),
       customAttributes: entriesToCustomAttributes(attrEntries),
       notes: notes.trim() || undefined,
+      consentGiven,
+      consentSource: consentGiven ? (initialCustomer?.consentSource || 'ADMIN_MANUAL') : undefined,
     };
 
     await onSubmit(payload);
@@ -333,6 +336,16 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               placeholder="Ghi chú lịch hẹn tư vấn, người phụ trách hoặc điều khoản báo giá..."
               className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+          </label>
+
+          <label className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-200">
+            <input
+              type="checkbox"
+              checked={consentGiven}
+              onChange={e => setConsentGiven(e.target.checked)}
+              className="rounded border-slate-300 text-cobalt-600"
+            />
+            <span>Khách hàng đã đồng ý cho phép lưu trữ & xử lý dữ liệu cá nhân (PDPA / Nghị định 13)</span>
           </label>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4 dark:border-slate-800">

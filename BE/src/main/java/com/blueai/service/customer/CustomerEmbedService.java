@@ -11,6 +11,7 @@ import com.blueai.view.customer.CustomerEmbedCollectRequest;
 import com.blueai.view.customer.CustomerEmbedCollectResponse;
 import com.blueai.view.customer.CustomerEmbedConfigView;
 import com.blueai.view.customer.CustomerView;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ public class CustomerEmbedService {
     private final CustomerJsonCodec jsonCodec;
     private final WidgetRateLimiter rateLimiter;
     private final int maxCollectPerKeyPerMinute;
+    private final boolean requireConsentOnEmbed;
 
     public CustomerEmbedService(
             CustomerKeyService keyService,
@@ -45,7 +47,30 @@ public class CustomerEmbedService {
             CustomerAttributeExtractorService extractorService,
             CustomerJsonCodec jsonCodec,
             WidgetRateLimiter rateLimiter,
-            @Value("${app.customer.rate-limit.embed-collect-per-key:120}") int maxCollectPerKeyPerMinute
+            int maxCollectPerKeyPerMinute
+    ) {
+        this(
+                keyService,
+                originValidator,
+                customerService,
+                extractorService,
+                jsonCodec,
+                rateLimiter,
+                maxCollectPerKeyPerMinute,
+                false
+        );
+    }
+
+    @Autowired
+    public CustomerEmbedService(
+            CustomerKeyService keyService,
+            CustomerOriginValidator originValidator,
+            CustomerService customerService,
+            CustomerAttributeExtractorService extractorService,
+            CustomerJsonCodec jsonCodec,
+            WidgetRateLimiter rateLimiter,
+            @Value("${app.customer.rate-limit.embed-collect-per-key:120}") int maxCollectPerKeyPerMinute,
+            @Value("${app.customers.require-consent-on-embed:false}") boolean requireConsentOnEmbed
     ) {
         this.keyService = keyService;
         this.originValidator = originValidator;
@@ -54,6 +79,7 @@ public class CustomerEmbedService {
         this.jsonCodec = jsonCodec;
         this.rateLimiter = rateLimiter;
         this.maxCollectPerKeyPerMinute = maxCollectPerKeyPerMinute;
+        this.requireConsentOnEmbed = requireConsentOnEmbed;
     }
 
     @Transactional(readOnly = true)
@@ -91,6 +117,13 @@ public class CustomerEmbedService {
         );
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_EMBED_PAYLOAD", "Embed collect payload is required.");
+        }
+        if (requireConsentOnEmbed && !Boolean.TRUE.equals(request.consentGiven())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "CONSENT_REQUIRED",
+                    "Customer PDPA/GDPR consent is required before submitting personal data."
+            );
         }
         jsonCodec.validateCustomAttributesSize(request.customAttributes());
 
@@ -145,6 +178,10 @@ public class CustomerEmbedService {
         putIfPresent(extractedFields, "company", company);
         putIfPresent(extractedFields, "country", country);
 
+        String consentSource = hasText(request.consentSource())
+                ? request.consentSource().trim()
+                : (Boolean.TRUE.equals(request.consentGiven()) ? "EMBED_FORM" : null);
+
         String interactionMessage = firstNonBlank(request.message(), interests);
         UpsertResult result = customerService.upsertCustomer(new CaptureCommand(
                 key.getOwnerId(),
@@ -166,7 +203,10 @@ public class CustomerEmbedService {
                 interactionMessage,
                 null,
                 extractedFields,
-                hasText(interactionMessage)
+                hasText(interactionMessage),
+                request.consentGiven(),
+                consentSource,
+                request.retentionExpiresAt()
         ));
 
         key.markUsed(Instant.now());
@@ -187,10 +227,27 @@ public class CustomerEmbedService {
             String rawViewerToken,
             String originHeader
     ) {
+        return getProfile(embedPublicKey, externalId, rawViewerToken, originHeader, null);
+    }
+
+    @Transactional
+    public CustomerView getProfile(
+            String embedPublicKey,
+            String externalId,
+            String rawViewerToken,
+            String originHeader,
+            String ipAddress
+    ) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
         originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
         keyService.verifyEmbedViewerToken(key, externalId, rawViewerToken);
-        return customerService.getByExternalId(key.getOwnerId(), externalId);
+        return customerService.getByExternalId(
+                key.getOwnerId(),
+                externalId,
+                CustomerPiiAuditService.ACTION_EMBED_VIEW_PROFILE,
+                "CUSTOMER_EMBED",
+                ipAddress
+        );
     }
 
     private static boolean hasText(String value) {

@@ -8,6 +8,7 @@ import com.blueai.view.customer.CreateCustomerIngestionKeyResponse;
 import com.blueai.view.customer.CreateCustomerViewerTokenRequest;
 import com.blueai.view.customer.CustomerIngestionKeyView;
 import com.blueai.view.customer.CustomerViewerTokenResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,14 +31,25 @@ public class CustomerKeyService {
 
     private final CustomerIngestionKeyRepository keyRepository;
     private final CustomerEmbedViewerTokenService viewerTokenService;
+    private final CustomerPiiAuditService piiAuditService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public CustomerKeyService(
             CustomerIngestionKeyRepository keyRepository,
             CustomerEmbedViewerTokenService viewerTokenService
     ) {
+        this(keyRepository, viewerTokenService, null);
+    }
+
+    @Autowired
+    public CustomerKeyService(
+            CustomerIngestionKeyRepository keyRepository,
+            CustomerEmbedViewerTokenService viewerTokenService,
+            CustomerPiiAuditService piiAuditService
+    ) {
         this.keyRepository = keyRepository;
         this.viewerTokenService = viewerTokenService;
+        this.piiAuditService = piiAuditService;
     }
 
     @Transactional(readOnly = true)
@@ -133,6 +145,17 @@ public class CustomerKeyService {
             String keyId,
             CreateCustomerViewerTokenRequest request
     ) {
+        return mintViewerTokenForOwner(ownerId, ownerId, keyId, request, null);
+    }
+
+    @Transactional
+    public CustomerViewerTokenResponse mintViewerTokenForOwner(
+            String ownerId,
+            String actorUserId,
+            String keyId,
+            CreateCustomerViewerTokenRequest request,
+            String ipAddress
+    ) {
         if (request == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_VIEWER_TOKEN_REQUEST", "Viewer token request body is required.");
         }
@@ -143,7 +166,19 @@ public class CustomerKeyService {
                         "CUSTOMER_KEY_NOT_FOUND",
                         "Customer ingestion key was not found."
                 ));
-        return viewerTokenService.mintToken(key, request.externalId(), request.ttlSeconds());
+        CustomerViewerTokenResponse minted = viewerTokenService.mintToken(key, request.externalId(), request.ttlSeconds());
+        if (piiAuditService != null) {
+            piiAuditService.logEvent(
+                    ownerId,
+                    actorUserId,
+                    null,
+                    CustomerPiiAuditService.ACTION_MINT_VIEWER_TOKEN,
+                    "ADMIN_API",
+                    ipAddress,
+                    "Minted embed viewer token for externalId=" + request.externalId()
+            );
+        }
+        return minted;
     }
 
     @Transactional
@@ -152,6 +187,17 @@ public class CustomerKeyService {
             String ownerId,
             String externalId,
             Integer ttlSeconds
+    ) {
+        return mintViewerTokenForPrincipal(keyId, ownerId, externalId, ttlSeconds, null);
+    }
+
+    @Transactional
+    public CustomerViewerTokenResponse mintViewerTokenForPrincipal(
+            String keyId,
+            String ownerId,
+            String externalId,
+            Integer ttlSeconds,
+            String ipAddress
     ) {
         CustomerIngestionKey key = keyRepository.findByIdAndOwnerId(keyId, ownerId)
                 .filter(CustomerIngestionKey::isActive)
@@ -162,6 +208,17 @@ public class CustomerKeyService {
                 ));
         CustomerViewerTokenResponse minted = viewerTokenService.mintToken(key, externalId, ttlSeconds);
         key.markUsed(Instant.now());
+        if (piiAuditService != null) {
+            piiAuditService.logEvent(
+                    ownerId,
+                    null,
+                    null,
+                    CustomerPiiAuditService.ACTION_MINT_VIEWER_TOKEN,
+                    "EXTERNAL_API",
+                    ipAddress,
+                    "Minted embed viewer token via API key for externalId=" + externalId
+            );
+        }
         return minted;
     }
 

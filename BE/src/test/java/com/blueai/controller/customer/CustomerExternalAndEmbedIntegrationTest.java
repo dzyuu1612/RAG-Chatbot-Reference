@@ -5,14 +5,17 @@ import com.blueai.model.auth.UserRole;
 import com.blueai.repository.auth.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,7 +49,28 @@ class CustomerExternalAndEmbedIntegrationTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     private String jwtToken;
+
+    @AfterEach
+    void cleanCustomerAndAuthChildTables() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
+    }
+
+    @AfterTransaction
+    void cleanCommittedLoginArtifacts() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
+    }
 
     @BeforeEach
     void setUp() throws Exception {

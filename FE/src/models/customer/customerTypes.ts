@@ -22,8 +22,32 @@ export interface CustomerView {
   messageCount: number;
   lastMessagePreview?: string | null;
   lastInteractionAt?: string | null;
+  consentGiven?: boolean;
+  consentAt?: string | null;
+  consentSource?: string | null;
+  retentionExpiresAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CustomerPiiAuditLogView {
+  id: string;
+  ownerId: string;
+  actorUserId?: string | null;
+  customerId?: string | null;
+  action: string;
+  channel: string;
+  ipAddress?: string | null;
+  detail?: string | null;
+  createdAt: string;
+}
+
+export interface CustomerPurgeResponse {
+  customerId: string;
+  purged: boolean;
+  purgedInteractions: number;
+  auditLogId?: string | null;
+  purgedAt: string;
 }
 
 export interface CustomerInteractionView {
@@ -72,6 +96,9 @@ export interface UpsertCustomerRequest {
   tags?: string[];
   customAttributes?: Record<string, unknown>;
   notes?: string;
+  consentGiven?: boolean;
+  consentSource?: string;
+  retentionExpiresAt?: string;
 }
 
 export interface CustomerIngestionKeyView {
@@ -223,6 +250,7 @@ export interface EmbedSnippetOptions {
   title?: string;
   externalId?: string;
   viewerToken?: string;
+  requireConsent?: boolean;
 }
 
 export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string {
@@ -232,6 +260,7 @@ export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string 
   const titleAttr = options.title?.trim()
     ? `\n  data-title="${escapeHtmlAttr(options.title.trim())}"`
     : '';
+  const consentAttr = options.requireConsent ? '\n  data-require-consent="true"' : '';
 
   if (options.mode === 'profile') {
     const externalId = escapeHtmlAttr(options.externalId?.trim() || 'CUS-1001');
@@ -255,7 +284,7 @@ export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string 
   data-embed-key="${embedKey}"
   data-mode="capture"
   data-target="#blueai-customer-capture"
-  data-primary-color="${color}"${titleAttr}
+  data-primary-color="${color}"${titleAttr}${consentAttr}
   defer
 ></script>`;
 }

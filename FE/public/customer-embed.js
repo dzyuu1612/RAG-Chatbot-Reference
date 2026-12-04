@@ -17,6 +17,7 @@
   const primaryColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : '#1e4fd8';
   const customTitle = (script.dataset.title || '').trim();
   const targetSelector = (script.dataset.target || '').trim();
+  const requireConsent = (script.dataset.requireConsent || '').trim().toLowerCase() === 'true';
 
   let fallbackOrigin = '';
   try {
@@ -137,6 +138,21 @@
     .textarea {
       resize: vertical;
       min-height: 70px;
+    }
+    .consent-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #334155;
+      cursor: pointer;
+    }
+    .consent-checkbox {
+      margin-top: 2px;
+      accent-color: var(--blueai-primary);
+      flex-shrink: 0;
     }
     .submit-btn {
       width: 100%;
@@ -307,6 +323,20 @@
     const companyField = createField('Công ty / Tổ chức', 'company', 'text', 'Công ty của bạn');
     const interestField = createField('Nhu cầu cần tư vấn', 'interestsSummary', 'textarea', 'Mô tả ngắn gọn nhu cầu của bạn...');
 
+    const consentLabel = el('label', 'consent-row');
+    const consentInput = document.createElement('input');
+    consentInput.type = 'checkbox';
+    consentInput.name = 'consentGiven';
+    consentInput.className = 'consent-checkbox';
+    const consentText = el(
+      'span',
+      '',
+      requireConsent
+        ? 'Tôi đồng ý cho phép lưu trữ và xử lý dữ liệu liên hệ theo chính sách bảo mật (PDPA / Nghị định 13). *'
+        : 'Tôi đồng ý cho phép lưu trữ và xử lý dữ liệu liên hệ theo chính sách bảo mật (PDPA / Nghị định 13).',
+    );
+    consentLabel.append(consentInput, consentText);
+
     const submitBtn = el('button', 'submit-btn', 'Gửi thông tin');
     submitBtn.type = 'submit';
 
@@ -316,6 +346,7 @@
       phoneField.wrapper,
       companyField.wrapper,
       interestField.wrapper,
+      consentLabel,
       submitBtn,
     );
     body.appendChild(form);
@@ -337,6 +368,11 @@
         return;
       }
 
+      if (requireConsent && !consentInput.checked) {
+        setNotice('error', 'Vui lòng xác nhận đồng ý xử lý dữ liệu cá nhân (PDPA) trước khi gửi.');
+        return;
+      }
+
       submitting = true;
       submitBtn.disabled = true;
 
@@ -350,6 +386,8 @@
           company: company || undefined,
           interestsSummary: interestsSummary || undefined,
           sourceUrl: window.location.href,
+          consentGiven: Boolean(consentInput.checked),
+          consentSource: 'EMBED_FORM',
         };
 
         const response = await fetch(

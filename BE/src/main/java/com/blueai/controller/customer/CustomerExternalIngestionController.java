@@ -92,7 +92,7 @@ public class CustomerExternalIngestionController {
             HttpServletRequest httpRequest
     ) {
         checkSingleRateLimit(principal, httpRequest);
-        return ingestionService.getByExternalId(principal, externalId);
+        return ingestionService.getByExternalId(principal, externalId, clientAddressResolver.resolve(httpRequest));
     }
 
     @PostMapping("/{externalId}/viewer-token")
@@ -104,7 +104,12 @@ public class CustomerExternalIngestionController {
     ) {
         checkSingleRateLimit(principal, httpRequest);
         Integer ttlSeconds = request == null ? null : request.ttlSeconds();
-        CustomerViewerTokenResponse minted = ingestionService.mintViewerToken(principal, externalId, ttlSeconds);
+        CustomerViewerTokenResponse minted = ingestionService.mintViewerToken(
+                principal,
+                externalId,
+                ttlSeconds,
+                clientAddressResolver.resolve(httpRequest)
+        );
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(minted);

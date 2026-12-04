@@ -149,6 +149,42 @@ describe('customerApi model transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it('executes GDPR purge and PII audit endpoints with URI encoding', async () => {
+    const authorizedRequest = vi.fn()
+      .mockResolvedValueOnce({
+        customerId: 'cust/special',
+        purged: true,
+        purgedInteractions: 3,
+        auditLogId: 'audit-99',
+        purgedAt: '2026-12-05T00:00:00Z',
+      })
+      .mockResolvedValueOnce([
+        {
+          id: 'audit-99',
+          ownerId: 'owner-1',
+          actorUserId: 'admin-1',
+          customerId: 'cust/special',
+          action: 'ERASURE_PURGE',
+          channel: 'ADMIN_API',
+          createdAt: '2026-12-05T00:00:00Z',
+        },
+      ]);
+    const api = createCustomerApi({ authorizedRequest } as unknown as BlueAiHttpClient);
+
+    const purged = await api.purgeCustomer('cust/special');
+    expect(purged.purged).toBe(true);
+    expect(authorizedRequest).toHaveBeenNthCalledWith(1, '/api/v1/customers/cust%2Fspecial/purge', {
+      method: 'DELETE',
+    });
+
+    const audit = await api.getCustomerPiiAudit('cust/special', 25);
+    expect(audit).toHaveLength(1);
+    expect(audit[0].action).toBe('ERASURE_PURGE');
+    expect(authorizedRequest).toHaveBeenNthCalledWith(2, '/api/v1/customers/cust%2Fspecial/pii-audit?limit=25', {
+      method: 'GET',
+    });
+  });
+
   it('manages ingestion and embed keys lifecycle', async () => {
     const authorizedRequest = vi.fn()
       .mockResolvedValueOnce([
@@ -242,9 +278,11 @@ describe('customer domain helpers & snippet generators', () => {
       embedPublicKey: 'emb_123"<script>',
       mode: 'capture',
       primaryColor: '#0f766e',
+      requireConsent: true,
     });
     expect(captureSnippet).toContain('src="https://app.blueai.vn/customer-embed.js"');
     expect(captureSnippet).toContain('data-mode="capture"');
+    expect(captureSnippet).toContain('data-require-consent="true"');
     expect(captureSnippet).toContain('data-embed-key="emb_123&quot;&lt;script&gt;"');
     expect(captureSnippet).not.toContain('<script><script>');
 

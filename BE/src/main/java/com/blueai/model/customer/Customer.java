@@ -22,7 +22,8 @@ import java.util.UUID;
                 @Index(name = "idx_customers_owner_phone", columnList = "owner_id,phone"),
                 @Index(name = "idx_customers_owner_external_id", columnList = "owner_id,external_id"),
                 @Index(name = "idx_customers_owner_source_session", columnList = "owner_id,source_session_id"),
-                @Index(name = "idx_customers_owner_updated", columnList = "owner_id,updated_at")
+                @Index(name = "idx_customers_owner_updated", columnList = "owner_id,updated_at"),
+                @Index(name = "idx_customers_retention_expires", columnList = "retention_expires_at")
         }
 )
 public class Customer {
@@ -93,6 +94,18 @@ public class Customer {
 
     @Column(name = "last_interaction_at")
     private Instant lastInteractionAt;
+
+    @Column(name = "consent_given", nullable = false)
+    private boolean consentGiven;
+
+    @Column(name = "consent_at")
+    private Instant consentAt;
+
+    @Column(name = "consent_source", length = 64)
+    private String consentSource;
+
+    @Column(name = "retention_expires_at")
+    private Instant retentionExpiresAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -296,6 +309,38 @@ public class Customer {
 
     public void setLastInteractionAt(Instant lastInteractionAt) {
         this.lastInteractionAt = lastInteractionAt;
+    }
+
+    public boolean isConsentGiven() {
+        return consentGiven;
+    }
+
+    public void setConsentGiven(boolean consentGiven) {
+        this.consentGiven = consentGiven;
+    }
+
+    public Instant getConsentAt() {
+        return consentAt;
+    }
+
+    public void setConsentAt(Instant consentAt) {
+        this.consentAt = consentAt;
+    }
+
+    public String getConsentSource() {
+        return consentSource;
+    }
+
+    public void setConsentSource(String consentSource) {
+        this.consentSource = consentSource;
+    }
+
+    public Instant getRetentionExpiresAt() {
+        return retentionExpiresAt;
+    }
+
+    public void setRetentionExpiresAt(Instant retentionExpiresAt) {
+        this.retentionExpiresAt = retentionExpiresAt;
     }
 
     public Instant getCreatedAt() {

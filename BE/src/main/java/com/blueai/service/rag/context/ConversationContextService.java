@@ -121,7 +121,7 @@ public class ConversationContextService {
     }
 
     private List<UserMemory> selectMemories(String ownerId, Conversation conversation, String question) {
-        List<RankedMemory> ranked = memoryRepository
+        List<RankedMemory> candidates = memoryRepository
                 .findByOwner_IdAndStatusOrderByUpdatedAtDesc(ownerId, MemoryStatus.CONFIRMED)
                 .stream()
                 .filter(memory -> memory.getExpiresAt() == null || memory.getExpiresAt().isAfter(java.time.Instant.now()))
@@ -132,12 +132,51 @@ public class ConversationContextService {
                         memory.getScope() == MemoryScope.CONVERSATION,
                         relevanceRanker.score(question, memory.getMemoryKey() + " " + memory.getContent())
                 ))
-                .filter(item -> item.conversationScoped() || item.score() > 0 || relevanceRanker.isPreferenceKey(item.memory().getMemoryKey()))
+                .toList();
+
+        List<RankedMemory> filtered = new ArrayList<>();
+        int autoPreferenceCount = 0;
+        for (RankedMemory item : candidates) {
+            boolean isPref = relevanceRanker.isPreferenceKey(item.memory().getMemoryKey());
+            if (item.conversationScoped() || item.score() > 0) {
+                if (isPref && !item.conversationScoped()) {
+                    if (autoPreferenceCount >= ContextRelevanceRanker.MAX_AUTO_PREFERENCE_MEMORIES) {
+                        continue;
+                    }
+                    autoPreferenceCount++;
+                }
+                filtered.add(item);
+            } else if (isPref && autoPreferenceCount < ContextRelevanceRanker.MAX_AUTO_PREFERENCE_MEMORIES) {
+                autoPreferenceCount++;
+                filtered.add(item);
+            }
+        }
+
+        List<UserMemory> ranked = filtered.stream()
                 .sorted(Comparator.comparing(RankedMemory::conversationScoped).reversed()
                         .thenComparing(Comparator.comparingDouble(RankedMemory::score).reversed())
-                        .thenComparing(item -> item.memory().getUpdatedAt(), Comparator.reverseOrder()))
+                        .thenComparing(item -> item.memory().getUpdatedAt(), Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(item -> sanitizeDetachedMemory(item.memory()))
+                .filter(memory -> !memory.getContent().isBlank())
                 .toList();
-        return budgetPolicy.keepMemories(ranked.stream().map(RankedMemory::memory).toList());
+        return budgetPolicy.keepMemories(ranked);
+    }
+
+    private UserMemory sanitizeDetachedMemory(UserMemory source) {
+        String sanitized = relevanceRanker.sanitizeMemoryContent(source.getContent());
+        if (sanitized.equals(source.getContent())) {
+            return source;
+        }
+        return new UserMemory(
+                null,
+                source.getMemoryKey(),
+                sanitized,
+                source.getScope(),
+                source.getConversation(),
+                source.getSourceMessage(),
+                source.getStatus(),
+                source.getExpiresAt()
+        );
     }
 
     private List<ConversationContextFragment> loadLinkedContexts(String targetConversationId) {

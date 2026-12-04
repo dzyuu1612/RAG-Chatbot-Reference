@@ -9,6 +9,8 @@ import type {
   CustomerInteractionView,
   CustomerListParams,
   CustomerPageView,
+  CustomerPiiAuditLogView,
+  CustomerPurgeResponse,
   CustomerStatsView,
   CustomerView,
   CustomerViewerTokenResponse,
@@ -21,6 +23,7 @@ function normalizeCustomer(raw: CustomerView): CustomerView {
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     customAttributes: raw.customAttributes && typeof raw.customAttributes === 'object' ? raw.customAttributes : {},
     messageCount: typeof raw.messageCount === 'number' ? raw.messageCount : 0,
+    consentGiven: Boolean(raw.consentGiven),
   };
 }
 
@@ -90,6 +93,31 @@ export function createCustomerApi(
       await client.authorizedRequest<void>(`/api/v1/customers/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
+    },
+
+    async purgeCustomer(id: string): Promise<CustomerPurgeResponse> {
+      return client.authorizedRequest<CustomerPurgeResponse>(
+        `/api/v1/customers/${encodeURIComponent(id)}/purge`,
+        {
+          method: 'DELETE',
+        },
+      );
+    },
+
+    async getCustomerPiiAudit(id: string, limit = 50): Promise<CustomerPiiAuditLogView[]> {
+      const logs = await client.authorizedRequest<CustomerPiiAuditLogView[]>(
+        `/api/v1/customers/${encodeURIComponent(id)}/pii-audit?limit=${encodeURIComponent(String(limit))}`,
+        { method: 'GET' },
+      );
+      return Array.isArray(logs) ? logs : [];
+    },
+
+    async listWorkspacePiiAudit(limit = 50): Promise<CustomerPiiAuditLogView[]> {
+      const logs = await client.authorizedRequest<CustomerPiiAuditLogView[]>(
+        `/api/v1/customers/pii-audit?limit=${encodeURIComponent(String(limit))}`,
+        { method: 'GET' },
+      );
+      return Array.isArray(logs) ? logs : [];
     },
 
     async listIngestionKeys(): Promise<CustomerIngestionKeyView[]> {
