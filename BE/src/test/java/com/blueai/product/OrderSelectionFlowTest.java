@@ -206,7 +206,14 @@ class OrderSelectionFlowTest {
     }
 
     private static void withRussian(Runnable test) {
-        String key = "blueai.chat.russian-enabled";
+        withChatFlag("blueai.chat.russian-enabled", test);
+    }
+
+    private static void withThai(Runnable test) {
+        withChatFlag("blueai.chat.thai-enabled", test);
+    }
+
+    private static void withChatFlag(String key, Runnable test) {
         String previous = System.getProperty(key);
         System.setProperty(key, "true");
         try {
@@ -863,7 +870,7 @@ class OrderSelectionFlowTest {
                 isNull(),
                 any(ProductSalesRequirements.class),
                 eq(ProductCatalogService.SortOrder.DATA_DESC),
-                eq(3)))
+                eq(6)))
                 .thenReturn(new ProductCatalogService.AdviceSnapshot(
                         ProductCatalogService.Availability.READY, List.of(vn5, vn4, vn3)));
 
@@ -890,6 +897,42 @@ class OrderSelectionFlowTest {
         assertThat(budgeted.facts()).extracting(ProductFacts::sku)
                 .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-MID-3");
         verify(catalog, never()).searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt());
+    }
+
+    @Test
+    void conversationalModeEnrichesUnfilteredAdviceWithoutSamePriceTwinsSoHighestPriceCheckoutSucceeds() {
+        withThai(() -> {
+            var vn3gbA = fact("VN-3GB-A", Set.of("VN"), 7, BigDecimal.valueOf(3072), false, "112000", "VND", "SANDBOX");
+            var vn3gbB = fact("VN-3GB-B", Set.of("VN"), 7, BigDecimal.valueOf(3072), false, "112000", "VND", "SANDBOX");
+            var vn500mb = fact("VN-500MB", Set.of("VN"), 7, BigDecimal.valueOf(500), false, "138000", "VND", "SANDBOX");
+            var vn50gbA = fact("VN-50GB-A", Set.of("VN"), 7, BigDecimal.valueOf(51200), false, "1115000", "VND", "SANDBOX");
+            var vn50gbB = fact("VN-50GB-B", Set.of("VN"), 7, BigDecimal.valueOf(51200), false, "1115000", "VND", "SANDBOX");
+            var vn50gb10d = fact("VN-50GB-10D", Set.of("VN"), 10, BigDecimal.valueOf(51200), false, "1183000", "VND", "SANDBOX");
+            plans.addAll(List.of(vn3gbA, vn3gbB, vn500mb, vn50gbA, vn50gbB, vn50gb10d));
+
+            when(catalog.searchForLlmTool(
+                    eq(Set.of("VN")),
+                    isNull(),
+                    isNull(),
+                    eq(7),
+                    isNull(),
+                    isNull(),
+                    any(ProductSalesRequirements.class),
+                    eq(ProductCatalogService.SortOrder.DATA_DESC),
+                    eq(6)))
+                    .thenReturn(new ProductCatalogService.AdviceSnapshot(
+                            ProductCatalogService.Availability.READY, List.of(vn50gbA, vn50gbB, vn50gb10d)));
+
+            var enriched = advisor.grounding("อยากซื้อ eSIM ไปเวียดนาม 7 วัน", List.of(), true, null, true);
+            assertThat(enriched.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(enriched.facts()).extracting(ProductFacts::sku)
+                    .containsExactly("VN-3GB-A", "VN-500MB", "VN-50GB-A", "VN-50GB-10D");
+
+            var highestCheckout = advisor.grounding("เลือกแพ็กเกจที่แพงที่สุดค่ะ", List.of(), true, enriched.continuation(), true);
+            assertThat(highestCheckout.isOrderSelection()).isTrue();
+            assertThat(highestCheckout.selectedProduct()).get().extracting(ProductFacts::sku)
+                    .isEqualTo("VN-50GB-10D");
+        });
     }
 
     @ParameterizedTest

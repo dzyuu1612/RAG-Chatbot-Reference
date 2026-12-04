@@ -195,7 +195,7 @@ public class ProductAdvisor {
                     null,
                     effectiveRequirements,
                     ProductCatalogService.SortOrder.DATA_DESC,
-                    3
+                    6
             );
         } catch (RuntimeException ignored) {
         }
@@ -214,23 +214,41 @@ public class ProductAdvisor {
         }
 
         Map<String, ProductFacts> bySku = new LinkedHashMap<>();
+        Set<String> seenPrices = new HashSet<>();
         int initialCount = 0;
         for (ProductFacts fact : finalAnswer.facts()) {
             if (initialCount >= 2) break;
+            String priceKey = priceDiversityKey(fact);
+            if (priceKey != null && seenPrices.contains(priceKey)) continue;
             if (bySku.putIfAbsent(fact.sku(), fact) == null) {
+                if (priceKey != null) seenPrices.add(priceKey);
                 initialCount++;
             }
         }
         int highDataCount = 0;
         for (ProductFacts fact : highDataFacts) {
             if (highDataCount >= 2 || bySku.size() >= 4) break;
+            String priceKey = priceDiversityKey(fact);
+            if (priceKey != null && seenPrices.contains(priceKey)) continue;
             if (bySku.putIfAbsent(fact.sku(), fact) == null) {
+                if (priceKey != null) seenPrices.add(priceKey);
                 highDataCount++;
             }
         }
         for (ProductFacts fact : finalAnswer.facts()) {
             if (bySku.size() >= 4) break;
-            bySku.putIfAbsent(fact.sku(), fact);
+            String priceKey = priceDiversityKey(fact);
+            if (priceKey != null && seenPrices.contains(priceKey)) continue;
+            if (bySku.putIfAbsent(fact.sku(), fact) == null && priceKey != null) {
+                seenPrices.add(priceKey);
+            }
+        }
+        if (bySku.size() < Math.min(2, finalAnswer.facts().size())) {
+            int smallCatalogCap = Math.min(4, finalAnswer.facts().size());
+            for (ProductFacts fact : finalAnswer.facts()) {
+                if (bySku.size() >= smallCatalogCap) break;
+                bySku.putIfAbsent(fact.sku(), fact);
+            }
         }
 
         List<ProductFacts> merged = List.copyOf(bySku.values());
@@ -254,5 +272,13 @@ public class ProductAdvisor {
                 .withDisplayedSkus(mergedSkus)
                 .withDisplayedQuoteSignatures(signatures);
         return rebuilt.continuing(updatedContinuation);
+    }
+
+    private static String priceDiversityKey(ProductFacts fact) {
+        if (fact == null || fact.sellingPrice() == null || fact.currencyCode() == null) {
+            return null;
+        }
+        return fact.currencyCode().toUpperCase(Locale.ROOT)
+                + ":" + fact.sellingPrice().stripTrailingZeros().toPlainString();
     }
 }
