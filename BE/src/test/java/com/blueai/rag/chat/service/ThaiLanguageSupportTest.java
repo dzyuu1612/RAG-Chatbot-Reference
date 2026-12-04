@@ -126,4 +126,14 @@ class ThaiLanguageSupportTest {
                 1, "bot", "owner", "Bot", "", 1, "vi", "Asia/Ho_Chi_Minh", false, "", null, List.of(), List.of(), List.of(node));
         assertThat(replies.dialogSnapshot(snapshot, thai).dialogNodes().getFirst().responseText()).isEqualTo("สวัสดีค่ะ");
     }
+
+    @Test
+    void thaiInstructionIncludesMenuGlossaryAndForbidsVietnameseCopy() {
+        assertThat(ReplyLanguagePolicy.instruction(new ReplyLanguagePolicy.State("th-TH", false)))
+                .contains("การตั้งค่า", "เซลลูลาร์", "ดาต้าโรมมิ่ง", "เพิ่ม eSIM", "ห้ามตอบเป็นภาษาเวียดนาม");
+        for (String code : List.of("vi", "en")) {
+            assertThat(ReplyLanguagePolicy.instruction(new ReplyLanguagePolicy.State(code, false)))
+                    .doesNotContain("ดาต้าโรมมิ่ง");
+        }
+    }
 }
