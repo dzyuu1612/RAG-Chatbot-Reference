@@ -3,6 +3,9 @@
 from collections.abc import Sequence
 
 from fastapi import HTTPException
+from fastapi.responses import Response
+
+PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
 from app.models.schemas import (
     ChatCompletionResponse,
@@ -126,3 +129,7 @@ def format_http_error(
     status_code: int, detail: str, headers: dict[str, str] | None = None
 ) -> HTTPException:
     return HTTPException(status_code=status_code, detail=detail, headers=headers)
+
+
+def format_metrics_response(metrics_payload: str) -> Response:
+    return Response(content=metrics_payload, media_type=PROMETHEUS_CONTENT_TYPE)

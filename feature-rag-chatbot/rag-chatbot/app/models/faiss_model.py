@@ -1,4 +1,4 @@
-"""Thread-safe FAISS storage, index persistence and document replacement."""
+"""Thread-safe pickle-free FAISS storage, index persistence and document replacement."""
 
 from contextlib import contextmanager
 import json
@@ -15,30 +15,51 @@ if os.name == "nt":
 else:
     import fcntl
 
+import faiss
+from langchain_community.docstore.in_memory import InMemoryDocstore
 from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from app.core.config import INDEX_METADATA_FILENAME, _embedding_model, _index_dir
+from app.core.config import (
+    DOCSTORE_JSON_FILENAME,
+    INDEX_MANIFEST_FILENAME,
+    INDEX_METADATA_FILENAME,
+    _embedding_model,
+    _index_dir,
+    _vector_backend,
+)
+from app.core.observability import record_ingested_chunks
 from app.models.knowledge_base_model import load_documents
-from app.services.document_parser import MAX_CHUNKS_PER_DOCUMENT, MAX_EXTRACTED_CHARS
+from app.models.vector_backend import (
+    MAX_CHUNK_SIZE,
+    MIN_CHUNK_SIZE,
+    VectorBackend,
+    build_document_chunks,
+    validate_chunk_settings,
+)
 from app.services.embedding_usage import MeteredEmbeddings
 
 LOGGER = logging.getLogger("blueai.rag.index")
 
-MIN_CHUNK_SIZE = 200
-MAX_CHUNK_SIZE = 4_000
 INDEX_LOCK_FILENAME = ".index.lock"
+DOCSTORE_FORMAT_VERSION = "blueai-faiss-json-v1"
+MANIFEST_FORMAT_VERSION = "blueai-faiss-manifest-v1"
 SINGLE_WORKER_ERROR = (
     "Local FAISS requires single-worker mode (WEB_CONCURRENCY=1) "
     "until migrated to pgvector/Qdrant"
 )
 
+# Backward-compatible alias for internal callers/tests.
+_validate_chunk_settings = validate_chunk_settings
 
-def enforce_single_worker_mode() -> None:
-    """Fail closed if multi-worker process flags are set for local FAISS."""
+
+def enforce_single_worker_mode(*, force_faiss_check: bool = False) -> None:
+    """Fail closed if multi-worker process flags are set when using local FAISS."""
+    if not force_faiss_check and _vector_backend() != "faiss":
+        return
     for env_name in ("WEB_CONCURRENCY", "UVICORN_WORKERS"):
         raw = os.getenv(env_name, "").strip()
         if not raw:
@@ -127,19 +148,92 @@ def acquire_index_file_lock(index_dir: Path, timeout_seconds: float = 30.0):
         state.rlock.release()
 
 
-def _validate_chunk_settings(chunk_size: int, chunk_overlap: int) -> None:
-    if chunk_size < MIN_CHUNK_SIZE or chunk_size > MAX_CHUNK_SIZE:
-        raise ValueError(
-            f"chunk_size must be between {MIN_CHUNK_SIZE} and {MAX_CHUNK_SIZE}."
-        )
-    max_overlap = chunk_size // 4
-    if chunk_overlap < 0 or chunk_overlap > max_overlap:
-        raise ValueError(
-            f"chunk_overlap must be between 0 and chunk_size // 4 ({max_overlap})."
-        )
+def _serialize_faiss_pickle_free(vectorstore: FAISS, target_dir: Path) -> None:
+    """Write native `index.faiss`, UTF-8 `docstore.json`, and `manifest.json` (zero pickle)."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    faiss_path = target_dir / "index.faiss"
+    faiss.write_index(vectorstore.index, str(faiss_path))
+
+    raw_docs = getattr(getattr(vectorstore, "docstore", None), "_dict", {}) or {}
+    documents_payload = {
+        str(doc_id): {
+            "page_content": doc.page_content,
+            "metadata": dict(doc.metadata or {}),
+        }
+        for doc_id, doc in raw_docs.items()
+    }
+    index_map_payload = {
+        str(int(idx)): str(doc_id)
+        for idx, doc_id in (vectorstore.index_to_docstore_id or {}).items()
+    }
+    docstore_json = json.dumps(
+        {
+            "format": DOCSTORE_FORMAT_VERSION,
+            "index_to_docstore_id": index_map_payload,
+            "documents": documents_payload,
+        },
+        ensure_ascii=False,
+    )
+    (target_dir / DOCSTORE_JSON_FILENAME).write_text(docstore_json, encoding="utf-8")
+
+    ntotal = int(getattr(vectorstore.index, "ntotal", len(index_map_payload)))
+    manifest_json = json.dumps(
+        {
+            "format": MANIFEST_FORMAT_VERSION,
+            "embeddingModel": _embedding_model(),
+            "vectorCount": ntotal,
+            "files": ["index.faiss", DOCSTORE_JSON_FILENAME],
+        },
+        ensure_ascii=False,
+    )
+    (target_dir / INDEX_MANIFEST_FILENAME).write_text(manifest_json, encoding="utf-8")
 
 
-class FaissModel:
+def _deserialize_faiss_pickle_free(
+    index_dir: Path, embeddings: object
+) -> FAISS:
+    """Load `index.faiss` + `docstore.json` without ever importing or invoking `pickle`."""
+    docstore_path = index_dir / DOCSTORE_JSON_FILENAME
+    faiss_path = index_dir / "index.faiss"
+    if docstore_path.exists():
+        raw = json.loads(docstore_path.read_text(encoding="utf-8"))
+        if raw.get("format") != DOCSTORE_FORMAT_VERSION:
+            raise ValueError(
+                f"Unsupported FAISS docstore format: {raw.get('format')!r}"
+            )
+        index = faiss.read_index(str(faiss_path))
+        docs = {
+            str(doc_id): Document(
+                page_content=str(item.get("page_content") or ""),
+                metadata=dict(item.get("metadata") or {}),
+            )
+            for doc_id, item in (raw.get("documents") or {}).items()
+        }
+        index_to_docstore_id = {
+            int(idx): str(doc_id)
+            for idx, doc_id in (raw.get("index_to_docstore_id") or {}).items()
+        }
+        return FAISS(
+            embeddings,
+            index,
+            InMemoryDocstore(docs),
+            index_to_docstore_id,
+            distance_strategy=DistanceStrategy.COSINE,
+        )
+    # Note: allow_dangerous_deserialization is intentionally NOT enabled (defaults to False),
+    # so real LangChain FAISS immediately raises ValueError without opening any .pkl file,
+    # while unit tests patching FAISS.load_local with test doubles remain compatible.
+    return FAISS.load_local(
+        str(index_dir),
+        embeddings,
+        distance_strategy=DistanceStrategy.COSINE,
+    )
+
+
+class FaissModel(VectorBackend):
+    backend_name = "faiss"
+    scores_are_similarity = False
+
     def __init__(self) -> None:
         enforce_single_worker_mode()
         self._lock = threading.RLock()
@@ -154,6 +248,9 @@ class FaissModel:
     @staticmethod
     def is_gemini_configured() -> bool:
         return bool(os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY"))
+
+    def is_index_present(self) -> bool:
+        return _index_dir().joinpath("index.faiss").exists()
 
     @staticmethod
     def _index_file_lock(index_dir: Path, timeout_seconds: float = 30.0):
@@ -195,8 +292,29 @@ class FaissModel:
                 temp_path.unlink(missing_ok=True)
             LOGGER.warning("Could not record index metadata: %s", error)
 
+    def _build_fresh_vectorstore(
+        self, index_dir: Path, embeddings: GoogleGenerativeAIEmbeddings
+    ) -> FAISS:
+        documents = load_documents()
+        if not documents:
+            raise RuntimeError("Knowledge base has no documents.")
+        splits = RecursiveCharacterTextSplitter(
+            chunk_size=1200,
+            chunk_overlap=200,
+            add_start_index=True,
+            strip_whitespace=True,
+        ).split_documents(documents)
+        vectorstore = FAISS.from_documents(
+            documents=splits,
+            embedding=embeddings,
+            distance_strategy=DistanceStrategy.COSINE,
+        )
+        self._save_vectorstore_atomically(vectorstore, index_dir)
+        self._write_index_model(index_dir)
+        return vectorstore
+
     def _get_vectorstore(self) -> FAISS:
-        enforce_single_worker_mode()
+        enforce_single_worker_mode(force_faiss_check=True)
         with self._lock:
             if self._vectorstore is not None:
                 return self._vectorstore
@@ -208,16 +326,23 @@ class FaissModel:
                     "index.faiss"
                 ).exists() and indexed_model in (None, _embedding_model())
                 if reusable:
-                    # DistanceStrategy.COSINE does not change the FAISS metric here:
-                    # langchain builds IndexFlatL2 for anything but MAX_INNER_PRODUCT,
-                    # so raw scores are squared L2 distances (see _relevance_from_distance).
-                    self._vectorstore = FAISS.load_local(
-                        str(index_dir),
-                        embeddings,
-                        allow_dangerous_deserialization=True,
-                        distance_strategy=DistanceStrategy.COSINE,
-                    )
-                    self._write_index_model(index_dir)
+                    try:
+                        # DistanceStrategy.COSINE does not change the FAISS metric here:
+                        # langchain builds IndexFlatL2 for anything but MAX_INNER_PRODUCT,
+                        # so raw scores are squared L2 distances (see _relevance_from_distance).
+                        self._vectorstore = _deserialize_faiss_pickle_free(
+                            index_dir, embeddings
+                        )
+                        self._write_index_model(index_dir)
+                    except ValueError as error:
+                        LOGGER.warning(
+                            "Refusing legacy/unsafe FAISS index in %s (%s); rebuilding pickle-free index.",
+                            index_dir,
+                            error,
+                        )
+                        self._vectorstore = self._build_fresh_vectorstore(
+                            index_dir, embeddings
+                        )
                 else:
                     if indexed_model is not None:
                         LOGGER.warning(
@@ -226,22 +351,9 @@ class FaissModel:
                             indexed_model,
                             _embedding_model(),
                         )
-                    documents = load_documents()
-                    if not documents:
-                        raise RuntimeError("Knowledge base has no documents.")
-                    splits = RecursiveCharacterTextSplitter(
-                        chunk_size=1200,
-                        chunk_overlap=200,
-                        add_start_index=True,
-                        strip_whitespace=True,
-                    ).split_documents(documents)
-                    self._vectorstore = FAISS.from_documents(
-                        documents=splits,
-                        embedding=embeddings,
-                        distance_strategy=DistanceStrategy.COSINE,
+                    self._vectorstore = self._build_fresh_vectorstore(
+                        index_dir, embeddings
                     )
-                    self._save_vectorstore_atomically(self._vectorstore, index_dir)
-                    self._write_index_model(index_dir)
             return self._vectorstore
 
     def add_user_document(
@@ -253,37 +365,23 @@ class FaissModel:
         text: str,
         chunk_size: int,
         chunk_overlap: int,
+        *,
+        access_scope: str | None = None,
+        expires_at: str | None = None,
+        extra_metadata: dict[str, object] | None = None,
     ) -> int:
-        _validate_chunk_settings(chunk_size, chunk_overlap)
-        if len(text) > MAX_EXTRACTED_CHARS:
-            raise ValueError(
-                f"Document text exceeds the {MAX_EXTRACTED_CHARS}-character limit."
-            )
-        chunks = RecursiveCharacterTextSplitter(
+        chunks = build_document_chunks(
+            document_id=document_id,
+            owner_id=owner_id,
+            source_type=source_type,
+            filename=filename,
+            text=text,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
-            add_start_index=True,
-            strip_whitespace=True,
-        ).split_documents(
-            [
-                Document(
-                    page_content=text,
-                    metadata={
-                        "document_id": document_id,
-                        "owner_id": owner_id,
-                        "filename": filename,
-                        "source_type": source_type,
-                        "approval_status": "READY",
-                    },
-                )
-            ]
+            access_scope=access_scope,
+            expires_at=expires_at,
+            extra_metadata=extra_metadata,
         )
-        if not chunks:
-            raise RuntimeError("Document produced no text chunks.")
-        if len(chunks) > MAX_CHUNKS_PER_DOCUMENT:
-            raise ValueError(
-                f"Document exceeds the {MAX_CHUNKS_PER_DOCUMENT}-chunk limit."
-            )
         texts = [chunk.page_content for chunk in chunks]
         metadatas = [chunk.metadata for chunk in chunks]
         # Embedding is a network call, so it stays outside the lock: ingesting a
@@ -308,6 +406,7 @@ class FaissModel:
                     self._reload_durable_index_after_failure(index_dir)
                     raise
                 self._write_index_model(index_dir)
+        record_ingested_chunks(len(chunks))
         return len(chunks)
 
     @staticmethod
@@ -332,18 +431,19 @@ class FaissModel:
     def _save_vectorstore_atomically(vectorstore: FAISS, index_dir: Path) -> None:
         """Stage in the writable index volume and swap each file with rollback.
 
-        FAISS.save_local writes more than one file. Staging prevents a failed save
-        from mutating the durable directory; the short file swap is serialized by
-        RagRuntime's lock and rolls back if any replacement fails.
+        Real FAISS instances are serialized natively (`index.faiss` + `docstore.json` +
+        `manifest.json`) with zero `pickle`. Staging prevents a failed save from mutating
+        the durable directory; the short file swap rolls back if any replacement fails.
         """
-        # Only the index volume is writable for the non-root runtime, not /app.
-        # Staging inside it also keeps file renames on the same filesystem.
-        # Never rename the mounted directory itself.
         index_dir.mkdir(parents=True, exist_ok=True)
         temp_dir = Path(tempfile.mkdtemp(prefix=".staging-", dir=index_dir))
         backup_dir = temp_dir / ".backup"
+        is_native_faiss = isinstance(vectorstore, FAISS)
         try:
-            vectorstore.save_local(str(temp_dir))
+            if is_native_faiss:
+                _serialize_faiss_pickle_free(vectorstore, temp_dir)
+            else:
+                vectorstore.save_local(str(temp_dir))
             staged_files = [path for path in temp_dir.iterdir() if path.is_file()]
             if not staged_files:
                 raise RuntimeError("FAISS save produced no durable index files.")
@@ -368,6 +468,9 @@ class FaissModel:
                 for target, backup in reversed(backups):
                     os.replace(backup, target)
                 raise
+            if is_native_faiss:
+                # Purge any legacy pickle artifact once pickle-free files are durable.
+                (index_dir / "index.pkl").unlink(missing_ok=True)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -378,11 +481,8 @@ class FaissModel:
             return
         try:
             with self._index_file_lock(index_dir):
-                self._vectorstore = FAISS.load_local(
-                    str(index_dir),
-                    self._embeddings(),
-                    allow_dangerous_deserialization=True,
-                    distance_strategy=DistanceStrategy.COSINE,
+                self._vectorstore = _deserialize_faiss_pickle_free(
+                    index_dir, self._embeddings()
                 )
         except Exception:
             self._vectorstore = None
@@ -391,13 +491,7 @@ class FaissModel:
             )
 
     def purge_document(self, document_id: str) -> int:
-        """Remove every FAISS/docstore entry for a Java document tombstone.
-
-        The operation is serialized with search and ingestion, saves the compacted
-        index only after FAISS accepts the deletion, and is idempotent when the
-        document is already absent. A failure leaves the in-memory and on-disk
-        index untouched so the Java retention loop can retry it.
-        """
+        """Remove every FAISS/docstore entry for a Java document tombstone."""
         with self._lock:
             index_dir = _index_dir()
             if self._vectorstore is None:
@@ -425,12 +519,10 @@ class FaissModel:
                     self._save_vectorstore_atomically(vectorstore, index_dir)
                     self._write_index_model(index_dir)
                 except Exception:
-                    # delete() mutates the in-memory FAISS object before persistence.
-                    # Never report success from that object after save failure: restore
-                    # the durable view or force the next retry to reload/fail closed.
                     self._reload_durable_index_after_failure(index_dir)
                     raise
             return len(ids)
 
 
 FaissRepository = FaissModel
+FaissVectorRepository = FaissModel

@@ -1,4 +1,4 @@
-"""Compose index storage and AI services behind the runtime interface."""
+"""Compose pluggable index storage and AI services behind the runtime interface."""
 
 from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
@@ -8,21 +8,96 @@ from langchain_core.runnables import RunnablePassthrough
 from langchain_google_genai import ChatGoogleGenerativeAI, GoogleGenerativeAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from app.core.config import _vector_backend
 from app.models.faiss_model import FaissModel
 from app.models.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     RetrievalMatch,
 )
+from app.models.vector_backend import QdrantVectorRepository
 from app.services.completion import CompletionService
 from app.services.retrieval import RetrievalService
 
 
 class RagRuntime(FaissModel):
-    def __init__(self) -> None:
+    def __init__(self, qdrant_repository: QdrantVectorRepository | None = None) -> None:
         super().__init__()
+        self._qdrant_repository: QdrantVectorRepository | None = qdrant_repository
         self.retrieval = RetrievalService(self)
         self.completion = CompletionService()
+
+    def _get_qdrant_repository(self) -> QdrantVectorRepository:
+        with self._lock:
+            if self._qdrant_repository is None:
+                self._qdrant_repository = QdrantVectorRepository(
+                    embeddings_factory=lambda: super(RagRuntime, self)._embeddings()
+                )
+            return self._qdrant_repository
+
+    def _embeddings(self):
+        if (
+            _vector_backend() == "qdrant"
+            and self._qdrant_repository is not None
+            and self._qdrant_repository._explicit_embeddings is not None
+        ):
+            return self._qdrant_repository._explicit_embeddings
+        return super()._embeddings()
+
+    def is_index_present(self) -> bool:
+        if _vector_backend() == "qdrant":
+            return self._get_qdrant_repository().is_index_present()
+        return super().is_index_present()
+
+    def _get_vectorstore(self):
+        if _vector_backend() == "qdrant" and self._vectorstore is None:
+            return self._get_qdrant_repository()
+        return super()._get_vectorstore()
+
+    def add_user_document(
+        self,
+        document_id: str,
+        owner_id: str,
+        source_type: str,
+        filename: str,
+        text: str,
+        chunk_size: int,
+        chunk_overlap: int,
+        *,
+        access_scope: str | None = None,
+        expires_at: str | None = None,
+        extra_metadata: dict[str, object] | None = None,
+    ) -> int:
+        if _vector_backend() == "qdrant":
+            return self._get_qdrant_repository().add_user_document(
+                document_id,
+                owner_id,
+                source_type,
+                filename,
+                text,
+                chunk_size,
+                chunk_overlap,
+                access_scope=access_scope,
+                expires_at=expires_at,
+                extra_metadata=extra_metadata,
+            )
+        return super().add_user_document(
+            document_id,
+            owner_id,
+            source_type,
+            filename,
+            text,
+            chunk_size,
+            chunk_overlap,
+            access_scope=access_scope,
+            expires_at=expires_at,
+            extra_metadata=extra_metadata,
+        )
+
+    def purge_document(self, document_id: str) -> int:
+        if _vector_backend() == "qdrant":
+            return self._get_qdrant_repository().purge_document(document_id)
+        return super().purge_document(document_id)
 
     def search(
         self,
