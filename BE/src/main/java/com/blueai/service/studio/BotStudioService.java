@@ -2,6 +2,7 @@ package com.blueai.service.studio;
 
 import com.blueai.service.hubcore.HubCoreRuntimeContextService;
 import com.blueai.service.hubcore.HubCoreStudioService;
+import com.blueai.model.quota.AiUsageActor;
 import com.blueai.service.task.PublishedBotApiService;
 import com.blueai.config.auth.ApiException;
 import com.blueai.model.auth.User;
@@ -36,7 +37,9 @@ import com.blueai.repository.studio.BotRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Map;
@@ -56,6 +59,18 @@ public class BotStudioService {
     private final BotStudioConfigurationManager configurationManager;
     private HubCoreStudioService hubCoreStudioService;
     private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+    private TransactionTemplate readTransactionTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager == null) {
+            this.readTransactionTemplate = null;
+        } else {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setReadOnly(true);
+            this.readTransactionTemplate = template;
+        }
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setHubCoreStudioService(HubCoreStudioService hubCoreStudioService) {
@@ -181,9 +196,10 @@ public class BotStudioService {
         return configuration(bot);
     }
 
-    @Transactional(readOnly = true)
     public RuntimeResponse preview(String ownerId, String botId, PreviewRequest request) {
-        Bot bot = requireOwnedBot(ownerId, botId);
+        BotSnapshot snapshot = readTransactionTemplate == null
+                ? snapshot(requireOwnedBot(ownerId, botId))
+                : readTransactionTemplate.execute(status -> snapshot(requireOwnedBot(ownerId, botId)));
         var language = ReplyLanguagePolicy.resolve(
                 request.message(),
                 request.context() == null ? null : request.context().languageState(),
@@ -192,7 +208,6 @@ public class BotStudioService {
                         .toList());
         BilingualReplyService.bindLanguage(language);
         ragChatService.checkUserQuota(ownerId);
-        BotSnapshot snapshot = snapshot(bot);
         if (request.context() == null
                 && (request.conversationId() == null || request.conversationId().isBlank())
                 && !request.history().isEmpty()) {
@@ -202,57 +217,63 @@ public class BotStudioService {
                     request.conversationId(),
                     request.history());
         }
-        HubCoreRuntimeContextService.HubCoreGrounding hubCoreGrounding =
-                (hubCoreRuntimeContextService != null
-                        && snapshot.isHubCoreEnabled()
-                        && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled()))
-                        ? hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, request.message())
-                        : HubCoreRuntimeContextService.HubCoreGrounding.disabled();
-        BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
-                ? snapshot
-                : hubCoreRuntimeContextService.enrichSnapshot(snapshot, hubCoreGrounding);
-        // The first turn must use the same language, evidence and Core-off policy as later turns.
-        RuntimeResponse response = ragChatService.previewWithSnapshot(ownerId, effectiveSnapshot, request);
-        if (hubCoreRuntimeContextService != null
-                && hubCoreGrounding.hasRecords()
-                && !response.dialogHandled()
-                && (response.context() == null || response.context().pendingEntity() == null)
-                && response.fallback()) {
-            var history = request.history().stream()
-                    .map(item -> new LlmChatMessage(item.role(), item.content()))
-                    .toList();
-            var hubCoreReply = hubCoreRuntimeContextService.composeGroundedHubCoreReply(
-                    snapshot, request.message(), history, language, hubCoreGrounding);
-            if (hubCoreReply != null) {
-                var hubCoreSource = new com.blueai.view.rag.chat.RagSourceResponse(
-                        "hubcore-" + snapshot.botId(),
-                        "HubCore Governed Context",
-                        "hubcore-live-1",
-                        1.0,
-                        hubCoreGrounding.promptContextJson(),
-                        "HUBCORE_CONTEXT",
-                        "READY"
-                );
-                return new RuntimeResponse(
-                        hubCoreReply.text(),
-                        response.matchedIntent(),
-                        response.recognizedEntities(),
-                        "BlueAI Core",
-                        response.context(),
-                        hubCoreReply.fallback()
-                )
-                        .withTrace(new com.blueai.view.studio.BotStudioDtos.DialogTrace(
-                                "HUBCORE",
-                                "Đã trả lời từ dữ liệu HubCore sau khi lọc theo chính sách Data Governance.",
-                                response.trace() == null ? List.of() : response.trace().visitedNodes(),
-                                Map.of(),
-                                null
-                        ))
-                        .withEvidence(List.of(hubCoreSource), response.contextSources())
-                        .withAnswerStatus(hubCoreReply.status());
+        PreviewRequest effectiveRequest = request;
+        AiUsageActor.Scope scope = AiUsageActor.current() == null
+                ? AiUsageActor.forOwner(ownerId, "COMPLETION")
+                : () -> { };
+        try (scope) {
+            HubCoreRuntimeContextService.HubCoreGrounding hubCoreGrounding =
+                    (hubCoreRuntimeContextService != null
+                            && snapshot.isHubCoreEnabled()
+                            && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled()))
+                            ? hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, effectiveRequest.message())
+                            : HubCoreRuntimeContextService.HubCoreGrounding.disabled();
+            BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
+                    ? snapshot
+                    : hubCoreRuntimeContextService.enrichSnapshot(snapshot, hubCoreGrounding);
+            // The first turn must use the same language, evidence and Core-off policy as later turns.
+            RuntimeResponse response = ragChatService.previewWithSnapshot(ownerId, effectiveSnapshot, effectiveRequest);
+            if (hubCoreRuntimeContextService != null
+                    && hubCoreGrounding.hasRecords()
+                    && !response.dialogHandled()
+                    && (response.context() == null || response.context().pendingEntity() == null)
+                    && response.fallback()) {
+                var history = effectiveRequest.history().stream()
+                        .map(item -> new LlmChatMessage(item.role(), item.content()))
+                        .toList();
+                var hubCoreReply = hubCoreRuntimeContextService.composeGroundedHubCoreReply(
+                        snapshot, effectiveRequest.message(), history, language, hubCoreGrounding);
+                if (hubCoreReply != null) {
+                    var hubCoreSource = new com.blueai.view.rag.chat.RagSourceResponse(
+                            "hubcore-" + snapshot.botId(),
+                            "HubCore Governed Context",
+                            "hubcore-live-1",
+                            1.0,
+                            hubCoreGrounding.promptContextJson(),
+                            "HUBCORE_CONTEXT",
+                            "READY"
+                    );
+                    return new RuntimeResponse(
+                            hubCoreReply.text(),
+                            response.matchedIntent(),
+                            response.recognizedEntities(),
+                            "BlueAI Core",
+                            response.context(),
+                            hubCoreReply.fallback()
+                    )
+                            .withTrace(new com.blueai.view.studio.BotStudioDtos.DialogTrace(
+                                    "HUBCORE",
+                                    "Đã trả lời từ dữ liệu HubCore sau khi lọc theo chính sách Data Governance.",
+                                    response.trace() == null ? List.of() : response.trace().visitedNodes(),
+                                    Map.of(),
+                                    null
+                            ))
+                            .withEvidence(List.of(hubCoreSource), response.contextSources())
+                            .withAnswerStatus(hubCoreReply.status());
+                }
             }
+            return response;
         }
-        return response;
     }
 
     @Transactional

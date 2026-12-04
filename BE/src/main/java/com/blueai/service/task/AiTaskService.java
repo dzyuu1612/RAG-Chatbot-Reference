@@ -2,6 +2,7 @@ package com.blueai.service.task;
 
 import com.blueai.config.task.AiTaskProperties;
 import com.blueai.config.task.AiTaskException;
+import com.blueai.model.quota.AiUsageActor;
 import com.blueai.model.task.AiClientPrincipal;
 import com.blueai.repository.task.AiTaskRepository;
 import com.blueai.repository.task.IntegrationClientRepository;
@@ -86,7 +87,7 @@ public class AiTaskService {
 
         Map<String, Object> result;
         Instant deadline = claim.deadline;
-        try {
+        try (var ignored = AiUsageActor.forOwner(client.ownerId(), "COMPLETION")) {
             // Provider calls deliberately run outside a database transaction.
             result = runner.execute(client, id, parsed, deadline);
             runner.assertTaskAccess(client, parsed);

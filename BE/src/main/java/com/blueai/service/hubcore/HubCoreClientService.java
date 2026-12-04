@@ -288,17 +288,37 @@ public class HubCoreClientService {
     }
 
     public boolean isLoopbackAllowed() {
-        if (!properties.isAllowLoopbackInDev()) {
+        if (!properties.isAllowLoopbackInDev() || isProductionProfile()) {
             return false;
         }
-        if (environment != null) {
-            for (String profile : environment.getActiveProfiles()) {
-                if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
-                    return false;
-                }
+        return true;
+    }
+
+    public boolean isAllowedInternalHost(String rawHost) {
+        if (isProductionProfile() || rawHost == null || rawHost.isBlank()) {
+            return false;
+        }
+        String normalized = stripIpv6Brackets(rawHost.trim()).toLowerCase(Locale.ROOT);
+        if (BLOCKED_HOSTNAMES.contains(normalized) || looksLikeIpLiteralOrLocalHost(normalized)) {
+            return false;
+        }
+        List<String> allowed = properties.getAllowedInternalHosts();
+        return allowed != null && allowed.stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(normalized::equals);
+    }
+
+    private boolean isProductionProfile() {
+        if (environment == null) {
+            return false;
+        }
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private void applyAuthHeader(RestClient.RequestHeadersSpec<?> spec, String authHeader, String rawApiKey) {
@@ -356,7 +376,9 @@ public class HubCoreClientService {
             );
         }
         String host = stripIpv6Brackets(rawHost).toLowerCase(Locale.ROOT);
-        if (BLOCKED_HOSTNAMES.contains(host) || host.endsWith(".internal") || host.endsWith(".local")) {
+        boolean allowedInternal = isAllowedInternalHost(host);
+        if (BLOCKED_HOSTNAMES.contains(host)
+                || (!allowedInternal && (host.endsWith(".internal") || host.endsWith(".local")))) {
             throw ssrfBlocked("Địa chỉ nội bộ hoặc metadata cloud bị từ chối vì lý do bảo mật (SSRF).");
         }
         if (("https".equals(scheme) || "http".equals(scheme)) && looksLikeIpLiteralOrLocalHost(host)) {
@@ -365,7 +387,7 @@ public class HubCoreClientService {
         if ("https".equals(scheme)) {
             return uri;
         }
-        if ("http".equals(scheme) && isLoopbackAllowed() && isLoopbackHostName(host)) {
+        if ("http".equals(scheme) && ((isLoopbackAllowed() && isLoopbackHostName(host)) || allowedInternal)) {
             return uri;
         }
         throw new ApiException(
@@ -393,12 +415,17 @@ public class HubCoreClientService {
                     "Không thể phân giải địa chỉ IP của máy chủ HubCore."
             );
         }
+        boolean allowInternalHost = isAllowedInternalHost(host);
         for (InetAddress address : addresses) {
-            validateAddressAllowed(address);
+            validateAddressAllowed(address, allowInternalHost);
         }
     }
 
     void validateAddressAllowed(InetAddress address) {
+        validateAddressAllowed(address, false);
+    }
+
+    void validateAddressAllowed(InetAddress address, boolean allowInternalSiteLocal) {
         if (address == null) {
             throw ssrfBlocked("Địa chỉ IP máy chủ HubCore không hợp lệ.");
         }
@@ -416,37 +443,44 @@ public class HubCoreClientService {
             throw ssrfBlocked("Địa chỉ link-local/metadata hoặc multicast bị chặn (SSRF).");
         }
         if (address.isLoopbackAddress()) {
-            if (!isLoopbackAllowed()) {
+            if (!isLoopbackAllowed() && !allowInternalSiteLocal) {
                 throw ssrfBlocked("Địa chỉ loopback không được phép trong môi trường sản xuất (SSRF).");
             }
             return;
         }
         if (address.isSiteLocalAddress()) {
-            throw ssrfBlocked("Địa chỉ mạng nội bộ (RFC1918) bị chặn để ngăn ngừa SSRF.");
+            if (!allowInternalSiteLocal) {
+                throw ssrfBlocked("Địa chỉ mạng nội bộ (RFC1918) bị chặn để ngăn ngừa SSRF.");
+            }
+            return;
         }
 
         if (bytes.length == 4) {
             int b0 = bytes[0] & 0xFF;
             int b1 = bytes[1] & 0xFF;
-            // 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10 (CGNAT), 127.0.0.0/8, 169.254.0.0/16 (cloud metadata),
-            // 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4+
+            // 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 169.254.0.0/16 (cloud metadata), 224.0.0.0/4+
             if (b0 == 0
-                    || b0 == 10
                     || (b0 == 100 && (b1 >= 64 && b1 <= 127))
                     || (b0 == 169 && b1 == 254)
-                    || (b0 == 172 && (b1 >= 16 && b1 <= 31))
-                    || (b0 == 192 && b1 == 168)
                     || b0 >= 224) {
                 throw ssrfBlocked("Dải IP nội bộ/metadata cloud bị chặn để ngăn ngừa SSRF.");
             }
-            if (b0 == 127 && !isLoopbackAllowed()) {
+            if (!allowInternalSiteLocal
+                    && (b0 == 10
+                    || (b0 == 172 && (b1 >= 16 && b1 <= 31))
+                    || (b0 == 192 && b1 == 168))) {
+                throw ssrfBlocked("Dải IP nội bộ/metadata cloud bị chặn để ngăn ngừa SSRF.");
+            }
+            if (b0 == 127 && !isLoopbackAllowed() && !allowInternalSiteLocal) {
                 throw ssrfBlocked("Địa chỉ loopback 127.0.0.0/8 không được phép trong môi trường sản xuất.");
             }
         } else if (bytes.length == 16) {
             int first = bytes[0] & 0xFF;
             int second = bytes[1] & 0xFF;
-            // fc00::/7 Unique Local IPv6, fe80::/10 Link-Local IPv6
-            if ((first & 0xFE) == 0xFC || (first == 0xFE && (second & 0xC0) == 0x80)) {
+            if (first == 0xFE && (second & 0xC0) == 0x80) {
+                throw ssrfBlocked("Địa chỉ IPv6 Link-Local bị chặn để ngăn ngừa SSRF.");
+            }
+            if (!allowInternalSiteLocal && (first & 0xFE) == 0xFC) {
                 throw ssrfBlocked("Địa chỉ IPv6 nội bộ (ULA/Link-Local) bị chặn để ngăn ngừa SSRF.");
             }
         }

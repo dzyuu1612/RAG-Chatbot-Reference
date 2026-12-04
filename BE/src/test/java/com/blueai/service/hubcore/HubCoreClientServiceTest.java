@@ -150,4 +150,57 @@ class HubCoreClientServiceTest {
         assertThat(oversized.reachable()).isFalse();
         assertThat(oversized.statusCode()).isEqualTo(413);
     }
+
+    @Test
+    void loopbackDefaultsOffAndAllowedInternalHostsWorksOnlyOutsideProdWithoutAllowingMetadata() {
+        HubCoreProperties defaultProps = new HubCoreProperties();
+        assertThat(defaultProps.isAllowLoopbackInDev()).isFalse();
+        HubCoreClientService defaultClient = new HubCoreClientService(defaultProps, objectMapper);
+        assertThat(defaultClient.isLoopbackAllowed()).isFalse();
+        assertThatThrownBy(() -> defaultClient.validateConfigUrl("http://127.0.0.1:" + port))
+                .isInstanceOf(ApiException.class);
+
+        HubCoreProperties qaProps = new HubCoreProperties();
+        qaProps.setAllowedInternalHosts(List.of("qa-sandbox"));
+        MockEnvironment qaEnv = new MockEnvironment();
+        qaEnv.setActiveProfiles("qa");
+
+        HubCoreClientService qaClient = new HubCoreClientService(qaProps, objectMapper, qaEnv) {
+            @Override
+            protected InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+                if ("qa-sandbox".equalsIgnoreCase(host)) {
+                    return new InetAddress[]{InetAddress.getByAddress(host, new byte[]{(byte) 172, 18, 0, 5})};
+                }
+                return super.resolveHostAddresses(host);
+            }
+        };
+        assertThat(qaClient.validateConfigUrl("http://qa-sandbox:9090").toString())
+                .isEqualTo("http://qa-sandbox:9090");
+        assertThat(qaClient.buildAndValidateTargetUri("http://qa-sandbox:9090", "/api/v1/context", "esim", List.of("products")).toString())
+                .contains("http://qa-sandbox:9090/api/v1/context");
+
+        // Unlisted internal host is still blocked in QA
+        assertThatThrownBy(() -> qaClient.validateConfigUrl("http://redis:6379"))
+                .isInstanceOf(ApiException.class);
+
+        // Cloud metadata IP is still blocked even if an allowed internal hostname resolves to 169.254.169.254
+        HubCoreClientService metadataRebindQaClient = new HubCoreClientService(qaProps, objectMapper, qaEnv) {
+            @Override
+            protected InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+                return new InetAddress[]{InetAddress.getByAddress(host, new byte[]{(byte) 169, (byte) 254, (byte) 169, (byte) 254})};
+            }
+        };
+        assertThatThrownBy(() -> metadataRebindQaClient.buildAndValidateTargetUri(
+                "http://qa-sandbox:9090", "/api/v1/context", null, List.of()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("HUBCORE_SSRF_BLOCKED"));
+
+        // Production profile ignores allowedInternalHosts completely
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+        HubCoreClientService prodClient = new HubCoreClientService(qaProps, objectMapper, prodEnv);
+        assertThat(prodClient.isAllowedInternalHost("qa-sandbox")).isFalse();
+        assertThatThrownBy(() -> prodClient.validateConfigUrl("http://qa-sandbox:9090"))
+                .isInstanceOf(ApiException.class);
+    }
 }

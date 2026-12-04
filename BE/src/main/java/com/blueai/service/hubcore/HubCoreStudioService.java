@@ -22,7 +22,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.URI;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 public class HubCoreStudioService {
@@ -157,6 +159,7 @@ public class HubCoreStudioService {
                     "Vui lòng nhập HubCore Base URL trước khi kiểm tra kết nối."
             );
         }
+        clientService.validateConfigUrl(effectiveUrl);
 
         String effectiveAuthHeader = clientService.normalizeAuthHeaderName(
                 resolveStringOverride(
@@ -191,7 +194,23 @@ public class HubCoreStudioService {
         if (request != null && request.apiKey() != null && !request.apiKey().isBlank()) {
             effectiveApiKey = request.apiKey().trim();
         } else if (request == null || !Boolean.TRUE.equals(request.clearApiKey())) {
-            if (saved != null && saved.getEncryptedApiKey() != null && !saved.getEncryptedApiKey().isBlank()) {
+            boolean savedHasOrigin = saved != null && saved.getHubCoreUrl() != null && !saved.getHubCoreUrl().isBlank();
+            boolean savedHasStoredKey = saved != null && saved.getEncryptedApiKey() != null && !saved.getEncryptedApiKey().isBlank();
+            if (savedHasOrigin && !hasSameOrigin(effectiveUrl, saved.getHubCoreUrl())) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "HUBCORE_API_KEY_ORIGIN_MISMATCH",
+                        "Không thể dùng cấu hình/API key đã lưu cho một máy chủ HubCore khác. Vui lòng nhập API key mới hoặc bật clearApiKey."
+                );
+            }
+            if (savedHasStoredKey) {
+                if (!savedHasOrigin || !hasSameOrigin(effectiveUrl, saved.getHubCoreUrl())) {
+                    throw new ApiException(
+                            HttpStatus.BAD_REQUEST,
+                            "HUBCORE_API_KEY_ORIGIN_MISMATCH",
+                            "Không thể giải mã và gửi API key đã lưu tới máy chủ HubCore khác."
+                    );
+                }
                 effectiveApiKey = cipherService.decrypt(bot.getId(), saved.getEncryptedApiKey());
             }
         }
@@ -339,6 +358,45 @@ public class HubCoreStudioService {
             return overrideValue.trim();
         }
         return fallbackValue;
+    }
+
+    static boolean hasSameOrigin(String candidateUrl, String savedUrl) {
+        if (candidateUrl == null || candidateUrl.isBlank() || savedUrl == null || savedUrl.isBlank()) {
+            return false;
+        }
+        try {
+            URI candidate = URI.create(candidateUrl.trim());
+            URI saved = URI.create(savedUrl.trim());
+            String candidateScheme = candidate.getScheme();
+            String savedScheme = saved.getScheme();
+            String candidateHost = stripBrackets(candidate.getHost());
+            String savedHost = stripBrackets(saved.getHost());
+            if (candidateScheme == null || savedScheme == null || candidateHost == null || savedHost == null) {
+                return false;
+            }
+            if (candidate.getRawUserInfo() != null || saved.getRawUserInfo() != null) {
+                return false;
+            }
+            return candidateScheme.equalsIgnoreCase(savedScheme)
+                    && candidateHost.toLowerCase(Locale.ROOT).equals(savedHost.toLowerCase(Locale.ROOT))
+                    && effectivePort(candidate) == effectivePort(saved);
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    private static String stripBrackets(String host) {
+        if (host != null && host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            return host.substring(1, host.length() - 1);
+        }
+        return host;
     }
 
     private Bot requireOwnedBot(String actorId, String botId) {

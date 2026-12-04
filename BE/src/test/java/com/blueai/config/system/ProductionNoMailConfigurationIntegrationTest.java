@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         "app.cors.widget-allowed-origins=https://widget.blueai.test",
         "app.auth.public-registration-enabled=false",
         "app.rag.allow-shared-demo-knowledge=false",
+        "app.ai-quota.enabled=true",
         "app.bootstrap-admin.email=",
         "app.bootstrap-admin.password="
 })

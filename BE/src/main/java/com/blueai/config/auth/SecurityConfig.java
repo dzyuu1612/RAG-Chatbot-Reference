@@ -129,12 +129,17 @@ public class SecurityConfig {
         OAuth2TokenValidator<Jwt> accountValidator = jwt -> {
             User user = userRepository.findById(jwt.getSubject()).orElse(null);
             Number tokenVersion = jwt.getClaim("authVersion");
+            List<String> tokenRoles = jwt.getClaimAsStringList("roles");
+            String expectedRole = user == null
+                    ? null
+                    : (user.isPasswordChangeRequired() ? "PASSWORD_CHANGE" : user.getRole().name());
             if (user == null || user.getStatus() != com.blueai.model.auth.UserStatus.ACTIVE
                     || user.isDeleted() || tokenVersion == null
                     || tokenVersion.longValue() != user.getAuthVersion()
                     || jwt.getClaimAsString("sessionId") == null
                     || !java.util.Objects.equals(user.getActiveSessionId(), jwt.getClaimAsString("sessionId"))
                     || user.isPasswordChangeRequired() != Boolean.TRUE.equals(jwt.getClaim("passwordChangeRequired"))
+                    || tokenRoles == null || !tokenRoles.equals(List.of(expectedRole))
                     || (user.isPasswordChangeRequired() && (user.getTemporaryPasswordExpiresAt() == null
                     || !user.getTemporaryPasswordExpiresAt().isAfter(java.time.Instant.now())))) {
                 return OAuth2TokenValidatorResult.failure(new OAuth2Error(

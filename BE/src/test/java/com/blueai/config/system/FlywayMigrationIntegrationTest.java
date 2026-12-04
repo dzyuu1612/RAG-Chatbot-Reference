@@ -73,7 +73,7 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void appliesFullMigrationChainAndLeavesExpectedSchemaForHibernateValidation() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("20");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("21");
         flyway.validate();
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             ProductSchemaAssertions.verify(connection);
@@ -153,7 +153,8 @@ class FlywayMigrationIntegrationTest {
                 "idx_customers_owner_source_session",
                 "idx_customers_owner_updated",
                 "idx_customer_interactions_customer_created",
-                "idx_customer_ingestion_keys_owner"
+                "idx_customer_ingestion_keys_owner",
+                "idx_ai_token_ops_status_expires"
         );
     }
 }

@@ -25,6 +25,14 @@ public class AiUsageDataAccess implements DisposableBean {
     private final TransactionTemplate transaction;
 
     public AiUsageDataAccess(DataSource applicationSource) throws SQLException {
+        this(applicationSource, 6);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AiUsageDataAccess(
+            DataSource applicationSource,
+            @org.springframework.beans.factory.annotation.Value("${app.ai-quota.db-pool-size:${APP_AI_QUOTA_DB_POOL_SIZE:6}}") int maxPoolSize
+    ) throws SQLException {
         HikariDataSource application = applicationSource.unwrap(HikariDataSource.class);
         HikariConfig config = new HikariConfig();
         config.setJdbcUrl(application.getJdbcUrl());
@@ -35,7 +43,7 @@ public class AiUsageDataAccess implements DisposableBean {
         options.putAll(application.getDataSourceProperties());
         config.setDataSourceProperties(options);
         if (application.getConnectionInitSql() != null) config.setConnectionInitSql(application.getConnectionInitSql());
-        config.setMaximumPoolSize(2);
+        config.setMaximumPoolSize(Math.max(1, maxPoolSize));
         config.setMinimumIdle(0);
         config.setConnectionTimeout(5000);
         config.setIdleTimeout(60_000);
