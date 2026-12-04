@@ -59,6 +59,7 @@ services:
     build:
       context: .
     environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
       DB_URL: jdbc:mysql://mysql:3306/blueai_auth?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true
       DB_USERNAME: blueai
       DB_PASSWORD: ${DB_PASSWORD:-blueai-local}
@@ -75,6 +76,7 @@ services:
       APP_WIDGET_REDIS_ENABLED: "true"
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
       APP_WIDGET_REDIS_KEY_PREFIX: ${APP_WIDGET_REDIS_KEY_PREFIX:-blueai:widget:}
       APP_WIDGET_CLIENT_KEY_SALT: ${APP_WIDGET_CLIENT_KEY_SALT:-local-widget-client-key-salt-change-before-production}
       APP_WIDGET_TRUST_FORWARDED_HEADERS: "${APP_WIDGET_TRUST_FORWARDED_HEADERS:-false}"
@@ -156,6 +158,8 @@ services:
   frontend:
     build:
       context: ../FE
+    environment:
+      NGINX_TRUSTED_PROXY_CIDRS: "${NGINX_TRUSTED_PROXY_CIDRS:-}"
     ports:
       - "3000:80"
     healthcheck:
