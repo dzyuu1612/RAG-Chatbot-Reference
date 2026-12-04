@@ -5,11 +5,20 @@ import com.blueai.config.hubcore.HubCoreProperties;
 import com.blueai.model.hubcore.BotHubCoreConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManager;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.util.Timeout;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -31,7 +40,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * SSRF-hardened HTTP GET client for fetching HubCore context payloads.
+ * SSRF-hardened HTTP GET client for fetching HubCore context payloads with DNS-rebinding IP pinning.
  */
 @Service
 public class HubCoreClientService {
@@ -133,7 +142,7 @@ public class HubCoreClientService {
         URI baseUri = parseAndValidateBaseUri(rawUrl);
         String host = stripIpv6Brackets(baseUri.getHost());
         if (looksLikeIpLiteralOrLocalHost(host)) {
-            validateResolvedHost(host);
+            resolveAndValidateHost(host);
         }
         return baseUri;
     }
@@ -148,37 +157,8 @@ public class HubCoreClientService {
             List<String> allowedScopes
     ) {
         URI baseUri = parseAndValidateBaseUri(rawBaseUrl);
-        String endpointPath = normalizeEndpointPath(rawEndpointPath);
-        validateResolvedHost(stripIpv6Brackets(baseUri.getHost()));
-
-        String normalizedBase = baseUri.toString().replaceAll("/+$", "");
-        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(normalizedBase)
-                .path(endpointPath);
-        if (query != null && !query.isBlank()) {
-            builder.queryParam("q", query.trim());
-        }
-        if (allowedScopes != null && !allowedScopes.isEmpty()) {
-            List<String> cleanScopes = allowedScopes.stream()
-                    .filter(Objects::nonNull)
-                    .map(String::trim)
-                    .filter(s -> !s.isEmpty())
-                    .toList();
-            if (!cleanScopes.isEmpty()) {
-                builder.queryParam("scopes", String.join(",", cleanScopes));
-            }
-        }
-        URI targetUri = builder.build().encode().toUri();
-        if (!Objects.equals(baseUri.getScheme(), targetUri.getScheme())
-                || !Objects.equals(baseUri.getHost(), targetUri.getHost())
-                || baseUri.getPort() != targetUri.getPort()
-                || targetUri.getRawUserInfo() != null) {
-            throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "HUBCORE_URL_INVALID",
-                    "URL truy vấn HubCore không hợp lệ."
-            );
-        }
-        return targetUri;
+        resolveAndValidateHost(stripIpv6Brackets(baseUri.getHost()));
+        return composeTargetUri(baseUri, rawEndpointPath, query, allowedScopes);
     }
 
     public HubCoreFetchResult fetch(
@@ -192,11 +172,18 @@ public class HubCoreClientService {
     ) {
         String authHeader = normalizeAuthHeaderName(rawAuthHeaderName);
         int effectiveTimeoutMs = clampTimeoutMs(timeoutMs);
-        URI targetUri = buildAndValidateTargetUri(rawBaseUrl, rawEndpointPath, query, allowedScopes);
+        URI baseUri = parseAndValidateBaseUri(rawBaseUrl);
+        String targetHost = stripIpv6Brackets(baseUri.getHost());
+        InetAddress[] pinnedAddresses = resolveAndValidateHost(targetHost);
+        URI targetUri = composeTargetUri(baseUri, rawEndpointPath, query, allowedScopes);
+        boolean allowInternalHost = isAllowedInternalHost(targetHost);
 
-        RestClient client = createRestClient(effectiveTimeoutMs);
         long startNanos = System.nanoTime();
-        try {
+        try (CloseableHttpClient pinnedHttpClient = createPinnedHttpClient(
+                effectiveTimeoutMs, targetHost, pinnedAddresses, allowInternalHost)) {
+            RestClient client = RestClient.builder()
+                    .requestFactory(new HttpComponentsClientHttpRequestFactory(pinnedHttpClient))
+                    .build();
             RestClient.RequestHeadersSpec<?> spec = client.get()
                     .uri(targetUri)
                     .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
@@ -267,6 +254,66 @@ public class HubCoreClientService {
         }
     }
 
+    /**
+     * Creates an Apache HttpClient 5 instance whose {@link DnsResolver} is strictly pinned to the
+     * pre-validated {@code pinnedAddresses}, eliminating DNS-rebinding TOCTOU while keeping
+     * standard HTTPS TLS SNI, X.509 hostname verification, and HTTP Host headers intact.
+     */
+    protected CloseableHttpClient createPinnedHttpClient(
+            int timeoutMs,
+            String expectedHost,
+            InetAddress[] pinnedAddresses,
+            boolean allowInternalHost
+    ) {
+        String normalizedExpected = stripIpv6Brackets(expectedHost).toLowerCase(Locale.ROOT);
+        InetAddress[] defensiveCopy = Arrays.copyOf(pinnedAddresses, pinnedAddresses.length);
+        DnsResolver pinnedDnsResolver = new DnsResolver() {
+            @Override
+            public InetAddress[] resolve(String host) throws UnknownHostException {
+                String candidate = stripIpv6Brackets(host == null ? "" : host.trim()).toLowerCase(Locale.ROOT);
+                if (!normalizedExpected.equals(candidate)) {
+                    throw new UnknownHostException("Blocked unpinned HubCore host resolution: " + host);
+                }
+                for (InetAddress address : defensiveCopy) {
+                    validateAddressAllowed(address, allowInternalHost);
+                }
+                return Arrays.copyOf(defensiveCopy, defensiveCopy.length);
+            }
+
+            @Override
+            public String resolveCanonicalHostname(String host) throws UnknownHostException {
+                String candidate = stripIpv6Brackets(host == null ? "" : host.trim()).toLowerCase(Locale.ROOT);
+                if (!normalizedExpected.equals(candidate)) {
+                    throw new UnknownHostException("Blocked unpinned HubCore canonical lookup: " + host);
+                }
+                return expectedHost;
+            }
+        };
+
+        Timeout timeout = Timeout.ofMilliseconds(timeoutMs);
+        ConnectionConfig connectionConfig = ConnectionConfig.custom()
+                .setConnectTimeout(timeout)
+                .setSocketTimeout(timeout)
+                .build();
+        PoolingHttpClientConnectionManager connectionManager = PoolingHttpClientConnectionManagerBuilder.create()
+                .setDnsResolver(pinnedDnsResolver)
+                .setDefaultConnectionConfig(connectionConfig)
+                .setMaxConnTotal(2)
+                .setMaxConnPerRoute(2)
+                .build();
+        RequestConfig requestConfig = RequestConfig.custom()
+                .setConnectionRequestTimeout(timeout)
+                .setResponseTimeout(timeout)
+                .setRedirectsEnabled(false)
+                .build();
+        return HttpClients.custom()
+                .setConnectionManager(connectionManager)
+                .setDefaultRequestConfig(requestConfig)
+                .disableRedirectHandling()
+                .disableAutomaticRetries()
+                .build();
+    }
+
     protected RestClient createRestClient(int timeoutMs) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
             @Override
@@ -307,6 +354,43 @@ public class HubCoreClientService {
                 .filter(Objects::nonNull)
                 .map(s -> s.trim().toLowerCase(Locale.ROOT))
                 .anyMatch(normalized::equals);
+    }
+
+    private URI composeTargetUri(
+            URI baseUri,
+            String rawEndpointPath,
+            String query,
+            List<String> allowedScopes
+    ) {
+        String endpointPath = normalizeEndpointPath(rawEndpointPath);
+        String normalizedBase = baseUri.toString().replaceAll("/+$", "");
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(normalizedBase)
+                .path(endpointPath);
+        if (query != null && !query.isBlank()) {
+            builder.queryParam("q", query.trim());
+        }
+        if (allowedScopes != null && !allowedScopes.isEmpty()) {
+            List<String> cleanScopes = allowedScopes.stream()
+                    .filter(Objects::nonNull)
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
+            if (!cleanScopes.isEmpty()) {
+                builder.queryParam("scopes", String.join(",", cleanScopes));
+            }
+        }
+        URI targetUri = builder.build().encode().toUri();
+        if (!Objects.equals(baseUri.getScheme(), targetUri.getScheme())
+                || !Objects.equals(baseUri.getHost(), targetUri.getHost())
+                || baseUri.getPort() != targetUri.getPort()
+                || targetUri.getRawUserInfo() != null) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_URL_INVALID",
+                    "URL truy vấn HubCore không hợp lệ."
+            );
+        }
+        return targetUri;
     }
 
     private boolean isProductionProfile() {
@@ -381,14 +465,14 @@ public class HubCoreClientService {
                 || (!allowedInternal && (host.endsWith(".internal") || host.endsWith(".local")))) {
             throw ssrfBlocked("Địa chỉ nội bộ hoặc metadata cloud bị từ chối vì lý do bảo mật (SSRF).");
         }
-        if (("https".equals(scheme) || "http".equals(scheme)) && looksLikeIpLiteralOrLocalHost(host)) {
-            validateResolvedHost(host);
-        }
         if ("https".equals(scheme)) {
             return uri;
         }
         if ("http".equals(scheme) && ((isLoopbackAllowed() && isLoopbackHostName(host)) || allowedInternal)) {
             return uri;
+        }
+        if (("https".equals(scheme) || "http".equals(scheme)) && looksLikeIpLiteralOrLocalHost(host)) {
+            resolveAndValidateHost(host);
         }
         throw new ApiException(
                 HttpStatus.BAD_REQUEST,
@@ -397,7 +481,7 @@ public class HubCoreClientService {
         );
     }
 
-    private void validateResolvedHost(String host) {
+    private InetAddress[] resolveAndValidateHost(String host) {
         InetAddress[] addresses;
         try {
             addresses = resolveHostAddresses(host);
@@ -419,6 +503,7 @@ public class HubCoreClientService {
         for (InetAddress address : addresses) {
             validateAddressAllowed(address, allowInternalHost);
         }
+        return Arrays.copyOf(addresses, addresses.length);
     }
 
     void validateAddressAllowed(InetAddress address) {

@@ -17,6 +17,7 @@ import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -202,5 +203,55 @@ class HubCoreClientServiceTest {
         assertThat(prodClient.isAllowedInternalHost("qa-sandbox")).isFalse();
         assertThatThrownBy(() -> prodClient.validateConfigUrl("http://qa-sandbox:9090"))
                 .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void pinsValidatedIpAddressToPreventDnsRebindingToctouAndPreservesHostHeader() {
+        AtomicReference<String> receivedHostHeader = new AtomicReference<>();
+        localServer.createContext("/api/v1/context", exchange -> {
+            receivedHostHeader.set(exchange.getRequestHeaders().getFirst("Host"));
+            byte[] response = "[{\"sku\":\"PINNED-1\"}]".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(response);
+            }
+        });
+        localServer.start();
+
+        HubCoreProperties qaProps = new HubCoreProperties();
+        qaProps.setAllowedInternalHosts(List.of("partner-rebind.example"));
+        MockEnvironment qaEnv = new MockEnvironment();
+        qaEnv.setActiveProfiles("qa");
+
+        AtomicInteger dnsLookupCount = new AtomicInteger(0);
+        HubCoreClientService pinnedClient = new HubCoreClientService(qaProps, objectMapper, qaEnv) {
+            @Override
+            protected InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+                int call = dnsLookupCount.incrementAndGet();
+                if (call == 1) {
+                    return new InetAddress[]{InetAddress.getByAddress(host, new byte[]{127, 0, 0, 1})};
+                }
+                // Simulated TOCTOU DNS rebinding flip to cloud metadata on any second lookup
+                return new InetAddress[]{InetAddress.getByAddress(host, new byte[]{(byte) 169, (byte) 254, (byte) 169, (byte) 254})};
+            }
+        };
+
+        var result = pinnedClient.fetch(
+                "http://partner-rebind.example:" + port,
+                "/api/v1/context",
+                "X-Api-Key",
+                "hc_pin_test_key",
+                "esim",
+                List.of("products"),
+                3000
+        );
+
+        assertThat(result.reachable()).isTrue();
+        assertThat(result.statusCode()).isEqualTo(200);
+        assertThat(dnsLookupCount.get())
+                .as("DNS must be resolved once and pinned onto the socket without a second OS lookup")
+                .isEqualTo(1);
+        assertThat(receivedHostHeader.get()).isEqualTo("partner-rebind.example:" + port);
     }
 }

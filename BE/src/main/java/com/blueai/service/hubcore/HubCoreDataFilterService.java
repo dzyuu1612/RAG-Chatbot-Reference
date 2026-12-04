@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
 
 /**
  * Enforces Data Governance on raw HubCore JSON responses before any data reaches Studio previews
- * or embedded AI Agent prompts.
+ * or embedded AI Agent prompts, recursively enforcing allowlists (including dot-paths) and blocklists.
  */
 @Service
 public class HubCoreDataFilterService {
@@ -48,6 +48,7 @@ public class HubCoreDataFilterService {
             "x-api-key",
             "privatekey",
             "private_key",
+            "token",
             "accesstoken",
             "access_token",
             "refreshtoken",
@@ -108,7 +109,17 @@ public class HubCoreDataFilterService {
 
         int effectiveMaxRecords = clampMaxRecords(maxRecords);
         Set<String> scopeSet = toLowerSet(normalizeTokenList(allowedScopes));
-        Set<String> allowFieldSet = toLowerSet(normalizeTokenList(allowedFields));
+        Set<String> normalizedAllow = toLowerSet(normalizeTokenList(allowedFields));
+        Set<String> plainAllowSet = new LinkedHashSet<>();
+        Set<String> dotAllowSet = new LinkedHashSet<>();
+        for (String token : normalizedAllow) {
+            if (token.contains(".")) {
+                dotAllowSet.add(token);
+            } else {
+                plainAllowSet.add(token);
+            }
+        }
+
         Set<String> blockFieldSet = new LinkedHashSet<>(BUILTIN_SENSITIVE_KEYS);
         blockFieldSet.addAll(toLowerSet(normalizeTokenList(blockedFields)));
 
@@ -126,10 +137,12 @@ public class HubCoreDataFilterService {
             }
             Map<String, Object> sanitized = sanitizeRecordObject(
                     recordNode,
-                    allowFieldSet,
+                    "",
+                    plainAllowSet,
+                    dotAllowSet,
                     blockFieldSet,
                     strippedFields,
-                    true
+                    0
             );
             if (!sanitized.isEmpty() && filtered.size() < effectiveMaxRecords) {
                 filtered.add(sanitized);
@@ -250,37 +263,177 @@ public class HubCoreDataFilterService {
 
     private Map<String, Object> sanitizeRecordObject(
             JsonNode objectNode,
-            Set<String> allowFieldSet,
+            String currentPath,
+            Set<String> plainAllowSet,
+            Set<String> dotAllowSet,
             Set<String> blockFieldSet,
             Set<String> strippedFields,
-            boolean topLevel
+            int depth
     ) {
+        if (objectNode == null || !objectNode.isObject() || depth > 5) {
+            return Map.of();
+        }
+        boolean hasAllowlist = !plainAllowSet.isEmpty() || !dotAllowSet.isEmpty();
         Map<String, Object> result = new LinkedHashMap<>();
+
         for (Map.Entry<String, JsonNode> entry : objectNode.properties()) {
             String fieldName = entry.getKey();
             String fieldLower = fieldName.toLowerCase(Locale.ROOT);
+            String fullPath = currentPath.isEmpty() ? fieldLower : currentPath + "." + fieldLower;
             String canonicalKey = fieldLower.replace("-", "").replace("_", "");
 
-            // Blocked fields and built-in sensitive keys ALWAYS take precedence
-            if (blockFieldSet.contains(fieldLower) || BUILTIN_SENSITIVE_KEYS.contains(canonicalKey)) {
-                strippedFields.add(fieldName);
-                continue;
-            }
-            if (topLevel && !allowFieldSet.isEmpty() && !allowFieldSet.contains(fieldLower)) {
+            // Blocked fields (plain or dot-path) and built-in sensitive keys ALWAYS win at every depth
+            if (blockFieldSet.contains(fieldLower)
+                    || blockFieldSet.contains(fullPath)
+                    || BUILTIN_SENSITIVE_KEYS.contains(canonicalKey)) {
                 strippedFields.add(fieldName);
                 continue;
             }
 
-            Object sanitizedValue = sanitizeJsonValue(entry.getValue(), blockFieldSet, strippedFields, 0);
-            if (sanitizedValue != null || (entry.getValue() != null && entry.getValue().isNull())) {
+            JsonNode rawValue = entry.getValue();
+            if (rawValue != null && rawValue.isObject()) {
+                if (hasAllowlist && !hasDotDescendant(dotAllowSet, fullPath)) {
+                    // Never pass whole nested sub-objects through when nested keys are unlisted
+                    collectRedactedKeys(rawValue, strippedFields, depth + 1);
+                    strippedFields.add(fieldName);
+                    continue;
+                }
+                Map<String, Object> nestedMap = sanitizeRecordObject(
+                        rawValue,
+                        fullPath,
+                        plainAllowSet,
+                        dotAllowSet,
+                        blockFieldSet,
+                        strippedFields,
+                        depth + 1
+                );
+                if (!nestedMap.isEmpty()) {
+                    result.put(fieldName, nestedMap);
+                }
+                continue;
+            }
+
+            if (rawValue != null && rawValue.isArray()) {
+                boolean hasObjectElements = arrayContainsObject(rawValue);
+                if (hasObjectElements) {
+                    if (hasAllowlist && !hasDotDescendant(dotAllowSet, fullPath)) {
+                        collectRedactedKeys(rawValue, strippedFields, depth + 1);
+                        strippedFields.add(fieldName);
+                        continue;
+                    }
+                    List<Object> sanitizedArray = sanitizeArray(
+                            rawValue,
+                            fullPath,
+                            plainAllowSet,
+                            dotAllowSet,
+                            blockFieldSet,
+                            strippedFields,
+                            depth + 1
+                    );
+                    if (!sanitizedArray.isEmpty()) {
+                        result.put(fieldName, sanitizedArray);
+                    }
+                    continue;
+                }
+            }
+
+            // Scalar or scalar-array value
+            if (hasAllowlist) {
+                boolean allowed = currentPath.isEmpty()
+                        ? plainAllowSet.contains(fieldLower)
+                        : dotAllowSet.contains(fullPath);
+                if (!allowed) {
+                    strippedFields.add(fieldName);
+                    continue;
+                }
+            }
+
+            Object sanitizedValue = sanitizeScalarOrScalarArray(
+                    rawValue,
+                    fullPath,
+                    plainAllowSet,
+                    dotAllowSet,
+                    blockFieldSet,
+                    strippedFields,
+                    depth
+            );
+            if (sanitizedValue != null || (rawValue != null && rawValue.isNull())) {
                 result.put(fieldName, sanitizedValue);
             }
         }
         return result;
     }
 
-    private Object sanitizeJsonValue(
+    private List<Object> sanitizeArray(
+            JsonNode arrayNode,
+            String currentPath,
+            Set<String> plainAllowSet,
+            Set<String> dotAllowSet,
+            Set<String> blockFieldSet,
+            Set<String> strippedFields,
+            int depth
+    ) {
+        if (depth > 5) {
+            return List.of();
+        }
+        List<Object> list = new ArrayList<>();
+        int count = 0;
+        for (JsonNode element : arrayNode) {
+            if (count++ >= 50) {
+                break;
+            }
+            if (element == null || element.isNull() || element.isMissingNode()) {
+                continue;
+            }
+            if (element.isObject()) {
+                Map<String, Object> nestedObj = sanitizeRecordObject(
+                        element,
+                        currentPath,
+                        plainAllowSet,
+                        dotAllowSet,
+                        blockFieldSet,
+                        strippedFields,
+                        depth
+                );
+                if (!nestedObj.isEmpty()) {
+                    list.add(nestedObj);
+                }
+            } else if (element.isArray()) {
+                List<Object> nestedArr = sanitizeArray(
+                        element,
+                        currentPath,
+                        plainAllowSet,
+                        dotAllowSet,
+                        blockFieldSet,
+                        strippedFields,
+                        depth + 1
+                );
+                if (!nestedArr.isEmpty()) {
+                    list.add(nestedArr);
+                }
+            } else {
+                Object scalar = sanitizeScalarOrScalarArray(
+                        element,
+                        currentPath,
+                        plainAllowSet,
+                        dotAllowSet,
+                        blockFieldSet,
+                        strippedFields,
+                        depth
+                );
+                if (scalar != null) {
+                    list.add(scalar);
+                }
+            }
+        }
+        return list;
+    }
+
+    private Object sanitizeScalarOrScalarArray(
             JsonNode value,
+            String currentPath,
+            Set<String> plainAllowSet,
+            Set<String> dotAllowSet,
             Set<String> blockFieldSet,
             Set<String> strippedFields,
             int depth
@@ -307,23 +460,56 @@ public class HubCoreDataFilterService {
             return value.booleanValue();
         }
         if (value.isArray()) {
-            List<Object> list = new ArrayList<>();
-            int count = 0;
-            for (JsonNode element : value) {
-                if (count++ >= 50) {
-                    break;
-                }
-                Object item = sanitizeJsonValue(element, blockFieldSet, strippedFields, depth + 1);
-                if (item != null) {
-                    list.add(item);
-                }
-            }
-            return list;
-        }
-        if (value.isObject()) {
-            return sanitizeRecordObject(value, Set.of(), blockFieldSet, strippedFields, false);
+            return sanitizeArray(
+                    value,
+                    currentPath,
+                    plainAllowSet,
+                    dotAllowSet,
+                    blockFieldSet,
+                    strippedFields,
+                    depth + 1
+            );
         }
         return value.asText();
+    }
+
+    private static boolean hasDotDescendant(Set<String> dotAllowSet, String fullPath) {
+        String prefix = fullPath + ".";
+        for (String candidate : dotAllowSet) {
+            if (candidate.startsWith(prefix) && candidate.length() > prefix.length()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean arrayContainsObject(JsonNode arrayNode) {
+        for (JsonNode item : arrayNode) {
+            if (item != null && item.isObject()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void collectRedactedKeys(JsonNode node, Set<String> strippedFields, int depth) {
+        if (node == null || depth > 5) {
+            return;
+        }
+        if (node.isObject()) {
+            for (Map.Entry<String, JsonNode> entry : node.properties()) {
+                strippedFields.add(entry.getKey());
+                collectRedactedKeys(entry.getValue(), strippedFields, depth + 1);
+            }
+        } else if (node.isArray()) {
+            int count = 0;
+            for (JsonNode element : node) {
+                if (count++ >= 20) {
+                    break;
+                }
+                collectRedactedKeys(element, strippedFields, depth + 1);
+            }
+        }
     }
 
     private static Set<String> toLowerSet(List<String> items) {

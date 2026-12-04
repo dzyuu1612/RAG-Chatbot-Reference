@@ -31,6 +31,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("APP_WIDGET_REDIS_ENABLED")
                 .hasMessageContaining("APP_JWT_SECRET")
+                .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS")
                 .hasMessageContaining("APP_WORKER_API_KEY")
                 .hasMessageContaining("DB_PASSWORD")
                 .hasMessageContaining("APP_AI_QUOTA_ENABLED")
@@ -44,6 +45,7 @@ class ProductionSecurityConfigurationValidatorTest {
     void acceptsACompleteExplicitProductionConfiguration() {
         MockEnvironment environment = new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
+                .withProperty("app.data-encryption-keys", "v1:data-enc-" + "k".repeat(48))
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
                 .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")
@@ -145,6 +147,7 @@ class ProductionSecurityConfigurationValidatorTest {
         var mainDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"));
         MockEnvironment resolver = new MockEnvironment();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.jwt.secret"))).isEmpty();
+        assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.data-encryption-keys"))).isEmpty();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.email"))).isEmpty();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.password"))).isEmpty();
         assertThat(mainDefaults.getProperty("spring.config.import")).isNull();
@@ -195,6 +198,42 @@ class ProductionSecurityConfigurationValidatorTest {
                 .hasMessageContaining("APP_WIDGET_TRUSTED_PROXY_CIDRS");
     }
 
+    @Test
+    void rejectsMissingShortDevDefaultOrJwtMatchingDataEncryptionKeysOutsideQa() {
+        JwtProperties jwtProperties = safeJwtProperties();
+        String jwtSecret = jwtProperties.getSecret();
+
+        // 1. Blank APP_DATA_ENCRYPTION_KEYS in prod
+        MockEnvironment missingKeys = safeEnvironment().withProperty("app.data-encryption-keys", "");
+        missingKeys.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, missingKeys).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS");
+
+        // 2. Key shorter than 32 chars
+        MockEnvironment shortKey = safeEnvironment().withProperty("app.data-encryption-keys", "v1:too-short-secret");
+        shortKey.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, shortKey).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS");
+
+        // 3. Development default key
+        MockEnvironment devKey = safeEnvironment().withProperty(
+                "app.data-encryption-keys", "v1:" + DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY);
+        devKey.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, devKey).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS");
+
+        // 4. Reusing APP_JWT_SECRET inside APP_DATA_ENCRYPTION_KEYS
+        MockEnvironment reusedJwtKey = safeEnvironment().withProperty(
+                "app.data-encryption-keys", "v2:" + "k".repeat(40) + ",v1:" + jwtSecret);
+        reusedJwtKey.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, reusedJwtKey).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS");
+    }
+
     private ProductionSecurityConfigurationValidator validator(
             WidgetProtectionProperties widgetProperties,
             CorsProperties corsProperties,
@@ -227,6 +266,7 @@ class ProductionSecurityConfigurationValidatorTest {
     private MockEnvironment safeEnvironment() {
         return new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
+                .withProperty("app.data-encryption-keys", "v1:data-enc-" + "d".repeat(48))
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
                 .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")

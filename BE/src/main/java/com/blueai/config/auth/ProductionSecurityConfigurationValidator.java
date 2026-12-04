@@ -10,10 +10,13 @@ import org.springframework.stereotype.Component;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -85,6 +88,13 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
 
         boolean isQaProfile = environment.acceptsProfiles(Profiles.of("qa"))
                 && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        if (!isValidDataEncryptionKeys(
+                environment.getProperty("app.data-encryption-keys"),
+                jwtProperties.getSecret(),
+                isQaProfile
+        )) {
+            issues.add("APP_DATA_ENCRYPTION_KEYS must specify versioned 32+ character keys distinct from APP_JWT_SECRET and development defaults");
+        }
         if (isQaProfile) {
             if (!hasOnlyQaExplicitOrigins(corsProperties.getAllowedOrigins())) {
                 issues.add("APP_CORS_ALLOWED_ORIGINS must contain one or more explicit HTTP or HTTPS origins without wildcard");
@@ -188,6 +198,59 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
                     && origin.getRawFragment() == null;
         } catch (IllegalArgumentException exception) {
             return false;
+        }
+    }
+
+    private boolean isValidDataEncryptionKeys(String rawKeys, String jwtSecret, boolean isQaProfile) {
+        if (isBlank(rawKeys)) {
+            return isQaProfile;
+        }
+        Map<String, String> parsed;
+        try {
+            parsed = DataEncryptionKeyRing.parseVersionedSecrets(rawKeys);
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+        if (parsed.isEmpty()) {
+            return false;
+        }
+        String normalizedJwt = jwtSecret == null ? "" : jwtSecret.trim();
+        byte[] decodedJwt = tryDecodeBase64(normalizedJwt);
+        for (String keySecret : parsed.values()) {
+            if (keySecret == null || keySecret.length() < DataEncryptionKeyRing.MIN_KEY_SECRET_LENGTH) {
+                return false;
+            }
+            if (DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY.equals(keySecret)
+                    || DEVELOPMENT_JWT_SECRET.equals(keySecret)
+                    || DEVELOPMENT_WIDGET_SALT.equals(keySecret)
+                    || DEVELOPMENT_WORKER_API_KEY.equals(keySecret)) {
+                return false;
+            }
+            if (!isQaProfile && DataEncryptionKeyRing.QA_DEFAULT_KEY.equals(keySecret)) {
+                return false;
+            }
+            if (!normalizedJwt.isEmpty() && MessageDigest.isEqual(
+                    keySecret.getBytes(StandardCharsets.UTF_8),
+                    normalizedJwt.getBytes(StandardCharsets.UTF_8))) {
+                return false;
+            }
+            byte[] decodedKey = tryDecodeBase64(keySecret);
+            if (decodedJwt != null && decodedKey != null && MessageDigest.isEqual(decodedKey, decodedJwt)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private byte[] tryDecodeBase64(String candidate) {
+        if (isBlank(candidate)) {
+            return null;
+        }
+        try {
+            byte[] decoded = Base64.getDecoder().decode(candidate.trim());
+            return decoded.length > 0 ? decoded : null;
+        } catch (IllegalArgumentException exception) {
+            return null;
         }
     }
 

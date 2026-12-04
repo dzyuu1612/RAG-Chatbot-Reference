@@ -7,12 +7,19 @@ import com.blueai.model.hubcore.HubCoreReleasePolicy;
 import com.blueai.model.quota.AiUsageActor;
 import com.blueai.model.rag.chat.LlmChatMessage;
 import com.blueai.model.rag.conversation.AnswerStatus;
+import com.blueai.model.rag.document.RagDocument;
 import com.blueai.model.studio.BotSnapshot;
+import com.blueai.repository.auth.RefreshTokenRepository;
 import com.blueai.repository.auth.UserRepository;
+import com.blueai.repository.customer.CustomerInteractionRepository;
+import com.blueai.repository.customer.CustomerRepository;
+import com.blueai.repository.hubcore.BotHubCoreConfigRepository;
+import com.blueai.repository.rag.document.RagDocumentRepository;
 import com.blueai.service.hubcore.HubCoreRuntimeContextService;
 import com.blueai.service.rag.chat.BilingualReplyService;
 import com.blueai.service.rag.chat.GroundedReplyComposer;
 import com.blueai.service.rag.chat.RagChatService;
+import com.blueai.service.rag.chat.RagRestClientFactory;
 import com.blueai.service.rag.chat.ReplyLanguagePolicy;
 import com.blueai.config.studio.WidgetProtectionProperties;
 import com.blueai.view.studio.BotStudioDtos.BotConfigurationResponse;
@@ -39,12 +46,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClient;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -56,6 +70,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @SpringBootTest(
         classes = BlueAiAuthApplication.class,
@@ -65,6 +85,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BotRuntimeLockCommitTest {
 
     @Autowired private UserRepository userRepository;
+    @Autowired private RefreshTokenRepository refreshTokenRepository;
+    @Autowired private BotHubCoreConfigRepository botHubCoreConfigRepository;
+    @Autowired private CustomerInteractionRepository customerInteractionRepository;
+    @Autowired private CustomerRepository customerRepository;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private BotRepository botRepository;
     @Autowired private BotReleaseRepository releaseRepository;
     @Autowired private BotSessionRepository sessionRepository;
@@ -85,19 +110,52 @@ class BotRuntimeLockCommitTest {
     @Autowired private BilingualReplyService bilingualReplies;
     @Autowired private PlatformTransactionManager platformTransactionManager;
     @Autowired private HikariDataSource hikariDataSource;
+    @Autowired private RagDocumentRepository ragDocumentRepository;
+    @MockitoBean private RagRestClientFactory ragRestClientFactory;
+
+    private MockRestServiceServer ragServer;
+
+    @DynamicPropertySource
+    static void ragProperties(DynamicPropertyRegistry registry) {
+        registry.add("app.rag.retrieval-base-url", () -> "http://kb-lock-stub.test");
+        registry.add("app.rag.llm-base-url", () -> "http://kb-lock-stub.test");
+        registry.add("app.rag.llm-api-key", () -> "kb-lock-stub-key");
+        registry.add("app.rag.llm-model", () -> "kb-lock-stub-model");
+    }
+
+    @BeforeEach
+    void initRagStub() {
+        RestClient.Builder builder = RestClient.builder();
+        ragServer = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
+        when(ragRestClientFactory.create()).thenAnswer(invocation -> builder.clone());
+    }
 
     @BeforeEach
     @AfterEach
     void cleanDatabase() {
-        turnRepository.deleteAll();
-        sessionRepository.deleteAll();
-        releaseRepository.deleteAll();
-        dialogNodeRepository.deleteAll();
-        entityValueRepository.deleteAll();
-        entityDefinitionRepository.deleteAll();
-        intentRepository.deleteAll();
-        botRepository.deleteAll();
-        userRepository.deleteAll();
+        jdbcTemplate.update("DELETE FROM studio_bot_api_sessions");
+        jdbcTemplate.update("DELETE FROM studio_bot_api_keys");
+        jdbcTemplate.update("DELETE FROM studio_bot_api_settings");
+        botHubCoreConfigRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM ai_integration_bot_sessions");
+        jdbcTemplate.update("DELETE FROM ai_integration_bot_grants");
+        turnRepository.deleteAllInBatch();
+        sessionRepository.deleteAllInBatch();
+        releaseRepository.deleteAllInBatch();
+        dialogNodeRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM studio_bot_entity_synonyms");
+        entityValueRepository.deleteAllInBatch();
+        entityDefinitionRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM studio_bot_intent_examples");
+        intentRepository.deleteAllInBatch();
+        customerInteractionRepository.deleteAllInBatch();
+        customerRepository.deleteAllInBatch();
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM password_reset_tokens");
+        refreshTokenRepository.deleteAllInBatch();
+        ragDocumentRepository.deleteAllInBatch();
+        botRepository.deleteAllInBatch();
+        userRepository.deleteAllInBatch();
     }
 
     @Test
@@ -297,6 +355,131 @@ class BotRuntimeLockCommitTest {
         assertThat(activePoolDuringCompose.get()).isZero();
         assertThat(observedActor.get()).isEqualTo(owner.getId());
         assertThat(sessionRepository.findById(session.sessionId()).orElseThrow().getTurnCount()).isEqualTo(1);
+    }
+
+    @Test
+    void kbWidgetBotResolvesDocumentOwnerWithZeroActiveTransactionsAndZeroLeasedHikariConnectionsDuringRetrievalAndLlmIo()
+            throws Exception {
+        User docAuthor = userRepository.saveAndFlush(new User(
+                "kb-doc-author-" + UUID.randomUUID() + "@example.test",
+                "unused-password-hash",
+                "KB Document Author",
+                UserRole.ADMIN
+        ));
+        User botOwner = userRepository.saveAndFlush(new User(
+                "kb-bot-owner-" + UUID.randomUUID() + "@example.test",
+                "unused-password-hash",
+                "KB Bot Owner",
+                UserRole.ADMIN
+        ));
+        RagDocument readyDoc = new RagDocument(
+                docAuthor,
+                "EnterprisePolicy.txt",
+                docAuthor.getId() + "/EnterprisePolicy.txt",
+                "text/plain",
+                256,
+                1000,
+                150
+        );
+        readyDoc.markReady(1);
+        readyDoc = ragDocumentRepository.saveAndFlush(readyDoc);
+        final String docId = readyDoc.getId();
+
+        BotConfigurationResponse created = studioService.create(
+                botOwner.getId(),
+                new CreateBotRequest("KB Zero-Tx Bot " + UUID.randomUUID(), "Demo", "vi-VN",
+                        "Asia/Ho_Chi_Minh", true, null)
+        );
+        studioService.save(botOwner.getId(), created.bot().id(), new SaveConfigurationRequest(
+                created.bot().draftRevision(),
+                created.bot().name(),
+                "Demo",
+                "vi-VN",
+                "Asia/Ho_Chi_Minh",
+                true,
+                null,
+                created.intents(),
+                created.entities(),
+                created.dialogNodes(),
+                null,
+                false,
+                List.of(docId)
+        ));
+        studioService.publish(botOwner.getId(), created.bot().id());
+
+        AtomicBoolean txActiveDuringRetrieval = new AtomicBoolean(true);
+        AtomicInteger activePoolDuringRetrieval = new AtomicInteger(-1);
+        AtomicBoolean txActiveDuringCompletion = new AtomicBoolean(true);
+        AtomicInteger activePoolDuringCompletion = new AtomicInteger(-1);
+
+        String retrievalPayload = objectMapper.writeValueAsString(Map.of(
+                "matches", List.of(Map.of(
+                        "documentId", docId,
+                        "chunkId", "doc-chunk-1",
+                        "content", "KB_ZERO_TX_EVIDENCE_FACT",
+                        "score", 0.94
+                ))
+        ));
+        String completionPayload = """
+                {"choices":[{"message":{"role":"assistant","content":"Chính sách bảo hành áp dụng 24 tháng toàn quốc. [S1]"}}]}
+                """;
+
+        ragServer.expect(once(), requestTo("http://kb-lock-stub.test/v1/retrieval/search"))
+                .andExpect(jsonPath("$.allowedDocumentIds[0]").value(docId))
+                .andRespond(request -> {
+                    txActiveDuringRetrieval.set(TransactionSynchronizationManager.isActualTransactionActive());
+                    activePoolDuringRetrieval.set(hikariDataSource.getHikariPoolMXBean().getActiveConnections());
+                    return withSuccess(retrievalPayload, MediaType.APPLICATION_JSON).createResponse(request);
+                });
+
+        ragServer.expect(once(), requestTo("http://kb-lock-stub.test/v1/chat/completions"))
+                .andRespond(request -> {
+                    txActiveDuringCompletion.set(TransactionSynchronizationManager.isActualTransactionActive());
+                    activePoolDuringCompletion.set(hikariDataSource.getHikariPoolMXBean().getActiveConnections());
+                    jsonPath("$.messages[0].content", containsString("KB_ZERO_TX_EVIDENCE_FACT")).match(request);
+                    return withSuccess(completionPayload, MediaType.APPLICATION_JSON).createResponse(request);
+                });
+
+        BotRuntimeService runtimeService = new BotRuntimeService(
+                botRepository,
+                releaseRepository,
+                sessionRepository,
+                turnRepository,
+                dialogRuntimeService,
+                rateLimiter,
+                contextStore,
+                requestCoordinator,
+                protectionProperties,
+                protectionMetrics,
+                objectMapper,
+                ragChatService,
+                bilingualReplies,
+                platformTransactionManager
+        );
+
+        CreateWidgetSessionResponse session = runtimeService.createSession(created.bot().publicKey(), "127.0.0.88");
+        RuntimeMessageResponse reply = runtimeService.message(
+                session.sessionId(),
+                session.accessToken(),
+                new RuntimeMessageRequest("req-kb-zero-tx-1", "Chính sách bảo hành bao lâu?"),
+                "127.0.0.88"
+        );
+
+        ragServer.verify();
+        assertThat(reply.result().fallback()).isFalse();
+        assertThat(reply.result().message()).contains("24 tháng");
+        assertThat(txActiveDuringRetrieval.get())
+                .as("No DB transaction may be active during synchronous RAG /v1/retrieval/search HTTP I/O")
+                .isFalse();
+        assertThat(activePoolDuringRetrieval.get())
+                .as("Zero Hikari connections may be leased during synchronous RAG /v1/retrieval/search HTTP I/O")
+                .isZero();
+        assertThat(txActiveDuringCompletion.get())
+                .as("No DB transaction may be active during synchronous LLM /v1/chat/completions HTTP I/O")
+                .isFalse();
+        assertThat(activePoolDuringCompletion.get())
+                .as("Zero Hikari connections may be leased during synchronous LLM /v1/chat/completions HTTP I/O")
+                .isZero();
     }
 
     private CreateWidgetSessionResponse createPublishedDialogSession() {

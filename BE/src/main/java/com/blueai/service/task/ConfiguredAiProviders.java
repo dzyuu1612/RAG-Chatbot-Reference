@@ -51,11 +51,11 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
     private static final Logger LOG = LoggerFactory.getLogger(ConfiguredAiProviders.class);
     private static final int MAX_PROVIDER_RESPONSE = 32 * 1024;
     private static final Semaphore UPSTREAM_SLOTS = new Semaphore(32);
-    private static final ScheduledThreadPoolExecutor DEADLINES = newDeadlineScheduler();
 
     private final RagChatProperties config;
     private final ObjectMapper mapper;
     private final CloseableHttpClient httpClient;
+    private final ScheduledThreadPoolExecutor deadlines = newDeadlineScheduler();
     private final GeminiUsageService usageService;
     private final String workerApiKey;
     private final URI trustedWorkerOrigin;
@@ -108,7 +108,7 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
     @PreDestroy
     public void closeHttpClient() throws java.io.IOException {
         httpClient.close();
-        DEADLINES.shutdownNow();
+        deadlines.shutdownNow();
     }
 
     @Override
@@ -337,7 +337,7 @@ public class ConfiguredAiProviders implements AiCompletionProvider, AiRetrievalP
 
             HttpPost activeRequest = request;
             cancellation =
-                    DEADLINES.schedule(
+                    deadlines.schedule(
                             () -> {
                                 expired.set(true);
                                 activeRequest.cancel();

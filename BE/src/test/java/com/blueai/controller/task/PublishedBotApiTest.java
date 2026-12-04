@@ -70,9 +70,12 @@ class PublishedBotApiTest {
                 .andExpect(jsonPath("$.apiKey").doesNotExist()).andExpect(jsonPath("$.requestsPerMinute").value(30));
         publish(bot);
         JsonNode first = key(bot);
-        assertThat(first.path("apiKey").asText()).startsWith("blueai_").hasSizeGreaterThan(40);
+        String firstRawKey = first.path("apiKey").asText();
+        assertThat(firstRawKey).startsWith("blueai_").hasSizeGreaterThan(40);
+        assertThat(first.path("apiKeyMasked").asText())
+                .isEqualTo("bai_pub_****" + firstRawKey.substring(firstRawKey.length() - 4));
         String persisted = jdbc.queryForObject("select credential_cipher from studio_bot_api_keys where bot_id=?", String.class, bot);
-        assertThat(persisted).doesNotContain(first.path("apiKey").asText());
+        assertThat(persisted).startsWith("enc:v1:").doesNotContain(firstRawKey);
         publish(bot);
         assertThat(key(bot).path("apiKey")).isEqualTo(first.path("apiKey"));
         assertThat(jdbc.queryForObject("select count(*) from studio_bot_api_keys where bot_id=?", Integer.class, bot)).isEqualTo(1);
@@ -200,6 +203,62 @@ class PublishedBotApiTest {
             for (var future : futures) { int status=future.get(10, TimeUnit.SECONDS); if (status==200) ok++; else if (status==429) limited++; }
             assertThat(ok).isEqualTo(3); assertThat(limited).isEqualTo(5);
         } finally { executor.shutdownNow(); }
+    }
+
+    @Test void maskedEndpointHidesPlaintextKeyAndRotateEndpointInvalidatesOldKeyAndSessions() throws Exception {
+        String unpublishedBot = bot();
+        mvc.perform(post("/api/v1/bots/" + unpublishedBot + "/api-key/rotate")
+                        .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BOT_NOT_PUBLISHED"));
+
+        String bot = bot();
+        publish(bot);
+        String originalKey = key(bot).path("apiKey").asText();
+        String expectedMask = "bai_pub_****" + originalKey.substring(originalKey.length() - 4);
+
+        // Masked GET endpoint never exposes full plaintext key on repeated reads
+        for (int i = 0; i < 2; i++) {
+            String maskedBody = mvc.perform(get("/api/v1/bots/" + bot + "/api-key")
+                            .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                    .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                    .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask))
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(maskedBody).doesNotContain(originalKey);
+        }
+        mvc.perform(get("/api/v1/studio/bots/" + bot + "/api-key").param("masked", "true")
+                        .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask));
+
+        // Establish an active integration session with the original key
+        chat(originalKey, "rot-customer-1", "Xin chào", "rot-m1").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from studio_bot_api_sessions", Integer.class))
+                .isGreaterThanOrEqualTo(1);
+
+        // Rotate via POST /api/v1/bots/{botId}/api-key/rotate -> returns full new plaintext key once
+        JsonNode rotated = mapper.readTree(mvc.perform(post("/api/v1/bots/" + bot + "/api-key/rotate")
+                        .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.rotated").value(true))
+                .andReturn().getResponse().getContentAsString());
+
+        String rotatedKey = rotated.path("apiKey").asText();
+        assertThat(rotatedKey).startsWith("blueai_").isNotEqualTo(originalKey);
+        assertThat(rotated.path("apiKeyMasked").asText())
+                .isEqualTo("bai_pub_****" + rotatedKey.substring(rotatedKey.length() - 4));
+
+        // Old key is immediately invalidated and old sessions purged; new key works
+        chat(originalKey, "rot-customer-1", "Xin chào", "rot-m2").andExpect(status().isUnauthorized());
+        chat(rotatedKey, "rot-customer-1", "Xin chào", "rot-m2").andExpect(status().isOk());
     }
 
     private String bot() throws Exception {
