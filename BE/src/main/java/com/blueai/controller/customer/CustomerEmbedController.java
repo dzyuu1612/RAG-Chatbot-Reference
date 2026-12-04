@@ -111,7 +111,8 @@ public class CustomerEmbedController {
             @RequestHeader(name = VIEWER_TOKEN_HEADER, required = false) String viewerToken,
             HttpServletRequest request
     ) {
-        String clientKey = rateLimiter.clientKey(clientAddressResolver.resolve(request));
+        String resolvedIp = clientAddressResolver.resolve(request);
+        String clientKey = rateLimiter.clientKey(resolvedIp);
         rateLimiter.check(
                 "cust-embed-profile-ip:" + clientKey,
                 maxReadPerIpPerMinute,
@@ -123,7 +124,8 @@ public class CustomerEmbedController {
                 embedPublicKey,
                 externalId,
                 viewerToken,
-                request.getHeader("Origin")
+                request.getHeader("Origin"),
+                resolvedIp
         );
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())

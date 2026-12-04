@@ -247,6 +247,11 @@ public class CustomerChatCaptureService {
         String assistantReply = extractAssistantReply(respJson);
         ExtractedCustomerAttributes extracted = extractorService.extract(message, customerContext);
         String trustedExternalId = unauthenticatedWidget ? null : extracted.externalId();
+        Boolean consentGiven = extractBoolean(reqJson, "consentGiven", customerContext);
+        String consentSource = firstNonBlank(
+                textOrNull(reqJson, "consentSource"),
+                customerContext.get("consentSource") != null ? customerContext.get("consentSource").toString() : null
+        );
 
         customerService.upsertCustomer(new CaptureCommand(
                 ownerId,
@@ -268,7 +273,10 @@ public class CustomerChatCaptureService {
                 message,
                 assistantReply,
                 extracted.extractedFields(),
-                true
+                true,
+                consentGiven,
+                consentSource,
+                null
         ));
     }
 
@@ -357,6 +365,16 @@ public class CustomerChatCaptureService {
             return answer;
         }
         return textOrNull(respJson, "message");
+    }
+
+    private static Boolean extractBoolean(JsonNode reqJson, String field, Map<String, Object> context) {
+        if (reqJson != null && reqJson.hasNonNull(field) && reqJson.get(field).isBoolean()) {
+            return reqJson.get(field).booleanValue();
+        }
+        if (context != null && context.get(field) instanceof Boolean boolVal) {
+            return boolVal;
+        }
+        return null;
     }
 
     private static String textOrNull(JsonNode node, String field) {

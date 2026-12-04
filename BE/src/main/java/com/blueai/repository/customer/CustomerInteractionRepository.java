@@ -9,5 +9,7 @@ public interface CustomerInteractionRepository extends JpaRepository<CustomerInt
 
     List<CustomerInteraction> findByCustomerIdOrderByCreatedAtAscIdAsc(String customerId);
 
+    long countByCustomerId(String customerId);
+
     void deleteByCustomerId(String customerId);
 }

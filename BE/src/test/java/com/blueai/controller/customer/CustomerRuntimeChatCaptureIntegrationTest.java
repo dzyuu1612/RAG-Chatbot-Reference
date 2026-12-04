@@ -18,6 +18,7 @@ import com.blueai.view.studio.BotStudioDtos.CreateBotRequest;
 import com.blueai.view.studio.BotStudioDtos.PublishResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,9 +26,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,6 +80,27 @@ class CustomerRuntimeChatCaptureIntegrationTest {
 
     @Autowired
     private ApplicationEventPublisher eventPublisher;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @AfterEach
+    void cleanCustomerAndAuthChildTables() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
+    }
+
+    @AfterTransaction
+    void cleanCommittedLoginArtifacts() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
+    }
 
     @MockitoBean
     private RagRestClientFactory clientFactory;

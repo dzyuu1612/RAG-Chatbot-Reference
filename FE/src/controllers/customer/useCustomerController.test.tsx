@@ -67,6 +67,25 @@ function makeMockApi(): CustomerApi {
       fullName: payload.fullName ?? `Khách hàng ${id}`,
     })),
     deleteCustomer: vi.fn().mockResolvedValue(undefined),
+    purgeCustomer: vi.fn().mockImplementation(async (id: string) => ({
+      customerId: id,
+      purged: true,
+      purgedInteractions: 1,
+      auditLogId: 'audit-purge-1',
+      purgedAt: '2026-12-04T09:10:00Z',
+    })),
+    getCustomerPiiAudit: vi.fn().mockResolvedValue([
+      {
+        id: 'audit-1',
+        ownerId: 'owner-1',
+        actorUserId: 'owner-1',
+        customerId: 'c1',
+        action: 'VIEW_PROFILE',
+        channel: 'ADMIN_API',
+        createdAt: '2026-12-04T08:20:00Z',
+      },
+    ]),
+    listWorkspacePiiAudit: vi.fn().mockResolvedValue([]),
     listIngestionKeys: vi.fn().mockResolvedValue([
       {
         id: 'k1',
@@ -184,6 +203,8 @@ describe('useCustomerController', () => {
     });
     expect(latest.selectedDetail?.customer.id).toBe('c1');
     expect(latest.selectedDetail?.interactions).toHaveLength(1);
+    expect(latest.selectedPiiAudit).toHaveLength(1);
+    expect(latest.selectedPiiAudit[0].action).toBe('VIEW_PROFILE');
 
     await act(async () => {
       await latest.updateCustomerLeadStatus('c1', 'CONVERTED');
@@ -234,5 +255,30 @@ describe('useCustomerController', () => {
     });
     expect(api.deleteIngestionKey).toHaveBeenCalledWith('k2');
     expect(latest.keys.map(k => k.id)).toEqual(['k1']);
+  });
+
+  it('executes GDPR purgeCustomer, clears drawer, and refreshes list', async () => {
+    const api = makeMockApi();
+    const onNotify = vi.fn();
+    await act(async () => {
+      root.render(<Harness api={api} onNotify={onNotify} />);
+    });
+    await flush();
+
+    await act(async () => {
+      await latest.selectCustomer('c1');
+    });
+    expect(latest.selectedCustomerId).toBe('c1');
+
+    await act(async () => {
+      await latest.purgeCustomer('c1');
+    });
+    expect(api.purgeCustomer).toHaveBeenCalledWith('c1');
+    expect(latest.selectedCustomerId).toBeNull();
+    expect(latest.selectedDetail).toBeNull();
+    expect(onNotify).toHaveBeenCalledWith(
+      'Đã xóa vĩnh viễn dữ liệu cá nhân theo quyền được lãng quên (PDPA/GDPR).',
+      'success',
+    );
   });
 });

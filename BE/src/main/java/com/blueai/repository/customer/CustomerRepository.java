@@ -9,7 +9,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface CustomerRepository extends JpaRepository<Customer, String> {
@@ -62,4 +64,6 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
                 or (c.phone is not null and trim(c.phone) <> ''))
             """)
     long countWithVerifiedContact(@Param("ownerId") String ownerId);
+
+    List<Customer> findByRetentionExpiresAtBeforeOrderByRetentionExpiresAtAsc(Instant cutoff, Pageable pageable);
 }

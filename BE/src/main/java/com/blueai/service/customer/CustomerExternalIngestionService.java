@@ -72,9 +72,20 @@ public class CustomerExternalIngestionService {
         );
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public CustomerView getByExternalId(CustomerIngestionPrincipal principal, String externalId) {
-        return customerService.getByExternalId(principal.ownerId(), externalId);
+        return getByExternalId(principal, externalId, null);
+    }
+
+    @Transactional
+    public CustomerView getByExternalId(CustomerIngestionPrincipal principal, String externalId, String ipAddress) {
+        return customerService.getByExternalId(
+                principal.ownerId(),
+                externalId,
+                CustomerPiiAuditService.ACTION_EXTERNAL_VIEW_PROFILE,
+                "EXTERNAL_API",
+                ipAddress
+        );
     }
 
     @Transactional
@@ -83,11 +94,22 @@ public class CustomerExternalIngestionService {
             String externalId,
             Integer ttlSeconds
     ) {
+        return mintViewerToken(principal, externalId, ttlSeconds, null);
+    }
+
+    @Transactional
+    public CustomerViewerTokenResponse mintViewerToken(
+            CustomerIngestionPrincipal principal,
+            String externalId,
+            Integer ttlSeconds,
+            String ipAddress
+    ) {
         return keyService.mintViewerTokenForPrincipal(
                 principal.keyId(),
                 principal.ownerId(),
                 externalId,
-                ttlSeconds
+                ttlSeconds,
+                ipAddress
         );
     }
 
@@ -143,6 +165,10 @@ public class CustomerExternalIngestionService {
         putIfPresent(extractedFields, "company", company);
         putIfPresent(extractedFields, "country", country);
 
+        String consentSource = hasText(request.consentSource())
+                ? request.consentSource().trim()
+                : (Boolean.TRUE.equals(request.consentGiven()) ? channel.name() : null);
+
         boolean hasMessage = hasText(request.message());
         return customerService.upsertCustomer(new CaptureCommand(
                 ownerId,
@@ -164,7 +190,10 @@ public class CustomerExternalIngestionService {
                 request.message(),
                 null,
                 extractedFields,
-                hasMessage
+                hasMessage,
+                request.consentGiven(),
+                consentSource,
+                request.retentionExpiresAt()
         ));
     }
 

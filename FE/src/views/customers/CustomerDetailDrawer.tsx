@@ -11,6 +11,7 @@ import {
   Mail,
   MessageSquare,
   Phone,
+  ShieldCheck,
   Sparkles,
   Tag,
   Trash2,
@@ -24,6 +25,7 @@ import {
   isSafeHttpUrl,
   type CustomerDetailView,
   type CustomerLeadStatus,
+  type CustomerPiiAuditLogView,
   type CustomerView,
 } from '../../models/customer/customerTypes';
 import { Badge } from '../ui/Badge';
@@ -31,13 +33,17 @@ import { Button } from '../ui/Button';
 
 export interface CustomerDetailDrawerProps {
   detail: CustomerDetailView | null;
+  piiAuditLogs?: CustomerPiiAuditLogView[];
   loading: boolean;
+  loadingPiiAudit?: boolean;
   saving?: boolean;
   deleting?: boolean;
+  purging?: boolean;
   onClose: () => void;
   onEdit: (customer: CustomerView) => void;
   onChangeStatus: (customerId: string, status: CustomerLeadStatus) => Promise<unknown> | void;
   onDelete: (customerId: string) => Promise<boolean> | void;
+  onPurge?: (customerId: string) => Promise<boolean> | void;
 }
 
 function formatDateTime(value?: string | null): string {
@@ -48,19 +54,25 @@ function formatDateTime(value?: string | null): string {
 
 export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
   detail,
+  piiAuditLogs = [],
   loading,
+  loadingPiiAudit = false,
   saving = false,
   deleting = false,
+  purging = false,
   onClose,
   onEdit,
   onChangeStatus,
   onDelete,
+  onPurge,
 }) => {
   const titleId = useId();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
 
   useEffect(() => {
     setConfirmingDelete(false);
+    setConfirmingPurge(false);
   }, [detail?.customer.id]);
 
   useEffect(() => {
@@ -109,6 +121,9 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                   </Badge>
                   <Badge variant={channelMeta.badgeVariant} size="sm">
                     {channelMeta.label} ({customer.sourceChannel})
+                  </Badge>
+                  <Badge variant={customer.consentGiven ? 'confirmed' : 'outline'} size="sm">
+                    {customer.consentGiven ? 'Đã đồng ý PDPA' : 'Chưa xác nhận PDPA'}
                   </Badge>
                   {customer.externalId && (
                     <Badge variant="subtle" size="sm" className="font-mono">
@@ -182,6 +197,41 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                   <Trash2 className="h-3.5 w-3.5" />
                   Xóa
                 </Button>
+              )}
+
+              {onPurge && (
+                confirmingPurge ? (
+                  <div className="flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-100/80 px-2 py-1 dark:border-rose-700 dark:bg-rose-950/70">
+                    <span className="text-[11px] font-semibold text-rose-800 dark:text-rose-200">GDPR Purge?</span>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      loading={purging}
+                      onClick={() => void onPurge(customer.id)}
+                      className="h-7 px-2.5 text-[11px]"
+                    >
+                      <Check className="h-3 w-3" />
+                      Xác nhận xóa PII
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingPurge(false)}
+                      className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmingPurge(true)}
+                    className="text-rose-700 hover:border-rose-400 hover:bg-rose-50 dark:text-rose-300"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Xóa dữ liệu (GDPR Purge)
+                  </Button>
+                )
               )}
             </div>
           </div>
@@ -285,6 +335,29 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                         {formatDateTime(customer.createdAt)} • {formatDateTime(customer.lastInteractionAt)}
                       </dd>
                     </div>
+                  </div>
+                </dl>
+              </section>
+
+              {/* 1b. PDPA / Nghị định 13 / GDPR Compliance & Retention */}
+              <section className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                <h3 className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Tuân thủ PDPA / Nghị định 13 & GDPR
+                </h3>
+                <dl className="grid gap-3 sm:grid-cols-2 text-xs">
+                  <div>
+                    <dt className="text-slate-400">Trạng thái đồng ý (Consent)</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                      {customer.consentGiven ? 'Đã xác nhận đồng ý' : 'Chưa xác nhận'}
+                      {customer.consentSource ? ` (${customer.consentSource})` : ''}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400">Thời điểm đồng ý / Hạn lưu trữ</dt>
+                    <dd className="mt-0.5 text-slate-700 dark:text-slate-300">
+                      {formatDateTime(customer.consentAt)} • Hết hạn: {formatDateTime(customer.retentionExpiresAt)}
+                    </dd>
                   </div>
                 </dl>
               </section>
@@ -413,6 +486,43 @@ export const CustomerDetailDrawer: React.FC<CustomerDetailDrawerProps> = ({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+              </section>
+
+              {/* 4. PII Access & Erasure Audit Trail */}
+              <section className="space-y-3 rounded-2xl border border-slate-200/80 p-4 dark:border-slate-800">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="h-3.5 w-3.5 text-cobalt-600" />
+                  Nhật ký truy cập & xử lý PII ({piiAuditLogs.length})
+                </h3>
+                {loadingPiiAudit && piiAuditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-400">Đang tải nhật ký kiểm toán PII...</p>
+                ) : piiAuditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-400">Chưa có bản ghi kiểm toán PII nào cho hồ sơ này.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {piiAuditLogs.slice(0, 10).map(entry => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                            {entry.action}
+                          </span>
+                          <span className="ml-2 text-slate-500">({entry.channel})</span>
+                          {entry.detail && (
+                            <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {entry.detail}
+                            </p>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {formatDateTime(entry.createdAt)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
               </section>

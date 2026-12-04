@@ -38,6 +38,10 @@ function makeCustomer(id: string, overrides: Partial<CustomerView> = {}): Custom
     messageCount: 5,
     lastMessagePreview: 'Cho tôi xin bảng giá gói 200 seats',
     lastInteractionAt: '2026-12-04T11:00:00Z',
+    consentGiven: true,
+    consentAt: '2026-12-04T10:00:00Z',
+    consentSource: 'EMBED_FORM',
+    retentionExpiresAt: '2027-12-04T10:00:00Z',
     createdAt: '2026-12-04T10:00:00Z',
     updatedAt: '2026-12-04T11:00:00Z',
     ...overrides,
@@ -105,6 +109,26 @@ function makeMockCustomerApi(): CustomerApi {
       }),
     ),
     deleteCustomer: vi.fn().mockResolvedValue(undefined),
+    purgeCustomer: vi.fn().mockImplementation(async (id: string) => ({
+      customerId: id,
+      purged: true,
+      purgedInteractions: 1,
+      auditLogId: 'audit-purge-99',
+      purgedAt: '2026-12-04T12:10:00Z',
+    })),
+    getCustomerPiiAudit: vi.fn().mockResolvedValue([
+      {
+        id: 'audit-view-1',
+        ownerId: 'u1',
+        actorUserId: 'u1',
+        customerId: 'cust-1',
+        action: 'VIEW_PROFILE',
+        channel: 'ADMIN_API',
+        detail: 'Viewed Customer 360 profile',
+        createdAt: '2026-12-04T11:05:00Z',
+      },
+    ]),
+    listWorkspacePiiAudit: vi.fn().mockResolvedValue([]),
     listIngestionKeys: vi.fn().mockResolvedValue([
       {
         id: 'key-1',
@@ -232,6 +256,10 @@ describe('CustomersWorkspaceView & Sidebar navigation', () => {
 
     expect(api.getCustomerDetail).toHaveBeenCalledWith('cust-1');
     expect(host.textContent).toContain('Thông tin Định danh & Liên hệ 360°');
+    expect(host.textContent).toContain('Đã đồng ý PDPA');
+    expect(host.textContent).toContain('Tuân thủ PDPA / Nghị định 13 & GDPR');
+    expect(host.textContent).toContain('Nhật ký truy cập & xử lý PII');
+    expect(host.textContent).toContain('VIEW_PROFILE');
     expect(host.textContent).toContain('crmTier');
     expect(host.textContent).toContain('Platinum');
     expect(host.textContent).toContain('Ưu tiên demo trong tuần này');
@@ -398,6 +426,47 @@ describe('FE/public/customer-embed.js & FE/public/widget.js security hardening',
     await vi.waitFor(() =>
       expect(shadow.querySelector('.notice.success')?.textContent).toContain('Đã ghi nhận thông tin thành công'),
     );
+  });
+
+  it('enforces PDPA consent checkbox when data-require-consent="true" and sends consentGiven + EMBED_FORM', async () => {
+    const updatedEmbedSource = readFileSync(resolve('public/customer-embed.js'), 'utf8');
+    const script = document.createElement('script');
+    script.dataset.embedKey = 'emb_pdpa_consent_test';
+    script.dataset.mode = 'capture';
+    script.dataset.apiBase = 'https://blueai.example.test';
+    script.dataset.requireConsent = 'true';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script);
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'c-pdpa' }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    new Function(updatedEmbedSource)();
+
+    const mount = document.querySelector<HTMLElement>('[data-blueai-customer-embed="emb_pdpa_consent_test"]')!;
+    const shadow = mount.shadowRoot!;
+    shadow.querySelector<HTMLInputElement>('input[name="fullName"]')!.value = 'Phạm Hồng Nhung';
+    shadow.querySelector<HTMLInputElement>('input[name="email"]')!.value = 'nhung.pham@pdpa.vn';
+
+    // Submit without checking consent -> blocked locally with PDPA notice
+    shadow.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(shadow.querySelector('.notice.error')?.textContent).toContain('PDPA');
+
+    // Check PDPA consent and submit -> sends consentGiven: true, consentSource: "EMBED_FORM"
+    const consentBox = shadow.querySelector<HTMLInputElement>('input[name="consentGiven"]')!;
+    consentBox.checked = true;
+    shadow.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [, init] = fetchMock.mock.calls[0];
+    expect(JSON.parse(init.body)).toMatchObject({
+      fullName: 'Phạm Hồng Nhung',
+      email: 'nhung.pham@pdpa.vn',
+      consentGiven: true,
+      consentSource: 'EMBED_FORM',
+    });
   });
 
   it('loads customer profile in profile mode with X-Embed-Viewer-Token header only and neutralizes untrusted XSS strings', async () => {

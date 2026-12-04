@@ -5,14 +5,17 @@ import com.blueai.model.auth.UserRole;
 import com.blueai.repository.auth.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +49,9 @@ class CustomerControllerIntegrationTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     private String tokenOwnerA;
     private String tokenOwnerB;
 
@@ -53,6 +59,24 @@ class CustomerControllerIntegrationTest {
     void setUp() throws Exception {
         tokenOwnerA = createAndLoginUser("cust-owner-a-" + UUID.randomUUID() + "@example.test", UserRole.ADMIN);
         tokenOwnerB = createAndLoginUser("cust-owner-b-" + UUID.randomUUID() + "@example.test", UserRole.USER);
+    }
+
+    @AfterEach
+    void cleanCustomerAndAuthChildTables() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
+    }
+
+    @AfterTransaction
+    void cleanCommittedLoginArtifacts() {
+        jdbcTemplate.update("DELETE FROM customer_pii_audit_logs");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
+        jdbcTemplate.update("DELETE FROM refresh_tokens");
     }
 
     @Test
@@ -211,6 +235,67 @@ class CustomerControllerIntegrationTest {
                         .header("Authorization", "Bearer " + tokenOwnerA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void enforcesPdpaConsentRetentionPiiAuditAndRightToErasurePurge() throws Exception {
+        String createdBody = mvc.perform(post("/api/v1/customers")
+                        .header("Authorization", "Bearer " + tokenOwnerA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "fullName", "Lê Thu Trang",
+                                "email", "trang.le@pdpa.vn",
+                                "phone", "0919888777",
+                                "sourceChannel", "CUSTOMER_EMBED",
+                                "consentGiven", true,
+                                "consentSource", "EMBED_FORM"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.consentGiven").value(true))
+                .andExpect(jsonPath("$.consentSource").value("EMBED_FORM"))
+                .andExpect(jsonPath("$.consentAt").isNotEmpty())
+                .andExpect(jsonPath("$.retentionExpiresAt").isNotEmpty())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String customerId = mapper.readTree(createdBody).path("id").asText();
+
+        mvc.perform(get("/api/v1/customers/" + customerId)
+                        .header("Authorization", "Bearer " + tokenOwnerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customer.consentGiven").value(true));
+
+        mvc.perform(get("/api/v1/customers/" + customerId + "/pii-audit")
+                        .header("Authorization", "Bearer " + tokenOwnerB))
+                .andExpect(status().isNotFound());
+
+        mvc.perform(get("/api/v1/customers/" + customerId + "/pii-audit")
+                        .header("Authorization", "Bearer " + tokenOwnerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("VIEW_PROFILE"));
+
+        mvc.perform(delete("/api/v1/customers/" + customerId + "/purge")
+                        .header("Authorization", "Bearer " + tokenOwnerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerId").value(customerId))
+                .andExpect(jsonPath("$.purged").value(true))
+                .andExpect(jsonPath("$.auditLogId").isNotEmpty());
+
+        mvc.perform(get("/api/v1/customers/" + customerId)
+                        .header("Authorization", "Bearer " + tokenOwnerA))
+                .andExpect(status().isNotFound());
+
+        String postPurgeAudit = mvc.perform(get("/api/v1/customers/" + customerId + "/pii-audit")
+                        .header("Authorization", "Bearer " + tokenOwnerA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("ERASURE_PURGE"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(postPurgeAudit)
+                .doesNotContain("trang.le@pdpa.vn")
+                .doesNotContain("0919888777");
     }
 
     private String createAndLoginUser(String email, UserRole role) throws Exception {

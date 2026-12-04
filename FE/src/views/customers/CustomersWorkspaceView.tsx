@@ -324,9 +324,17 @@ export const CustomersWorkspaceView: React.FC<CustomersWorkspaceViewProps> = ({ 
                         </td>
 
                         <td className="p-4">
-                          <Badge variant={statusMeta.badgeVariant} size="sm">
-                            {statusMeta.label}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={statusMeta.badgeVariant} size="sm">
+                              {statusMeta.label}
+                            </Badge>
+                            <Badge
+                              variant={customer.consentGiven ? 'confirmed' : 'outline'}
+                              size="sm"
+                            >
+                              {customer.consentGiven ? 'Đã đồng ý PDPA' : 'Chưa xác nhận PDPA'}
+                            </Badge>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -418,13 +426,17 @@ export const CustomersWorkspaceView: React.FC<CustomersWorkspaceViewProps> = ({ 
       {controller.selectedCustomerId && (
         <CustomerDetailDrawer
           detail={controller.selectedDetail}
+          piiAuditLogs={controller.selectedPiiAudit}
           loading={controller.loadingDetail}
+          loadingPiiAudit={controller.loadingPiiAudit}
           saving={controller.savingCustomer}
           deleting={controller.deletingCustomerId === controller.selectedCustomerId}
+          purging={controller.purgingCustomerId === controller.selectedCustomerId}
           onClose={() => void controller.selectCustomer(null)}
           onEdit={customer => setFormModalState({ open: true, customer })}
           onChangeStatus={controller.updateCustomerLeadStatus}
           onDelete={controller.deleteCustomer}
+          onPurge={controller.purgeCustomer}
         />
       )}
 

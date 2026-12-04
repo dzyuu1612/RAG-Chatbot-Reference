@@ -7,6 +7,7 @@ import type {
   CustomerDetailView,
   CustomerIngestionKeyView,
   CustomerLeadStatus,
+  CustomerPiiAuditLogView,
   CustomerStatsView,
   CustomerView,
   CustomerViewerTokenResponse,
@@ -67,9 +68,12 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<CustomerDetailView | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [selectedPiiAudit, setSelectedPiiAudit] = useState<CustomerPiiAuditLogView[]>([]);
+  const [loadingPiiAudit, setLoadingPiiAudit] = useState(false);
 
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [deletingCustomerId, setDeletingCustomerId] = useState<string | null>(null);
+  const [purgingCustomerId, setPurgingCustomerId] = useState<string | null>(null);
 
   const [keys, setKeys] = useState<CustomerIngestionKeyView[]>([]);
   const [loadingKeys, setLoadingKeys] = useState(true);
@@ -164,20 +168,28 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     setSelectedCustomerId(id);
     if (!id) {
       setSelectedDetail(null);
+      setSelectedPiiAudit([]);
       setLoadingDetail(false);
+      setLoadingPiiAudit(false);
       return;
     }
     setLoadingDetail(true);
+    setLoadingPiiAudit(true);
     try {
       const detail = await api.getCustomerDetail(id);
+      const auditLogs = typeof api.getCustomerPiiAudit === 'function'
+        ? await api.getCustomerPiiAudit(id).catch(() => [])
+        : [];
       if (!mountedRef.current || seq !== detailSeqRef.current) return;
       setSelectedDetail(detail);
+      setSelectedPiiAudit(auditLogs);
     } catch (err) {
       if (!mountedRef.current || seq !== detailSeqRef.current) return;
       notify(extractErrorMessage(err, 'Không thể tải hồ sơ 360° của khách hàng.'), 'warning');
     } finally {
       if (mountedRef.current && seq === detailSeqRef.current) {
         setLoadingDetail(false);
+        setLoadingPiiAudit(false);
       }
     }
   }, [api, notify]);
@@ -282,6 +294,30 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     }
   }, [api, fetchList, fetchStats, filters, notify, selectedCustomerId]);
 
+  const purgeCustomer = useCallback(async (id: string): Promise<boolean> => {
+    setPurgingCustomerId(id);
+    try {
+      await api.purgeCustomer(id);
+      if (!mountedRef.current) return true;
+      if (selectedCustomerId === id) {
+        setSelectedCustomerId(null);
+        setSelectedDetail(null);
+        setSelectedPiiAudit([]);
+      }
+      setCustomers(prev => prev.filter(item => item.id !== id));
+      notify('Đã xóa vĩnh viễn dữ liệu cá nhân theo quyền được lãng quên (PDPA/GDPR).', 'success');
+      await Promise.all([fetchList(filters), fetchStats()]);
+      return true;
+    } catch (err) {
+      if (mountedRef.current) {
+        notify(extractErrorMessage(err, 'Không thể thực hiện xóa dữ liệu PDPA/GDPR.'), 'warning');
+      }
+      return false;
+    } finally {
+      if (mountedRef.current) setPurgingCustomerId(null);
+    }
+  }, [api, fetchList, fetchStats, filters, notify, selectedCustomerId]);
+
   const createIngestionKey = useCallback(async (
     payload: CreateCustomerIngestionKeyRequest,
   ): Promise<CreateCustomerIngestionKeyResponse | null> => {
@@ -362,8 +398,11 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     selectedCustomerId,
     selectedDetail,
     loadingDetail,
+    selectedPiiAudit,
+    loadingPiiAudit,
     savingCustomer,
     deletingCustomerId,
+    purgingCustomerId,
     keys,
     loadingKeys,
     creatingKey,
@@ -382,6 +421,7 @@ export function useCustomerController(options: UseCustomerControllerOptions = {}
     updateCustomer,
     updateCustomerLeadStatus,
     deleteCustomer,
+    purgeCustomer,
     loadKeys,
     createIngestionKey,
     dismissCreatedKeyBanner,

@@ -62,7 +62,8 @@ class FlywayMigrationIntegrationTest {
             "bot_hubcore_configs",
             "customers",
             "customer_interactions",
-            "customer_ingestion_keys"
+            "customer_ingestion_keys",
+            "customer_pii_audit_logs"
     );
 
     @Autowired
@@ -73,7 +74,7 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void appliesFullMigrationChainAndLeavesExpectedSchemaForHibernateValidation() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("21");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("22");
         flyway.validate();
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             ProductSchemaAssertions.verify(connection);
@@ -154,7 +155,25 @@ class FlywayMigrationIntegrationTest {
                 "idx_customers_owner_updated",
                 "idx_customer_interactions_customer_created",
                 "idx_customer_ingestion_keys_owner",
-                "idx_ai_token_ops_status_expires"
+                "idx_ai_token_ops_status_expires",
+                "idx_customers_retention_expires",
+                "idx_customer_pii_audit_owner_created",
+                "idx_customer_pii_audit_customer_created"
+        );
+
+        Set<String> customerPdpaColumns = jdbcTemplate.queryForList(
+                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                                + "WHERE LOWER(TABLE_SCHEMA) = 'public' "
+                                + "AND LOWER(TABLE_NAME) = 'customers'",
+                        String.class)
+                .stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        assertThat(customerPdpaColumns).contains(
+                "consent_given",
+                "consent_at",
+                "consent_source",
+                "retention_expires_at"
         );
     }
 }
