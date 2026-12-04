@@ -90,6 +90,41 @@ describe('chat request errors', () => {
     expect(th401.content).not.toMatch(/private|internal\.example|API_KEY/);
   });
 
+  it.each([
+    ['fr-FR', 'RAG_RATE_LIMITED', 23, /23 secondes/],
+    ['fr-FR', 'WIDGET_RATE_LIMITED', 23, /23 secondes/],
+    ['ru-RU', 'RAG_RATE_LIMITED', 23, /через 23 сек\./],
+    ['ru-RU', 'WIDGET_RATE_LIMITED', 23, /через 23 сек\./],
+    ['th-TH', 'RAG_RATE_LIMITED', 23, /23 วินาที/],
+    ['th-TH', 'WIDGET_RATE_LIMITED', 23, /23 วินาที/],
+    ['vi', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['en', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['zh-CN', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['ko-KR', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['ja-JP', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['vi', 'WIDGET_RATE_LIMITED', 23, /23 giây/],
+  ] as const)('preserves HTTP 429 code and Retry-After seconds for %s (%s)', (contentLanguage, code, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, 429, code, retryAfter, contentLanguage));
+    expect(message.error).toEqual({ category: 'quota', code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+  });
+
+  it.each(['vi', 'en', 'zh-CN', 'ko-KR', 'ja-JP'] as const)('preserves existing shared error-handling fallback across %s', (contentLanguage) => {
+    const languageErr = chatErrorToMessage(new BlueAiApiError(upstream, 502, 'LLM_RESPONSE_LANGUAGE_MISMATCH', undefined, contentLanguage));
+    const access401 = chatErrorToMessage(new BlueAiApiError(upstream, 401, 'UNAUTHORIZED', undefined, contentLanguage));
+    const access403 = chatErrorToMessage(new BlueAiApiError(upstream, 403, 'FORBIDDEN', undefined, contentLanguage));
+    const serviceErr = chatErrorToMessage(new BlueAiApiError(upstream, 502, 'LLM_REQUEST_FAILED', undefined, contentLanguage));
+
+    expect(languageErr.error).toEqual({ category: 'language', code: 'LLM_RESPONSE_LANGUAGE_MISMATCH' });
+    expect(languageErr.content).toContain('Chưa thể tạo phản hồi đúng ngôn ngữ');
+    expect(access401.content).toContain('Phiên đăng nhập đã hết hạn');
+    expect(access403.content).toContain('Không thể truy cập hội thoại này');
+    expect(serviceErr.error).toEqual({ category: 'service', code: 'LLM_REQUEST_FAILED' });
+    expect(serviceErr.content).toContain('Dịch vụ tạm thời chưa thể trả lời');
+  });
+
   it('handles fetch rejection and unknown thrown values without exposing details', () => {
     expect(chatErrorToMessage(new TypeError(upstream)).error?.category).toBe('network');
     expect(chatErrorToMessage(upstream).error?.category).toBe('service');
