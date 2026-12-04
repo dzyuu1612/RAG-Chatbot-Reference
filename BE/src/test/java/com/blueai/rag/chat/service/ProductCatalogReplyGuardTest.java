@@ -190,4 +190,42 @@ class ProductCatalogReplyGuardTest {
                 GroundedReplyComposer.Reply.answered("Thử gói FAKE-999 giá 150,000 VND nhé."), g, VI);
         assertThat(fakeDash.text()).contains("BLU-ESIM-JP-7D").doesNotContain("FAKE-999");
     }
+
+    @Test
+    void allowsVerifiedSkusContainingInternalSpacesWhileRejectingMutatedVariants() {
+        String southKoreaSku = "BLU-ESIM-04-SOUTH -7D-3072-5A665956";
+        var f1 = fact(southKoreaSku, "69000", "VND", "SANDBOX");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        String naturalEnglish = "Recommended plan — SKU: BLU-ESIM-04-SOUTH -7D-3072-5A665956 costs 69 000 VND (SANDBOX).";
+        assertThat(ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(naturalEnglish), g, EN).text())
+                .isEqualTo(naturalEnglish);
+
+        String naturalRussian = "Рекомендуемый тариф — SKU: BLU-ESIM-04-SOUTH -7D-3072-5A665956 стоит 69 000 VND (SANDBOX).";
+        assertThat(ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(naturalRussian), g, new ReplyLanguagePolicy.State("ru-RU", true)).text())
+                .isEqualTo(naturalRussian);
+
+        var mutated = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("SKU: BLU-ESIM-04-SOUTH -7D-3072-FAKE9999 costs 69 000 VND (SANDBOX)."),
+                g, EN);
+        assertThat(mutated.text()).contains(southKoreaSku).doesNotContain("FAKE9999");
+
+        var truncatedPrefix = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("SKU: BLU-ESIM-04-SOUTH costs 69 000 VND (SANDBOX)."),
+                g, EN);
+        assertThat(truncatedPrefix.text()).contains(southKoreaSku);
+
+        var extendedSuffix = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("SKU: BLU-ESIM-04-SOUTH -7D-3072-5A665956X costs 69 000 VND (SANDBOX)."),
+                g, EN);
+        assertThat(extendedSuffix.text()).contains(southKoreaSku).doesNotContain("5A665956X");
+
+        Set<String> allowed = Set.of(southKoreaSku);
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Plan BLU-ESIM-04-SOUTH -7D-3072-5A665956 for Korea (SANDBOX)", allowed)).isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Plan BLU-ESIM-04-SOUTH -7D-3072-FAKE9999 for Korea (SANDBOX)", allowed)).isTrue();
+    }
 }

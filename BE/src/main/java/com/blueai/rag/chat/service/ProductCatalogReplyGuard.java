@@ -6,7 +6,9 @@ import com.blueai.product.ProductFacts;
 import com.blueai.rag.conversation.model.AnswerStatus;
 
 import java.math.BigDecimal;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -29,7 +31,7 @@ public final class ProductCatalogReplyGuard {
     private static final Pattern HYPHENATED_PRODUCT_CODE = Pattern.compile(
             "(?<![A-Za-z0-9_-])(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+(?![A-Za-z0-9_-])");
     private static final Pattern DATA_OR_NETWORK_RANGE = Pattern.compile(
-            "^\\d+(?:KB|MB|GB|TB|G)-\\d+(?:KB|MB|GB|TB|G)?$");
+            "^\\d+(?:KB|MB|GB|TB|KO|MO|GO|TO|G)-\\d+(?:KB|MB|GB|TB|KO|MO|GO|TO|G)?$");
 
     private ProductCatalogReplyGuard() { }
 
@@ -96,27 +98,8 @@ public final class ProductCatalogReplyGuard {
         if (allowedSkus == null || allowedSkus.isEmpty()) {
             return BLU_ESIM_SKU.matcher(text).find() || EXPLICIT_SKU_PREFIX.matcher(text).find();
         }
-        Set<String> normalized = new LinkedHashSet<>();
-        for (String sku : allowedSkus) {
-            if (sku != null && !sku.isBlank()) {
-                normalized.add(sku.trim().toUpperCase(Locale.ROOT));
-            }
-        }
-        Matcher bluMatcher = BLU_ESIM_SKU.matcher(text);
-        while (bluMatcher.find()) {
-            if (!normalized.contains(bluMatcher.group().toUpperCase(Locale.ROOT))) {
-                return true;
-            }
-        }
-        Matcher prefixMatcher = EXPLICIT_SKU_PREFIX.matcher(text);
-        while (prefixMatcher.find()) {
-            String token = prefixMatcher.group(1) != null ? prefixMatcher.group(1)
-                    : (prefixMatcher.group(2) != null ? prefixMatcher.group(2) : prefixMatcher.group(3));
-            if (token != null && !normalized.contains(token.toUpperCase(Locale.ROOT))) {
-                return true;
-            }
-        }
-        return false;
+        String masked = maskAllowedSkus(text, allowedSkus);
+        return BLU_ESIM_SKU.matcher(masked).find() || EXPLICIT_SKU_PREFIX.matcher(masked).find();
     }
 
     private static boolean containsAnySkuToken(String text) {
@@ -135,21 +118,29 @@ public final class ProductCatalogReplyGuard {
     }
 
     private static boolean hasUnauthorizedSku(String text, Set<String> allowedSkus) {
-        Matcher bluMatcher = BLU_ESIM_SKU.matcher(text);
-        while (bluMatcher.find()) {
-            if (!allowedSkus.contains(bluMatcher.group().toUpperCase(Locale.ROOT))) {
-                return true;
-            }
+        String masked = maskAllowedSkus(text, allowedSkus);
+        return BLU_ESIM_SKU.matcher(masked).find()
+                || EXPLICIT_SKU_PREFIX.matcher(masked).find()
+                || hasUnauthorizedHyphenatedCode(masked, Set.of());
+    }
+
+    private static String maskAllowedSkus(String text, Set<String> allowedSkus) {
+        if (text == null || text.isEmpty() || allowedSkus == null || allowedSkus.isEmpty()) {
+            return text;
         }
-        Matcher prefixMatcher = EXPLICIT_SKU_PREFIX.matcher(text);
-        while (prefixMatcher.find()) {
-            String token = prefixMatcher.group(1) != null ? prefixMatcher.group(1)
-                    : (prefixMatcher.group(2) != null ? prefixMatcher.group(2) : prefixMatcher.group(3));
-            if (token != null && !allowedSkus.contains(token.toUpperCase(Locale.ROOT))) {
-                return true;
-            }
+        List<String> sortedSkus = allowedSkus.stream()
+                .filter(sku -> sku != null && !sku.isBlank())
+                .map(sku -> sku.trim().toUpperCase(Locale.ROOT))
+                .distinct()
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .toList();
+        String masked = text;
+        for (String sku : sortedSkus) {
+            Pattern exactSku = Pattern.compile(
+                    "(?i)(?<![A-Za-z0-9_-])" + Pattern.quote(sku) + "(?![A-Za-z0-9_-])");
+            masked = exactSku.matcher(masked).replaceAll(";");
         }
-        return hasUnauthorizedHyphenatedCode(text, allowedSkus);
+        return masked;
     }
 
     private static boolean hasUnauthorizedHyphenatedCode(String text, Set<String> allowedSkus) {
