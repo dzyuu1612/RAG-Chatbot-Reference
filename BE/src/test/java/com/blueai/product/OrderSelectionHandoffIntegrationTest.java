@@ -1136,4 +1136,75 @@ class OrderSelectionHandoffIntegrationTest {
             if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
         }
     }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void traditionalChineseMultiTurnFlowsAcrossWebChatPreviewAndPublicWidget() throws Exception {
+        String flag = "blueai.chat.traditional-chinese-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("JP-TW-01", "JP", 7, 3, "86000"),
+                    plan("JP-TW-02", "JP", 7, 10, "150000"),
+                    plan("JP-TW-TWD", "JP", 7, 5, "500", "TWD"),
+                    plan("JP-TW-HKD", "JP", 7, 5, "200", "HKD"),
+                    plan("TW-LOCAL-01", "TW", 7, 3, "60000")
+            ));
+            catalog.sync();
+            clearInvocations(upstream);
+
+            var bot = botWithoutCheckoutNode();
+            String address = "127.20.1.51";
+            var session = runtime.createSession(bot.bot().publicKey(), address);
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "zh-TW multi-turn flow"));
+
+            expectKbRetrievalSuccess(3);
+            when(completion.complete(anyList())).thenAnswer(invocation -> {
+                List<LlmChatMessage> messages = invocation.getArgument(0);
+                assertThat(messages.getFirst().content()).contains("Traditional Chinese (zh-TW)");
+                return "您已選擇 JP-TW-02，價格為 150,000 VND。以上為 SANDBOX 測試資料，並非已核實的正式報價。";
+            });
+
+            var previewOffers = studio.preview(owner.getId(), bot.bot().id(),
+                    new PreviewRequest("我是台灣人，想找日本 7 天 eSIM 方案，預算 20 萬越南盾", null));
+            var chatOffers = chat.ask(owner.getId(), conversation.getId(),
+                    new AskQuestionRequest("我是台灣人，想找日本 7 天 eSIM 方案，預算 20 萬越南盾"));
+            var widgetOffers = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(),
+                            "我是台灣人，想找日本 7 天 eSIM 方案，預算 20 萬越南盾"),
+                    address);
+
+            for (String text : List.of(previewOffers.message(), chatOffers.assistantMessage().content(), widgetOffers.result().message())) {
+                assertThat(text).contains("已同步目錄中的方案", "JP-TW-01", "JP-TW-02", "以上為 SANDBOX 測試資料，並非已核實的正式報價。")
+                        .doesNotContain("TW-LOCAL-01", "JP-TW-TWD");
+            }
+
+            String choose = "我要第二個方案";
+            var previewOrder = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(choose, previewOffers.context()));
+            var chatOrder = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(choose));
+            var widgetOrder = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), choose), address);
+
+            for (String text : List.of(previewOrder.message(), chatOrder.assistantMessage().content(), widgetOrder.result().message())) {
+                assertThat(text).contains("JP-TW-02", "150,000 VND", "SANDBOX");
+            }
+            assertThat(previewOrder.context().replyLanguage()).isEqualTo("zh-TW");
+            assertThat(previewOrder.context().productState().selectedSku()).isEqualTo("JP-TW-02");
+            assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("JP-TW-02");
+            assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("JP-TW-02");
+
+            var twdPreview = studio.preview(owner.getId(), bot.bot().id(),
+                    new PreviewRequest("去日本 7 天 eSIM 方案，預算 NT$ 500", null));
+            assertThat(twdPreview.message()).contains("JP-TW-TWD", "500 TWD").doesNotContain("JP-TW-HKD");
+
+            var hkdPreview = studio.preview(owner.getId(), bot.bot().id(),
+                    new PreviewRequest("去日本 7 天 eSIM 方案，預算 HK$ 200", null));
+            assertThat(hkdPreview.message()).contains("JP-TW-HKD", "200 HKD").doesNotContain("JP-TW-TWD");
+
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
+    }
 }

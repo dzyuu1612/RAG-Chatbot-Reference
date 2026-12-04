@@ -105,6 +105,21 @@ class ProductCatalogToolAgentTest {
                 .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
         assertThat(agent.resolve("Please answer in English", List.of(), false, null).outcome())
                 .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        String flag = "blueai.chat.traditional-chinese-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            assertThat(agent.resolve("早安", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            assertThat(agent.resolve("哈囉", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            assertThat(agent.resolve("請用繁體中文回答", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            assertThat(agent.resolve("繁體中文", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
 
         verifyNoInteractions(completionClient);
     }
@@ -378,6 +393,7 @@ class ProductCatalogToolAgentTest {
     }
 
     @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
     void sandboxNoticeIsLocalized() {
         assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("en", true)))
                 .contains("SANDBOX");
@@ -385,6 +401,17 @@ class ProductCatalogToolAgentTest {
                 .contains("SANDBOX");
         assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("ja-JP", true)))
                 .contains("SANDBOX");
+        String flag = "blueai.chat.traditional-chinese-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("zh-TW", true)))
+                    .isEqualTo("以上為 SANDBOX 測試資料，並非已核實的正式報價。");
+            assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("zh-HK", true)))
+                    .isEqualTo("以上為 SANDBOX 測試資料，並非已核實的正式報價。");
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
     }
 
     @Test
@@ -569,7 +596,9 @@ class ProductCatalogToolAgentTest {
         void searchForLlmToolAcceptsThbAndRubBudgets() {
             syncPlans(
                     plan("TH-1", "TH", "Asia", 7, "3072", 1, "350", "THB"),
-                    plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB")
+                    plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB"),
+                    plan("TW-1", "TW", "Asia", 7, "3072", 1, "500", "TWD"),
+                    plan("HK-1", "HK", "Asia", 7, "3072", 1, "200", "HKD")
             );
             assertThat(realCatalog.searchForLlmTool(Set.of("TH"), null, null, 7,
                     new ProductCatalogService.Budget(new BigDecimal("400"), "THB"), null, null,
@@ -579,6 +608,14 @@ class ProductCatalogToolAgentTest {
                     new ProductCatalogService.Budget(new BigDecimal("1000"), "RUB"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
                     .extracting(ProductFacts::sku).containsExactly("RU-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("TW"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("500"), "TWD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("TW-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("HK"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("200"), "HKD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("HK-1");
         }
     }
 }
