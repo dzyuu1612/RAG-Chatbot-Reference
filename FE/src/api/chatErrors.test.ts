@@ -54,6 +54,77 @@ describe('chat request errors', () => {
     expect(message.error).toEqual({ category: 'quota', code: 'RAG_RATE_LIMITED' });
   });
 
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /français/i],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /trop long/i],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /limite de messages/i],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /quota d’utilisation/i],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 secondes/],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /patienter/i],
+    ['API_UNREACHABLE', 0, 'network', undefined, /Connexion impossible/i],
+    ['UNAUTHORIZED', 401, 'access', undefined, /session a expiré/i],
+    ['FORBIDDEN', 403, 'access', undefined, /autre conversation/i],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /temporairement indisponible/i],
+  ] as const)('localizes French %s (%i) without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'fr-FR'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
+  it('distinguishes 401 session expiry from 403/404 access errors in Russian and Thai', () => {
+    const ru401 = chatErrorToMessage(new BlueAiApiError(upstream, 401, 'UNAUTHORIZED', undefined, 'ru-RU'));
+    const ru403 = chatErrorToMessage(new BlueAiApiError(upstream, 403, 'FORBIDDEN', undefined, 'ru-RU'));
+    expect(ru401.content).not.toBe(ru403.content);
+    expect(ru401.content).toContain('Сеанс истёк');
+    expect(ru403.content).not.toContain('Сеанс истёк');
+    expect(ru401.content).not.toMatch(/private|internal\.example|API_KEY/);
+
+    const th401 = chatErrorToMessage(new BlueAiApiError(upstream, 401, 'UNAUTHORIZED', undefined, 'th-TH'));
+    const th404 = chatErrorToMessage(new BlueAiApiError(upstream, 404, 'CONVERSATION_NOT_FOUND', undefined, 'th-TH'));
+    expect(th401.content).not.toBe(th404.content);
+    expect(th401.content).toContain('เซสชันหมดอายุ');
+    expect(th404.content).not.toContain('เซสชันหมดอายุ');
+    expect(th401.content).not.toMatch(/private|internal\.example|API_KEY/);
+  });
+
+  it.each([
+    ['fr-FR', 'RAG_RATE_LIMITED', 23, /23 secondes/],
+    ['fr-FR', 'WIDGET_RATE_LIMITED', 23, /23 secondes/],
+    ['ru-RU', 'RAG_RATE_LIMITED', 23, /через 23 сек\./],
+    ['ru-RU', 'WIDGET_RATE_LIMITED', 23, /через 23 сек\./],
+    ['th-TH', 'RAG_RATE_LIMITED', 23, /23 วินาที/],
+    ['th-TH', 'WIDGET_RATE_LIMITED', 23, /23 วินาที/],
+    ['vi', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['en', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['zh-CN', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['ko-KR', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['ja-JP', 'RAG_RATE_LIMITED', 23, /23 giây/],
+    ['vi', 'WIDGET_RATE_LIMITED', 23, /23 giây/],
+  ] as const)('preserves HTTP 429 code and Retry-After seconds for %s (%s)', (contentLanguage, code, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, 429, code, retryAfter, contentLanguage));
+    expect(message.error).toEqual({ category: 'quota', code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+  });
+
+  it.each(['vi', 'en', 'zh-CN', 'ko-KR', 'ja-JP'] as const)('preserves existing shared error-handling fallback across %s', (contentLanguage) => {
+    const languageErr = chatErrorToMessage(new BlueAiApiError(upstream, 502, 'LLM_RESPONSE_LANGUAGE_MISMATCH', undefined, contentLanguage));
+    const access401 = chatErrorToMessage(new BlueAiApiError(upstream, 401, 'UNAUTHORIZED', undefined, contentLanguage));
+    const access403 = chatErrorToMessage(new BlueAiApiError(upstream, 403, 'FORBIDDEN', undefined, contentLanguage));
+    const serviceErr = chatErrorToMessage(new BlueAiApiError(upstream, 502, 'LLM_REQUEST_FAILED', undefined, contentLanguage));
+
+    expect(languageErr.error).toEqual({ category: 'language', code: 'LLM_RESPONSE_LANGUAGE_MISMATCH' });
+    expect(languageErr.content).toContain('Chưa thể tạo phản hồi đúng ngôn ngữ');
+    expect(access401.content).toContain('Phiên đăng nhập đã hết hạn');
+    expect(access403.content).toContain('Không thể truy cập hội thoại này');
+    expect(serviceErr.error).toEqual({ category: 'service', code: 'LLM_REQUEST_FAILED' });
+    expect(serviceErr.content).toContain('Dịch vụ tạm thời chưa thể trả lời');
+  });
+
   it('handles fetch rejection and unknown thrown values without exposing details', () => {
     expect(chatErrorToMessage(new TypeError(upstream)).error?.category).toBe('network');
     expect(chatErrorToMessage(upstream).error?.category).toBe('service');

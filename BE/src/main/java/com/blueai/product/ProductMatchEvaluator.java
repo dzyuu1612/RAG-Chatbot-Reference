@@ -48,7 +48,7 @@ final class ProductMatchEvaluator {
         if (requirements == null) requirements = ProductSalesRequirements.empty();
         List<String> previousDisplayed = query.continuation() == null ? List.of() : query.continuation().displayedSkus();
         boolean strictPriceSelection = query.priceChoice() != null
-                || query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE;
+                || (query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE && !previousDisplayed.isEmpty());
         if (strictPriceSelection && (previousDisplayed.isEmpty()
                 || !query.continuation().displayedQuoteSignatures().keySet().containsAll(previousDisplayed))) {
             return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), Set.of(ProductAdvisor.Detail.SELECTION), query.info());
@@ -129,7 +129,8 @@ final class ProductMatchEvaluator {
             if (winner.isPresent()) {
                 verified = List.of(winner.get());
             } else if (verified.size() > 1 && query.details().contains(ProductAdvisor.Detail.ORDER_SELECTION)) {
-                ProductAdvisor.Detail missingDetail = query.selectionPreference() == ProductSelection.Preference.CHEAPEST
+                ProductAdvisor.Detail missingDetail = (query.selectionPreference() == ProductSelection.Preference.CHEAPEST
+                        || query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE)
                         && distinctCurrencies(verified).size() > 1
                         ? ProductAdvisor.Detail.BUDGET_CURRENCY
                         : ProductAdvisor.Detail.SELECTION;
@@ -314,9 +315,12 @@ final class ProductMatchEvaluator {
         }
         List<ProductFacts> matching = verified;
         if (query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE) {
-            if (distinctCurrencies(verified).size() != 1) return List.of();
-            BigDecimal max = verified.stream().map(ProductFacts::sellingPrice).max(BigDecimal::compareTo).orElseThrow();
-            matching = verified.stream().filter(fact -> fact.sellingPrice().compareTo(max) == 0).toList();
+            List<ProductFacts> priced = verified.stream()
+                    .filter(fact -> fact.sellingPrice() != null && fact.currencyCode() != null)
+                    .toList();
+            if (priced.isEmpty() || distinctCurrencies(priced).size() != 1) return List.of();
+            BigDecimal max = priced.stream().map(ProductFacts::sellingPrice).max(BigDecimal::compareTo).orElseThrow();
+            matching = priced.stream().filter(fact -> fact.sellingPrice().compareTo(max) == 0).toList();
         }
         if (query.priceChoice() != null) matching = matching.stream().filter(query.priceChoice()::matches).toList();
         if (query.sku() != null) matching = matching.stream().filter(fact -> fact.sku().equalsIgnoreCase(query.sku())).toList();
@@ -348,6 +352,16 @@ final class ProductMatchEvaluator {
                 if (priceCmp != 0) return priceCmp;
                 return a.sku().compareTo(b.sku());
             });
+        }
+        if (preference == ProductSelection.Preference.HIGHEST_PRICE) {
+            List<ProductFacts> priced = verified.stream()
+                    .filter(f -> f.sellingPrice() != null && f.currencyCode() != null)
+                    .toList();
+            if (priced.isEmpty() || distinctCurrencies(priced).size() != 1) return Optional.empty();
+            return priced.stream().min(Comparator
+                    .comparing(ProductFacts::sellingPrice, Comparator.reverseOrder())
+                    .thenComparing(ProductMatchEvaluator::compareDataDescending)
+                    .thenComparing(ProductFacts::sku));
         }
         return Optional.empty();
     }

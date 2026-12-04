@@ -31,13 +31,16 @@ final class ProductSelection {
             "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+дорог(?:ой|ая|ое|ую)(?!\\p{L})|самая\\h+высокая\\h+цена");
     private static final Pattern RUSSIAN_CHEAPEST = Pattern.compile(
             "(?<!\\p{L})сам(?:ый|ая|ое|ую)\\h+д[её]ш[её]в(?:ый|ая|ое|ую)(?!\\p{L})|самая\\h+низкая\\h+цена");
+    private static final Pattern RUSSIAN_HIGHEST_DATA = Pattern.compile(
+            "(?<!\\p{L})(?:больше всего|максимум|самый большой объ[её]м|наибольший объ[её]м|с самым большим (?:объ[её]мом|трафиком|количеством))\\s*(?:данных|трафика|гигабайт(?:ов)?|гб|интернета)?(?!\\p{L})"
+            + "|(?<!\\p{L})максимальн(?:ый|ым|ого)\\s*(?:трафик|объ[её]м(?:ом)?(?:\\s*(?:данных|трафика))?)(?!\\p{L})");
     private static final String RUSSIAN_ORDINAL_WORD =
-            "перв(?:ый|ая|ую)|втор(?:ой|ая|ую)|трет(?:ий|ья|ью)|четв[её]рт(?:ый|ая|ую)|пят(?:ый|ая|ую)|шест(?:ой|ая|ую)";
-    private static final String RUSSIAN_PLAN_WORD = "пакет|вариант|тариф|опци[яю]|e-?sim";
+            "перв(?:ый|ая|ое|ую)|втор(?:ой|ая|ое|ую)|трет(?:ий|ья|ье|ью)|четв[её]рт(?:ый|ая|ое|ую)|пят(?:ый|ая|ое|ую)|шест(?:ой|ая|ое|ую)";
+    private static final String RUSSIAN_PLAN_WORD = "пакет|вариант|тариф|опци[яю]|предложени[ея]|e-?sim";
     private static final Pattern RUSSIAN_ORDINAL = Pattern.compile(
             "(?<!\\p{L})(" + RUSSIAN_ORDINAL_WORD + ")(?=\\h*[,.!?;]|\\h*$"
                     + "|\\h+(?:" + RUSSIAN_PLAN_WORD + "|из\\h+списка|за)(?!\\p{L}))"
-                    + "|(?:пакет|вариант|тариф)\\h*(?:no|№|номер)\\h*([1-6])(?!\\d)");
+                    + "|(?:пакет|вариант|тариф|опци[яю])\\h*(?:(?:no|№|номер|#)\\h*)?([1-6])(?!\\d|\\h*(?:дн|день|недел|месяц|гб|мб|тб|gb|mb|tb|vnd|usd|eur|gbp|cny|jpy|krw|руб|долл|евро|донг))");
     private static final Pattern RUSSIAN_UNCONFIRMED_CHOICE = Pattern.compile(
             "[?？]|(?<!\\p{L})(?:не|если|или|либо|и\\h+(?:" + RUSSIAN_ORDINAL_WORD + "))(?!\\p{L})");
     private static final Pattern RUSSIAN_POLITE_OPTION = Pattern.compile(
@@ -53,13 +56,15 @@ final class ProductSelection {
             +"|re\\s+nhat|gia\\s+(?:thap|re)\\s+nhat|it\\s+tien\\s+nhat"
             +"|最便宜|价格最低|價格最低|价钱最低|價錢最低"
             +"|제일\\s*싼|가장\\s*(?:저렴|싼)|최저가"
-            + "|一番安[いく]|最も安[いく]|最安|\\b(?:le moins cher|la moins chere|prix le plus bas)\\b");
+            +"|一番安[いく]|最も安[いく]|最安|\\b(?:le moins cher|la moins chere|prix le plus bas)\\b"
+            +"|ถูกที่สุด|ถูกสุด|ราคาถูกที่สุด|ราคาต่ำที่สุด|ราคาต่ำสุด|ประหยัดที่สุด");
     private static final Pattern HIGHEST_DATA_PREFERENCE=Pattern.compile(
             "\\b(?:highest\\s+data|most\\s+data|largest\\s+data|biggest\\s+data|max(?:imum)?\\s+data)\\b"
             +"|nhieu\\s+(?:data|du\\s+lieu|dung\\s+luong)\\s+nhat|(?:data|du\\s+lieu|dung\\s+luong)\\s+(?:nhieu|lon|cao)\\s+nhat"
             +"|流量最多|流量最大|数据最多|數據最多"
             +"|데이터(?:가|이)?\\s*(?:제일|가장)\\s*많|가장\\s*많은\\s*데이터|최대\\s*데이터"
-            +"|データ(?:が|の)?\\s*一番多|最大データ|\\b(?:le plus de donnees|le plus de data|la plus grande quantite de donnees)\\b|容量(?:が|の)?\\s*一番多");
+            +"|データ(?:が|の)?\\s*一番多|最大データ|\\b(?:le plus de donnees|le plus de data|la plus grande quantite de donnees)\\b|容量(?:が|の)?\\s*一番多"
+            +"|(?:เน็ต|ดาต้า|อินเทอร์เน็ต|ข้อมูล)(?:เยอะ|มาก|สูง)ที่สุด|(?:ได้)?(?:เน็ต|ดาต้า|ข้อมูล)เยอะสุด|ปริมาณข้อมูลมากที่สุด");
     private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
             "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
             +"|\\b(?:this|that)\\s+(?:one|plan|package|option|esim)\\b"
@@ -79,8 +84,11 @@ final class ProductSelection {
             +"|가격이\\s*얼마|가격은\\s*얼마|얼마인가요|얼마예요|얼마에요|가격\\s*알려|상세\\s*정보|자세히|어떤\\s*(?:요금제|상품)|뭐가\\s*(?:제일|가장)|비교"
             +"|\\b(?:combien coute|quel est le prix|comparer|prix de ce forfait)\\b|価格を教えて|いくらです|料金を教えて|値段を教えて|詳細を教えて|詳しく|どのプラン|どれが|比較|について教えて");
     private static final Pattern FRENCH_REFUSAL = Pattern.compile(
-            "\\bne\\s+(?:prends|prenez|choisis|choisissez|commande|commandez|confirme|confirmez|passe|passez)\\s+(?:pas|plus|jamais)\\b"
-                    + "|\\bn['’](?:achete|achetez)\\s+(?:pas|plus|jamais)\\b");
+            "\\bn(?:e\\s+(?:(?:le|la|les|m['’]|t['’]|vous|nous|en|y)\\s+|l['’])?|['’])"
+                    + "(?:prends|prenez|choisis|choisissez|commande|commandez|confirme|confirmez|passe|passez|achete|achetez|veux|voulez|souhaite|souhaitez|vais|allez)\\s+"
+                    + "(?:pas|plus|jamais|aucun(?:e)?|rien)\\b"
+                    + "|\\b(?:je|nous|on|vous)\\s+(?:(?:le|la|les|en)\\s+|l['’])?(?:prends|prenez|choisis|choisissez|commande|commandez|confirme|confirmez|veux|voulez|souhaite|souhaitez|achete|achetez)\\s+"
+                    + "(?:pas|plus|jamais|aucun(?:e)?|rien)\\b");
     private static final Pattern ORDER_SELECTION_VERB=Pattern.compile(
             "\\b(?:lay|chon|dat|mua|chot|cho\\s+(?:minh|toi|em|anh|chi))\\b"
             +"|\\b(?:take|choose|pick|select|buy|order|book|get|want|prefer|go\\s+with|confirm|would\\s+like|'d\\s+like)\\b"
@@ -89,13 +97,14 @@ final class ProductSelection {
             +"|\\b(?:prends|prendre|choisis|choisir|achete|acheter|commande|commander|confirme)\\b|くださ|頂|いただ|選び|選ん|選択|購入|買|注文|申し込|欲し|ほし|にしま|にする|がいい|でお願い");
 
     private static final Pattern BARE_ORDER_CLOSE=Pattern.compile(
-            "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|我要|我想|请|我|네|예|그럼|はい|じゃ|では)\\s*)*"
+            "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|我要|我想|请|我|네|예|그럼|はい|じゃ|では|да|хорошо|тогда|пожалуйста|я)\\s*)*"
             +"(?:chot(?:\\s+(?:don|luon|nha|nhe|di|a))?|dat\\s*(?:mua|hang|don)(?:\\s+luon)?|len\\s*don"
             +"|place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:the\\s+|my\\s+)?order|checkout"
             +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單"
             +"|주문할게(?:요)?|주문하겠(?:습니다|어요)?|주문할래(?:요)?|주문해\\s*주세(?:요)?|주문\\s*진행(?:할게요|해\\s*주세요)?"
-            +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます|je passe commande|je confirme la commande)"
-            +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|吧|了|요|ください|お願いします))*"
+            +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます|je passe commande|je confirme la commande"
+            +"|подтверждаю|оформляю|(?:подтвердить|оформить)\\s+заказ)"
+            +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|吧|了|요|ください|お願いします|пожалуйста|ครับ|ค่ะ|คะ|นะ))*"
             +"[!.,? ]*$");
 
     static boolean isBareOrderClose(String text) {
@@ -110,7 +119,8 @@ final class ProductSelection {
         if (russian && RUSSIAN_HIGHEST_PRICE.matcher(normalized).find()) return Preference.HIGHEST_PRICE;
         boolean cheapest = CHEAPEST_PREFERENCE.matcher(normalized).find()
                 || russian && RUSSIAN_CHEAPEST.matcher(normalized).find();
-        boolean highestData = HIGHEST_DATA_PREFERENCE.matcher(normalized).find();
+        boolean highestData = HIGHEST_DATA_PREFERENCE.matcher(normalized).find()
+                || russian && RUSSIAN_HIGHEST_DATA.matcher(normalized).find();
         if (cheapest && !highestData) return Preference.CHEAPEST;
         if (highestData && !cheapest) return Preference.HIGHEST_DATA;
         return Preference.NONE;
@@ -129,7 +139,8 @@ final class ProductSelection {
         var value = new ProductBudgetInput.State();
         value.apply(converted.find() ? converted.group(1) : price.group(1));
         var budget = value.value();
-        return budget == null ? new PriceChoice(null, null) : new PriceChoice(budget.amount(), budget.currencyCode());
+        if (budget != null) return new PriceChoice(budget.amount(), budget.currencyCode());
+        return (value.amount != null || value.currency != null) ? new PriceChoice(null, null) : null;
     }
 
     static String quoteSignature(ProductFacts fact) {
@@ -146,25 +157,31 @@ final class ProductSelection {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
         return ThaiSalesInput.thisPlan(text) || DEICTIC_THIS_PLAN.matcher(normalized).find()
-                || RussianSalesInput.enabled(normalized) && normalized.matches(".*(?<!\\p{L})(?:этот|тот) (?:пакет|тариф|вариант)(?!\\p{L}).*");
+                || RussianSalesInput.enabled(normalized) && normalized.matches(".*(?<!\\p{L})(?:(?:этот|тот)\\s+(?:пакет|тариф|вариант|план)|(?:эт[ау]|т[ау])\\s+(?:e-?sim|симк?[ау]|опци[яю])|это\\s+предложение)(?!\\p{L}).*");
     }
 
     static boolean isOrderSelection(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
         if (ThaiSalesInput.enabled(normalized)) {
-            return ThaiSalesInput.confirmedChoice(text) && !ProductQueryParser.isSupportQuery(normalized)
-                    && (ThaiSalesInput.bareOrder(text) || ThaiSalesInput.thisPlan(text) || ThaiSalesInput.ordinal(text) != null
-                        || ThaiSalesInput.priceChoice(text) != null || SKU_CODE.matcher(text).find());
+            if (ThaiSalesInput.confirmedChoice(text)) {
+                return !ProductQueryParser.isSupportQuery(normalized)
+                        && (ThaiSalesInput.bareOrder(text) || ThaiSalesInput.thisPlan(text) || ThaiSalesInput.ordinal(text) != null
+                            || ThaiSalesInput.priceChoice(text) != null || preference(text) != Preference.NONE
+                            || SKU_CODE.matcher(text).find());
+            }
+            if (ThaiSalesInput.hasChoiceVerb(text) || ThaiSalesInput.isUnconfirmed(text)) {
+                return false;
+            }
         }
         if (FRENCH_REFUSAL.matcher(normalized).find()) return false;
         if (RussianSalesInput.enabled(normalized)) {
             if (RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()
                     || ProductQueryParser.isSupportQuery(normalized)) return false;
             if (RUSSIAN_POLITE_OPTION.matcher(normalized).matches()) return true;
-            return RUSSIAN_CHOICE.matcher(normalized).find()
-                    && (priceChoice(text) != null || isDeicticThisPlan(text) || ordinal(text) != null
-                        || preference(text) != Preference.NONE || SKU_CODE.matcher(text).find());
+            return (RUSSIAN_CHOICE.matcher(normalized).find() || isBareOrderClose(text))
+                    && (isBareOrderClose(text) || priceChoice(text) != null || isDeicticThisPlan(text)
+                        || ordinal(text) != null || preference(text) != Preference.NONE || SKU_CODE.matcher(text).find());
         }
         if (EXPLICIT_CLOSE_VERB.matcher(normalized).find()) return true;
         if (PURE_PRICE_OR_INFO_QUESTION.matcher(normalized).find() || ProductQueryParser.isSupportQuery(normalized)) return false;
@@ -176,7 +193,10 @@ final class ProductSelection {
     }
 
     static Integer ordinal(String text) {
-        if (ThaiSalesInput.enabled(text)) return ThaiSalesInput.ordinal(text);
+        if (ThaiSalesInput.enabled(text)) {
+            Integer thai = ThaiSalesInput.ordinal(text);
+            if (thai != null) return thai;
+        }
         String normalized=ProductCatalogService.normalize(text);
         if(PLURAL_CHOICE.matcher(normalized).find())return null;
         if (RussianSalesInput.enabled(normalized)) {
@@ -184,12 +204,12 @@ final class ProductSelection {
             if (russian.find()) {
                 if (russian.group(2) != null) return Integer.valueOf(russian.group(2));
                 return switch (russian.group(1)) {
-                    case "первый", "первая", "первую" -> 1;
-                    case "второй", "вторая", "вторую" -> 2;
-                    case "третий", "третья", "третью" -> 3;
-                    case "пятый", "пятая", "пятую" -> 5;
-                    case "шестой", "шестая", "шестую" -> 6;
-                    default -> 4;
+                    case "первый", "первая", "первое", "первую" -> 1;
+                    case "второй", "вторая", "второе", "вторую" -> 2;
+                    case "третий", "третья", "третье", "третью" -> 3;
+                    case "четвертый", "четвертая", "четвертое", "четвертую", "четвёртый", "четвёртая", "четвёртое", "четвёртую" -> 4;
+                    case "пятый", "пятая", "пятое", "пятую" -> 5;
+                    default -> 6;
                 };
             }
         }
@@ -226,14 +246,15 @@ final class ProductSelection {
                 || normalized.contains("동기화된 상품 목록")
                 || normalized.contains("同期済みの商品一覧")
                 || normalized.contains("forfaits du catalogue synchronise")
-                || normalized.contains("пакеты из синхронизированного каталога")
+                || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("пакеты из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("แพ็กเกจจากแค็ตตาล็อกที่ซิงค์แล้ว");
         boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
                 || normalized.contains("ban da chon goi esim sau tu ban danh muc da dong bo")
                 || content.contains("已同步目录中的eSIM套餐")
                 || normalized.contains("동기화된 상품 목록에서 다음 esim 요금제를 선택하셨습니다")
                 || normalized.contains("同期済みの商品一覧から以下のesimプランを選択しました")
-                || normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога")
+                || normalized.contains("vous avez selectionne le forfait esim suivant dans le catalogue synchronise")
+                || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("คุณเลือกแพ็กเกจ esim ต่อไปนี้");
         if (!listHeader && !orderHeader) return List.of();
         var rows=LIST_ITEM.matcher(content);List<String> skus=new ArrayList<>();

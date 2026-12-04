@@ -76,4 +76,54 @@ class ThaiLanguageSupportTest {
         assertThat(answer.status()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
         assertThat(answer.text()).contains("กรุณาลอง");
     }
+
+    @Test
+    void handlesNullTextCompoundSlotsPoliteEndingsAndInlineClauseSwitches() {
+        assertThat(ThaiLanguage.text(null)).isEmpty();
+        for (String slot : List.of("2 อาทิตย์ค่ะ", "10 GBค่ะ", "500 MB ค่ะ", "สิบห้าวันค่ะ", "ยี่สิบเอ็ดวัน", "สามสิบเอ็ดวัน", "สองสามวัน")) {
+            assertThat(ThaiLanguage.isQuantitySlot(slot)).as("slot: %s", slot).isTrue();
+        }
+        var en = new ReplyLanguagePolicy.State("en", true);
+        for (String onlySwitch : List.of("ภาษาไทยค่ะ.", "ภาษาไทยนะคะ", "ตอบเป็นภาษาไทยนะครับ")) {
+            assertThat(ReplyLanguagePolicy.isThaiLanguageOnlyRequest(onlySwitch)).isTrue();
+            assertThat(ReplyLanguagePolicy.resolve(onlySwitch, en, List.of()))
+                    .isEqualTo(new ReplyLanguagePolicy.State("th-TH", true));
+        }
+        String inline = "ตอบเป็นภาษาไทยครับ มีแพ็กเกจไปญี่ปุ่นไหม";
+        assertThat(ReplyLanguagePolicy.isThaiLanguageOnlyRequest(inline)).isFalse();
+        assertThat(ReplyLanguagePolicy.resolve(inline, en, List.of()))
+                .isEqualTo(new ReplyLanguagePolicy.State("th-TH", true));
+        assertThat(ReplyLanguagePolicy.resolve("ไม่ต้องตอบเป็นภาษาไทย", en, List.of())).isEqualTo(en);
+    }
+
+    @Test
+    void enforcesOutputAssessmentPreservesQuantitiesAndSupportsThaiSnapshotFallback() {
+        var thai = new ReplyLanguagePolicy.State("th-TH", true);
+        var completion = mock(RagCompletionClient.class);
+        var replies = new BilingualReplyService(completion, new ObjectMapper());
+
+        String source = "Gói có 10 GB trong 7 ngày, 24 giờ, 2 tuần, 3 tháng, giá 500 THB (500 ฿).";
+        String mixedProse = "กรุณาตรวจสอบ 10 GB 7 วัน 24 ชั่วโมง 2 สัปดาห์ 3 เดือน 500 THB (500 ฿). Please enable Data Roaming in Settings.";
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + mixedProse + "\"}");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> replies.localize(source, thai))
+                .isInstanceOf(com.blueai.auth.exception.ApiException.class);
+
+        String validThai = "แพ็กเกจมี 10 GB ใช้ได้ 7 วัน 24 ชั่วโมง 2 อาทิตย์ และ 3 เดือน ราคา 500 THB (500 ฿)";
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + validThai + "\"}");
+        assertThat(replies.localize(source, thai)).isEqualTo(validThai);
+
+        // "7 วันที่ญี่ปุ่น" contains "วันที่" and must not trigger a 7-day quantity mismatch against a date-only sentence.
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"กำหนดการ 7 วันที่ญี่ปุ่นพร้อมแพ็กเกจ 10 GBค่ะ\"}");
+        assertThat(replies.localize("Lịch trình ngày 7 tại Nhật Bản với gói 10 GB.", thai))
+                .isEqualTo("กำหนดการ 7 วันที่ญี่ปุ่นพร้อมแพ็กเกจ 10 GBค่ะ");
+
+        var node = new com.blueai.studio.dto.BotStudioDtos.DialogNodeInput(
+                "welcome", com.blueai.studio.model.DialogNodeType.WELCOME, null, null, null, null, null,
+                "Xin chào", null, com.blueai.studio.model.DialogNextStep.WAIT_FOR_REPLY, null, null, 0,
+                com.blueai.studio.model.DialogContextReusePolicy.NONE, null, null, null,
+                java.util.Map.of("th", new com.blueai.studio.dto.BotStudioDtos.DialogReplyInput("สวัสดีค่ะ", null, null)));
+        var snapshot = new com.blueai.studio.service.BotSnapshot(
+                1, "bot", "owner", "Bot", "", 1, "vi", "Asia/Ho_Chi_Minh", false, "", null, List.of(), List.of(), List.of(node));
+        assertThat(replies.dialogSnapshot(snapshot, thai).dialogNodes().getFirst().responseText()).isEqualTo("สวัสดีค่ะ");
+    }
 }

@@ -3,6 +3,8 @@ package com.blueai.auth.exception;
 import com.blueai.rag.chat.service.BilingualReplyService;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -14,6 +16,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class GlobalExceptionHandlerTest {
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
@@ -118,6 +121,72 @@ class GlobalExceptionHandlerTest {
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(response.getHeaders()).doesNotContainKey(HttpHeaders.RETRY_AFTER);
             assertThat(response.getBody().message()).isEqualTo(exception.getMessage());
+        }
+    }
+
+    @Test
+    void emitsContentLanguageAndLocalizedRateLimitsForFrenchRussianAndThai() {
+        String ruFlag = "blueai.chat.russian-enabled";
+        String thFlag = "blueai.chat.thai-enabled";
+        String prevRu = System.getProperty(ruFlag);
+        String prevTh = System.getProperty(thFlag);
+        System.setProperty(ruFlag, "true");
+        System.setProperty(thFlag, "true");
+        try {
+            record LocaleCase(String raw, String canonical, String expectedSnippet) {}
+            for (LocaleCase testCase : List.of(
+                    new LocaleCase("fr", "fr-FR", "Patientez"),
+                    new LocaleCase("fr-FR", "fr-FR", "Patientez"),
+                    new LocaleCase("ru", "ru-RU", "Подождите"),
+                    new LocaleCase("ru-RU", "ru-RU", "Подождите"),
+                    new LocaleCase("th", "th-TH", "กรุณารอ"),
+                    new LocaleCase("th-TH", "th-TH", "กรุณารอ"))) {
+                for (String code : List.of("RAG_RATE_LIMITED", "WIDGET_RATE_LIMITED")) {
+                    var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+                    request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, testCase.raw());
+                    var response = handler.handleApiException(
+                            new ApiException(HttpStatus.TOO_MANY_REQUESTS, code, "original", 29L), request);
+                    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo(testCase.canonical());
+                    assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("29");
+                    assertThat(response.getBody().code()).isEqualTo(code);
+                    assertThat(response.getBody().message()).contains(testCase.expectedSnippet()).doesNotContain("original");
+                }
+            }
+
+            System.setProperty(ruFlag, "false");
+            System.setProperty(thFlag, "false");
+            var disabledReq = new MockHttpServletRequest("POST", "/api/rag/ask");
+            disabledReq.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, "th-TH");
+            var disabledRes = handler.handleApiException(
+                    new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "Quá nhiều yêu cầu.", 15L), disabledReq);
+            assertThat(disabledRes.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+            assertThat(disabledRes.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("15");
+            assertThat(disabledRes.getBody().message()).isEqualTo("Quá nhiều yêu cầu.");
+        } finally {
+            if (prevRu == null) System.clearProperty(ruFlag); else System.setProperty(ruFlag, prevRu);
+            if (prevTh == null) System.clearProperty(thFlag); else System.setProperty(thFlag, prevTh);
+        }
+    }
+
+    @Test
+    void preservesRateLimitContractAndExistingFallbackBehaviorForViEnZhKoJa() {
+        for (String locale : List.of("vi", "en", "zh-CN", "ko-KR", "ja-JP")) {
+            for (String code : List.of("RAG_RATE_LIMITED", "WIDGET_RATE_LIMITED")) {
+                var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+                request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, locale);
+                var response = handler.handleApiException(
+                        new ApiException(HttpStatus.TOO_MANY_REQUESTS, code, "original-vi", 42L), request);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                assertThat(response.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("42");
+                assertThat(response.getBody().code()).isEqualTo(code);
+                if ("vi".equals(locale)) {
+                    assertThat(response.getBody().message()).isEqualTo("original-vi");
+                } else {
+                    assertThat(response.getBody().message()).isNotEqualTo("original-vi");
+                }
+            }
         }
     }
 }

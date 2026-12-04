@@ -1,13 +1,16 @@
 package com.blueai.product;
 
+import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.rag.chat.dto.AskQuestionRequest;
+import com.blueai.rag.chat.service.BilingualReplyService;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.RagCompletionClient;
 import com.blueai.rag.chat.service.RagRestClientFactory;
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import com.blueai.rag.conversation.model.AnswerOrigin;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.rag.conversation.model.Conversation;
@@ -25,15 +28,23 @@ import com.blueai.studio.service.BotStudioService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.validation.Validator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 
@@ -45,12 +56,18 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "app.products.api-key=synthetic-audit-key",
@@ -59,10 +76,14 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
         "app.products.selling-price-currency-confirmed=true",
         "app.rag.retrieval-base-url=http://order-handoff-rag.test"
 })
+@AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
 class OrderSelectionHandoffIntegrationTest {
 
+    @Autowired MockMvc mvc;
+    @Autowired Validator validator;
+    @Autowired BilingualReplyService bilingualReplies;
     @Autowired ProductCatalogService catalog;
     @Autowired ProductAdvisor advisor;
     @Autowired ProductRepository products;
@@ -103,11 +124,15 @@ class OrderSelectionHandoffIntegrationTest {
     }
 
     private ObjectNode plan(String sku, String country, int days, int gb, String price) {
+        return plan(sku, country, days, gb, price, "VND");
+    }
+
+    private ObjectNode plan(String sku, String country, int days, int gb, String price, String currency) {
         ObjectNode value = mapper.createObjectNode()
                 .put("sku", sku)
-                .put("name", "Japan Travel eSIM")
+                .put("name", "Travel eSIM")
                 .put("sellingPrice", new BigDecimal(price))
-                .put("currencyCode", "VND");
+                .put("currencyCode", currency);
         value.putObject("extraData")
                 .put("location", country)
                 .put("duration", days)
@@ -718,5 +743,397 @@ class OrderSelectionHandoffIntegrationTest {
         assertThat(previewT3.context().productState().selectedSku()).isEqualTo("JP-FIRST-86K");
         assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("JP-FIRST-86K");
         retrieval.verify();
+    }
+
+    private BotConfigurationResponse botWithThaiCheckoutNode() {
+        List<IntentInput> intents = List.of(
+                new IntentInput("consult_esim_general", "Tư vấn chung", List.of("tư vấn esim du lịch", "tư vấn gói esim")),
+                new IntentInput("order_checkout", "Chốt đơn", List.of(
+                        "ขอสั่งซื้อแพ็กเกจแรกค่ะ", "ขอสั่งซื้อแพ็กเกจที่ถูกที่สุดค่ะ", "lấy cho mình gói rẻ nhất"))
+        );
+        List<EntityInput> entities = List.of(
+                new EntityInput("device_esim_ready", "Thiết bị hỗ trợ eSIM", List.of(
+                        new EntityValueInput("supported", List.of("เครื่องรองรับ esim", "máy hỗ trợ esim"))
+                ))
+        );
+        List<DialogNodeInput> nodes = List.of(
+                new DialogNodeInput("Welcome", DialogNodeType.WELCOME, null, null, null, null, null,
+                        "Xin chào!", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 0, DialogContextReusePolicy.NONE),
+                new DialogNodeInput("Checkout - Confirm Plan", DialogNodeType.ROUTE, null, "order_checkout", null, null,
+                        "device_esim_ready", "",
+                        "Bạn đã chọn gói {{selected_sku}} ({{selected_price}}, hỗ trợ 14 ngày). Máy của bạn đã hỗ trợ eSIM chưa? {{selected_sandbox_note}}",
+                        DialogNextStep.SKIP_USER_INPUT, null, null, 20, DialogContextReusePolicy.NONE),
+                new DialogNodeInput("Checkout - Ready", DialogNodeType.ROUTE, "Checkout - Confirm Plan", "order_checkout",
+                        "device_esim_ready", "supported", null,
+                        "Sẵn sàng chốt {{selected_sku}} ({{selected_price}}, kích hoạt 24 giờ). {{selected_sandbox_note}}",
+                        null, DialogNextStep.WAIT_FOR_REPLY, null, null, 30, DialogContextReusePolicy.NONE),
+                new DialogNodeInput("Fallback", DialogNodeType.FALLBACK, null, null, null, null, null,
+                        "Mình chưa hiểu yêu cầu.", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 999, DialogContextReusePolicy.NONE)
+        );
+        return createBot(intents, entities, nodes);
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void thaiStudioPreviewBeanValidationAndBilingualCheckoutPreservation() throws Exception {
+        String flag = "blueai.chat.thai-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            seedJapanPlans();
+            var config = botWithThaiCheckoutNode();
+            String previewUrl = "/api/v1/studio/bots/" + config.bot().id() + "/preview";
+
+            // Bean validation accepts all valid replyLanguage codes including th/th-TH and rejects invalid ones.
+            for (String validLang : List.of("vi", "en", "zh-CN", "ko", "ko-KR", "ja", "ja-JP", "fr", "fr-FR", "ru", "ru-RU", "th", "th-TH")) {
+                var validCtx = new PreviewContext(null, null, null, Map.of(), null, Map.of(), null, validLang, true);
+                assertThat(validator.validate(new PreviewRequest("สวัสดี", validCtx))).isEmpty();
+            }
+            var invalidCtx = new PreviewContext(null, null, null, Map.of(), null, Map.of(), null, "xx-INVALID", true);
+            assertThat(validator.validate(new PreviewRequest("สวัสดี", invalidCtx)))
+                    .anySatisfy(v -> assertThat(v.getPropertyPath().toString()).isEqualTo("context.replyLanguage"));
+
+            mvc.perform(post(previewUrl)
+                            .with(jwt().jwt(j -> j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(new PreviewRequest("สวัสดี", invalidCtx))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+            // Turn 1 via Spring MVC @Valid PreviewRequest: returns Thai offers with replyLanguage="th-TH".
+            String turn1Json = mvc.perform(post(previewUrl)
+                            .with(jwt().jwt(j -> j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(new PreviewRequest("อยากซื้อ eSIM ไปญี่ปุ่น 7 วัน", null))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.context.replyLanguage").value("th-TH"))
+                    .andReturn().getResponse().getContentAsString();
+            RuntimeResponse turn1 = mapper.readValue(turn1Json, RuntimeResponse.class);
+            assertThat(turn1.message()).contains("JP-FIRST-86K", "JP-MID-150K", "JP-MAX-250K");
+            assertThat(validator.validate(new PreviewRequest("ขอสั่งซื้อแพ็กเกจแรกค่ะ", turn1.context()))).isEmpty();
+
+            // Mixed-Thai Studio Dialog checkout translation is rejected by BilingualReplyService and falls back safely.
+            String thaiSandbox = "ข้อมูลนี้มาจากแค็ตตาล็อกทดสอบ SANDBOX กรุณายืนยันราคาก่อนซื้อ";
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"คุณเลือกแพ็กเกจ JP-FIRST-86K ราคา 86,000 VND ใช้ได้ 7 วัน Please confirm eSIM support. " + thaiSandbox + "\"}");
+            RuntimeResponse mixedRejected = studio.preview(owner.getId(), config.bot().id(),
+                    new PreviewRequest("ขอสั่งซื้อแพ็กเกจแรกค่ะ", turn1.context()));
+            assertThat(mixedRejected.message()).contains("JP-FIRST-86K", "86,000 VND", "SANDBOX")
+                    .doesNotContain("Please confirm eSIM support");
+            assertThat(mixedRejected.context().replyLanguage()).isEqualTo("th-TH");
+            assertThat(mixedRejected.context().productState().selectedSku()).isEqualTo("JP-FIRST-86K");
+
+            // Valid Thai Studio Dialog checkout translation preserves quantity ("14 ngày" -> "14 วัน", "24 giờ" -> "24 ชั่วโมง") and verified SKU/quote across turns.
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"คุณเลือกแพ็กเกจ JP-FIRST-86K ราคา 86,000 VND รองรับ 14 วัน อุปกรณ์ของคุณรองรับ eSIM หรือยังคะ " + thaiSandbox + "\"}");
+            String turn2Json = mvc.perform(post(previewUrl)
+                            .with(jwt().jwt(j -> j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(new PreviewRequest("ขอสั่งซื้อแพ็กเกจแรกค่ะ", turn1.context()))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.matchedNode").value("Checkout - Confirm Plan"))
+                    .andExpect(jsonPath("$.context.replyLanguage").value("th-TH"))
+                    .andExpect(jsonPath("$.context.productState.selectedSku").value("JP-FIRST-86K"))
+                    .andReturn().getResponse().getContentAsString();
+            RuntimeResponse turn2 = mapper.readValue(turn2Json, RuntimeResponse.class);
+            assertThat(turn2.message()).contains("JP-FIRST-86K", "86,000 VND", "14 วัน", "SANDBOX");
+            assertThat(validator.validate(new PreviewRequest("เครื่องรองรับ esim", turn2.context()))).isEmpty();
+
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"พร้อมยืนยันแพ็กเกจ JP-FIRST-86K ราคา 86,000 VND เปิดใช้งานภายใน 24 ชั่วโมงแล้วค่ะ " + thaiSandbox + "\"}");
+            String turn3Json = mvc.perform(post(previewUrl)
+                            .with(jwt().jwt(j -> j.subject(owner.getId())).authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(mapper.writeValueAsString(new PreviewRequest("เครื่องรองรับ esim", turn2.context()))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.matchedNode").value("Checkout - Ready"))
+                    .andExpect(jsonPath("$.context.replyLanguage").value("th-TH"))
+                    .andExpect(jsonPath("$.context.productState.selectedSku").value("JP-FIRST-86K"))
+                    .andReturn().getResponse().getContentAsString();
+            RuntimeResponse turn3 = mapper.readValue(turn3Json, RuntimeResponse.class);
+            assertThat(turn3.message()).contains("JP-FIRST-86K", "86,000 VND", "24 ชั่วโมง", "SANDBOX");
+
+            // Direct BilingualReplyService.localize() check for mixed-Thai rejection and quantity preservation.
+            var thState = new ReplyLanguagePolicy.State("th-TH", true);
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"แพ็กเกจใช้ได้ 7 วัน Please check settings.\"}");
+            assertThatThrownBy(() -> bilingualReplies.localize("Gói dùng trong 7 ngày.", thState))
+                    .isInstanceOf(ApiException.class)
+                    .extracting(ex -> ((ApiException) ex).getCode()).isEqualTo("REPLY_TRANSLATION_FAILED");
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"แพ็กเกจใช้ได้ 7 วัน\"}");
+            assertThat(bilingualReplies.localize("Gói dùng trong 7 ngày.", thState)).isEqualTo("แพ็กเกจใช้ได้ 7 วัน");
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
+    void frenchShortDataSlotEuroQuoteAndMultiTurnPendingCheckoutEndToEnd() throws Exception {
+        when(upstream.fetchAll()).thenReturn(List.of(
+                plan("FR-5GO-08", "FR", 7, 5, "8.00", "EUR"),
+                plan("FR-10GO-12", "FR", 7, 10, "12.50", "EUR")
+        ));
+        catalog.sync();
+        clearInvocations(upstream);
+
+        // Part 1: Short "10 Go" data slot + "12,50 €" verified quote accepted by CheckoutQuoteText across entry points.
+        var nonCheckoutBot = botWithoutCheckoutNode();
+        String address = "127.20.1.35";
+        var session = runtime.createSession(nonCheckoutBot.bot().publicKey(), address);
+        var conversation = conversations.saveAndFlush(new Conversation(owner, "French 10 Go EUR checkout"));
+        expectKbRetrievalSuccess(3);
+        when(completion.complete(anyList())).thenReturn(
+                "Vous avez sélectionné le forfait FR-10GO-12 à 12,50 €. Les données proviennent du catalogue SANDBOX.");
+
+        String askFrance = "Je voudrais une eSIM en France pour 7 jours.";
+        var previewOffers = studio.preview(owner.getId(), nonCheckoutBot.bot().id(), new PreviewRequest(askFrance, null));
+        chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(askFrance));
+        runtime.message(session.sessionId(), session.accessToken(), new RuntimeMessageRequest(UUID.randomUUID().toString(), askFrance), address);
+        assertThat(previewOffers.message()).contains("FR-5GO-08", "FR-10GO-12");
+
+        String shortDataSlot = "10 Go";
+        var previewData = studio.preview(owner.getId(), nonCheckoutBot.bot().id(), new PreviewRequest(shortDataSlot, previewOffers.context()));
+        var chatData = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(shortDataSlot));
+        var widgetData = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), shortDataSlot), address);
+        for (String filtered : List.of(previewData.message(), chatData.assistantMessage().content(), widgetData.result().message())) {
+            assertThat(filtered).contains("FR-10GO-12", "10 Go").doesNotContain("FR-5GO-08");
+        }
+
+        String choose = "Je prends le premier forfait.";
+        var previewPick = studio.preview(owner.getId(), nonCheckoutBot.bot().id(), new PreviewRequest(choose, previewData.context()));
+        var chatPick = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(choose));
+        var widgetPick = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), choose), address);
+        for (String reply : List.of(previewPick.message(), chatPick.assistantMessage().content(), widgetPick.result().message())) {
+            assertThat(reply).contains("FR-10GO-12", "12,5 EUR", "SANDBOX").doesNotContain("50 000");
+        }
+        assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("FR-10GO-12");
+        assertThat(previewPick.context().productState().selectedSku()).isEqualTo("FR-10GO-12");
+        assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("FR-10GO-12");
+        retrieval.verify();
+
+        // Part 2: AI-translated Dialog durations (jours / mois / Go) + multi-turn pending checkout retention.
+        var frState = new ReplyLanguagePolicy.State("fr-FR", true);
+        when(completion.complete(anyList())).thenReturn(
+                "{\"translation\":\"Le forfait comprend 10 Go valables pendant 7 jours ou 1 mois.\"}");
+        assertThat(bilingualReplies.localize("Gói có 10 GB dùng trong 7 ngày hoặc 1 tháng.", frState))
+                .isEqualTo("Le forfait comprend 10 Go valables pendant 7 jours ou 1 mois.");
+
+        var checkoutBot = createBot(
+                List.of(new IntentInput("order_checkout", "Chốt đơn", List.of("je prends le premier forfait", "je prends le deuxième forfait"))),
+                List.of(new EntityInput("device_esim_ready", "Thiết bị hỗ trợ eSIM",
+                        List.of(new EntityValueInput("supported", List.of("mon téléphone est compatible eSIM"))))),
+                List.of(
+                        new DialogNodeInput("Welcome", DialogNodeType.WELCOME, null, null, null, null, null,
+                                "Xin chào!", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 0, DialogContextReusePolicy.NONE),
+                        new DialogNodeInput("Checkout - Confirm Plan", DialogNodeType.ROUTE, null, "order_checkout", null, null,
+                                "device_esim_ready", "",
+                                "Bạn đã chọn gói {{selected_sku}} ({{selected_price}}, tặng thêm 5 GB trong 14 ngày hoặc 2 tháng). Máy hỗ trợ eSIM chưa? {{selected_sandbox_note}}",
+                                DialogNextStep.SKIP_USER_INPUT, null, null, 20, DialogContextReusePolicy.NONE),
+                        new DialogNodeInput("Checkout - Ready", DialogNodeType.ROUTE, "Checkout - Confirm Plan", "order_checkout",
+                                "device_esim_ready", "supported", null,
+                                "Sẵn sàng chốt {{selected_sku}} ({{selected_price}}). {{selected_sandbox_note}}",
+                                null, DialogNextStep.WAIT_FOR_REPLY, null, null, 30, DialogContextReusePolicy.NONE,
+                                null, null, null, Map.of("fr-FR", new DialogReplyInput(
+                                        "Votre forfait {{selected_sku}} à {{selected_price}} est prêt. {{selected_sandbox_note}}", null, null))),
+                        new DialogNodeInput("Fallback", DialogNodeType.FALLBACK, null, null, null, null, null,
+                                "Mình chưa hiểu.", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 999, DialogContextReusePolicy.NONE)
+                ));
+
+        String frSandbox = "Les données proviennent du catalogue de test SANDBOX. Le tarif de production reste à confirmer.";
+        var step1 = studio.preview(owner.getId(), checkoutBot.bot().id(), new PreviewRequest(askFrance, null));
+        when(completion.complete(anyList())).thenReturn(
+                "{\"translation\":\"Vous avez choisi le forfait FR-10GO-12 à 12,5 EUR avec 5 Go bonus pendant 14 jours ou 2 mois. Votre téléphone est-il compatible eSIM ? " + frSandbox + "\"}");
+        var step2 = studio.preview(owner.getId(), checkoutBot.bot().id(), new PreviewRequest("Je prends le deuxième forfait.", step1.context()));
+        assertThat(step2.matchedNode()).isEqualTo("Checkout - Confirm Plan");
+        assertThat(step2.context().pendingEntity()).isEqualTo("device_esim_ready");
+        assertThat(step2.context().productState().selectedSku()).isEqualTo("FR-10GO-12");
+        assertThat(step2.message()).contains("FR-10GO-12", "12,5 EUR", "5 Go", "14 jours", "2 mois", "SANDBOX");
+
+        // Unconfirmed pending turn re-prompts without losing selected SKU or verified quote.
+        when(completion.complete(anyList())).thenReturn(
+                "{\"translation\":\"Veuillez indiquer si votre appareil est compatible eSIM.\"}");
+        var pendingTurn = studio.preview(owner.getId(), checkoutBot.bot().id(), new PreviewRequest("Un instant svp", step2.context()));
+        assertThat(pendingTurn.context().waitingNode()).isEqualTo("Checkout - Confirm Plan");
+        assertThat(pendingTurn.context().pendingEntity()).isEqualTo("device_esim_ready");
+        assertThat(pendingTurn.context().productState().selectedSku()).isEqualTo("FR-10GO-12");
+
+        var confirmed = studio.preview(owner.getId(), checkoutBot.bot().id(),
+                new PreviewRequest("Oui, mon téléphone est compatible eSIM.", pendingTurn.context()));
+        assertThat(confirmed.matchedNode()).isEqualTo("Checkout - Ready");
+        assertThat(confirmed.message()).contains("FR-10GO-12", "12,5 EUR", "SANDBOX");
+        assertThat(confirmed.context().productState().selectedSku()).isEqualTo("FR-10GO-12");
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void russianKoreaUsMatchingPaginationHttp429AndDialogPreservation() throws Exception {
+        String flag = "blueai.chat.russian-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("KR-RU-01", "KR", 7, 3, "110000"),
+                    plan("KR-RU-02", "KR", 7, 5, "120000"),
+                    plan("KR-RU-03", "KR", 7, 10, "130000"),
+                    plan("KR-RU-04", "KR", 10, 5, "140000"),
+                    plan("KR-RU-05", "KR", 15, 10, "150000"),
+                    plan("KR-RU-06", "KR", 30, 10, "160000"),
+                    plan("KR-RU-07", "KR", 30, 20, "170000"),
+                    plan("US-RU-01", "US", 7, 5, "180000")
+            ));
+            catalog.sync();
+            clearInvocations(upstream);
+
+            var bot = botWithoutCheckoutNode();
+            String address = "127.20.1.36";
+            var session = runtime.createSession(bot.bot().publicKey(), address);
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Russian KR US pagination"));
+
+            // KR ("в Корею") & US ("в США") country matching across entry points.
+            String krPrompt = "Нужна eSIM в Корею на 7 дней";
+            var krPreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(krPrompt, null));
+            chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(krPrompt));
+            runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), krPrompt), address);
+            assertThat(krPreview.message()).contains("KR-RU-01", "KR-RU-02", "KR-RU-03").doesNotContain("US-RU-01");
+            var usPreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest("Нужна eSIM в США на 7 дней", null));
+            assertThat(usPreview.message()).contains("US-RU-01").doesNotContain("KR-RU-01");
+
+            // Russian browse + "следующая страница" pagination across chat, studio.preview, and widget.
+            String browseCmd = "Покажите все пакеты";
+            var browsePreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(browseCmd, krPreview.context()));
+            var browseChat = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(browseCmd));
+            var browseWidget = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), browseCmd), address);
+            for (String page1 : List.of(browsePreview.message(), browseChat.assistantMessage().content(), browseWidget.result().message())) {
+                assertThat(page1).contains("KR-RU-01", "KR-RU-06", "следующая страница").doesNotContain("KR-RU-07");
+            }
+
+            String nextPageCmd = "следующая страница";
+            var nextPreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(nextPageCmd, browsePreview.context()));
+            var nextChat = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(nextPageCmd));
+            var nextWidget = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), nextPageCmd), address);
+            for (String page2 : List.of(nextPreview.message(), nextChat.assistantMessage().content(), nextWidget.result().message())) {
+                assertThat(page2).contains("KR-RU-07").doesNotContain("KR-RU-01", "US-RU-01");
+            }
+
+            // Russian HTTP 429 via MockMvc preserves status, Retry-After, Content-Language=ru-RU, and localized error body.
+            expectKbRetrievalSuccess(1);
+            when(completion.complete(anyList())).thenThrow(new ApiException(
+                    HttpStatus.TOO_MANY_REQUESTS, "AI_PROVIDER_RATE_LIMITED", "Nhà cung cấp AI đang giới hạn lượt dùng chung.", 9L));
+            mvc.perform(post("/api/v1/runtime/sessions/" + session.sessionId() + "/messages")
+                            .header("X-Widget-Token", session.accessToken())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestId\":\"ru-429\",\"message\":\"Как установить eSIM на телефон?\"}"))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(header().string(HttpHeaders.RETRY_AFTER, "9"))
+                    .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "ru-RU"))
+                    .andExpect(jsonPath("$.code").value("AI_PROVIDER_RATE_LIMITED"))
+                    .andExpect(jsonPath("$.message").value("Сервис ИИ временно достиг лимита запросов. Попробуйте немного позже."));
+            retrieval.verify();
+
+            // Russian Dialog translation preservation (дней / ГБ) + modified quantity rejection.
+            reset(completion);
+            var ruState = new ReplyLanguagePolicy.State("ru-RU", true);
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"Пакет включает 10 ГБ на 7 дней.\"}");
+            assertThat(bilingualReplies.localize("Gói có 10 GB dùng trong 7 ngày.", ruState))
+                    .isEqualTo("Пакет включает 10 ГБ на 7 дней.");
+            when(completion.complete(anyList())).thenReturn(
+                    "{\"translation\":\"Пакет включает 20 ГБ на 7 дней.\"}");
+            assertThatThrownBy(() -> bilingualReplies.localize("Gói có 10 GB dùng trong 7 ngày.", ruState))
+                    .isInstanceOf(ApiException.class)
+                    .extracting(ex -> ((ApiException) ex).getCode()).isEqualTo("REPLY_TRANSLATION_FAILED");
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void thaiIsoDestinationDatesCompoundNumbersGuardedCountryPreferenceAndPagination() throws Exception {
+        String flag = "blueai.chat.thai-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("TH-LOCAL-50K", "TH", 7, 3, "50000"),
+                    plan("US-TH-7D-140K", "US", 7, 5, "140000"),
+                    plan("JP-TH-7D-90K", "JP", 7, 3, "90000"),
+                    plan("JP-TH-7D-150K", "JP", 7, 5, "150000"),
+                    plan("JP-TH-7D-250K", "JP", 7, 10, "250000"),
+                    plan("JP-TH-15D-220K", "JP", 15, 10, "220000"),
+                    plan("JP-TH-30D-320K", "JP", 30, 20, "320000")
+            ));
+            catalog.sync();
+            clearInvocations(upstream);
+
+            var bot = botWithoutCheckoutNode();
+            String address = "127.20.1.42";
+            var session = runtime.createSession(bot.bot().publicKey(), address);
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Thai fixes end-to-end"));
+
+            // 1. ISO destination: "อยากซื้อ eSIM ไป US 7 วัน"
+            String isoTurn = "อยากซื้อ eSIM ไป US 7 วัน";
+            var isoPreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(isoTurn, null));
+            assertThat(isoPreview.message()).contains("US-TH-7D-140K").doesNotContain("JP-TH-7D-90K", "TH-LOCAL-50K");
+
+            // 2. "7 วันที่ญี่ปุ่น" -> JP, 7 days, NOT INVALID_DATES
+            var sevenDaysJp = advisor.grounding("อยากซื้อ eSIM 7 วันที่ญี่ปุ่น", List.of());
+            assertThat(sevenDaysJp.request().countries()).containsExactly("JP");
+            assertThat(sevenDaysJp.request().days()).isEqualTo(7);
+            assertThat(sevenDaysJp.details()).doesNotContain(ProductAdvisor.Detail.INVALID_DATES);
+            assertThat(sevenDaysJp.facts()).extracting(ProductFacts::sku)
+                    .contains("JP-TH-7D-90K", "JP-TH-7D-150K", "JP-TH-15D-220K");
+
+            // 3. Compound Thai duration "สิบห้าวัน" -> 15 days
+            var askJp = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest("อยากซื้อ eSIM ไปญี่ปุ่น", null));
+            var fifteenDays = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest("สิบห้าวัน", askJp.context()));
+            assertThat(fifteenDays.message()).contains("JP-TH-15D-220K").doesNotContain("JP-TH-7D-90K");
+
+            // 4. Guarded Thai nationality/origin: "คนไทยไปญี่ปุ่น 7 วัน" -> JP only (not TH)
+            var thaiToJp = advisor.grounding("คนไทยไปญี่ปุ่น 7 วัน ซื้อ eSIM", List.of());
+            assertThat(thaiToJp.request().countries()).containsExactly("JP");
+            assertThat(thaiToJp.facts()).extracting(ProductFacts::sku).doesNotContain("TH-LOCAL-50K");
+
+            // 5. "รับทราบแพ็กเกจนี้" is acknowledgement, NOT order selection; "ถูกที่สุด" selects cheapest JP plan
+            var ack = advisor.grounding("รับทราบแพ็กเกจนี้ค่ะ", List.of(), false, sevenDaysJp.continuation());
+            assertThat(ack.isOrderSelection()).isFalse();
+            assertThat(ack.selectedProduct()).isEmpty();
+
+            var jpOffers = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest("อยากซื้อ eSIM 7 วันที่ญี่ปุ่น", null));
+            expectKbRetrievalSuccess(1);
+            when(completion.complete(anyList())).thenReturn(
+                    "คุณเลือกแพ็กเกจ JP-TH-7D-90K ราคา 90,000 VND ข้อมูลจาก SANDBOX");
+            var cheapest = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest("ขอสั่งซื้อแพ็กเกจที่ถูกที่สุดค่ะ", jpOffers.context()));
+            assertThat(cheapest.message()).contains("JP-TH-7D-90K", "90,000 VND", "SANDBOX");
+            assertThat(cheapest.context().productState().selectedSku()).isEqualTo("JP-TH-7D-90K");
+            retrieval.verify();
+
+            // 6. Thai browse + "หน้าถัดไป" pagination across chat, studio.preview, and widget
+            String browseThai = "ดูแพ็กเกจทั้งหมด";
+            var thBrowsePreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(browseThai, null));
+            var thBrowseChat = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(browseThai));
+            var thBrowseWidget = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), browseThai), address);
+            for (String page1 : List.of(thBrowsePreview.message(), thBrowseChat.assistantMessage().content(), thBrowseWidget.result().message())) {
+                assertThat(page1).contains("หน้าถัดไป", "TH-LOCAL-50K").doesNotContain("JP-TH-30D-320K");
+            }
+
+            String nextThai = "หน้าถัดไป";
+            var thNextPreview = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(nextThai, thBrowsePreview.context()));
+            var thNextChat = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(nextThai));
+            var thNextWidget = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), nextThai), address);
+            for (String page2 : List.of(thNextPreview.message(), thNextChat.assistantMessage().content(), thNextWidget.result().message())) {
+                assertThat(page2).contains("JP-TH-30D-320K").doesNotContain("TH-LOCAL-50K");
+            }
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
     }
 }

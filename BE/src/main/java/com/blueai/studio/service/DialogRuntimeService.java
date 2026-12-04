@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 public class DialogRuntimeService {
 
     private static final Pattern COMBINING_MARKS = Pattern.compile("(?<=\\p{IsLatin})\\p{M}+");
-    private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}]+", Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N}\\p{M}]+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final double INTENT_THRESHOLD = 0.42;
     private static final int MAX_AUTOMATIC_STEPS = 20;
     private static final Pattern ORDER_CHECKOUT_INTENT = Pattern.compile(
@@ -78,7 +78,9 @@ public class DialogRuntimeService {
         }
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
-        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から").contains(normalizedMessage)) {
+        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer", "取消", "重新开始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から",
+                "отмена", "отменить", "отмени", "отмените", "начать заново", "сначала", "сброс", "сбросить",
+                "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่").contains(normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -104,9 +106,15 @@ public class DialogRuntimeService {
             current = new PreviewContext(current.pendingIntent(), current.pendingEntity(), current.lastIntent(),
                     current.variables(), current.waitingNode(), current.suggestedVariables(), liveSuggestion.source());
         }
-        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord", "是", "对", "确认", "正确", "同意", "네", "예", "맞아요", "확인", "동의합니다").contains(normalizedMessage);
+        boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord", "是", "对", "确认", "正确", "同意", "네", "예", "맞아요", "확인", "동의합니다",
+                "はい", "確認", "同意します", "そうです", "okです", "了解", "了解です",
+                "да", "подтверждаю", "подтвердить", "верно", "правильно", "согласен", "согласна", "ок",
+                "ใช่", "ใช่ครับ", "ใช่ค่ะ", "ยืนยัน", "ยืนยันครับ", "ยืนยันค่ะ", "ตกลง", "ตกลงครับ", "ตกลงค่ะ", "ถูกต้อง", "ถูกต้องครับ", "ถูกต้องค่ะ").contains(normalizedMessage);
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
-        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "non", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다").contains(normalizedMessage)) {
+        if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "non", "不是", "不对", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다",
+                "いいえ", "違います", "同意しません",
+                "нет", "неверно", "неправильно", "не так", "не согласен", "не согласна",
+                "ไม่", "ไม่ครับ", "ไม่ค่ะ", "ไม่ใช่", "ไม่ใช่ครับ", "ไม่ใช่ค่ะ", "ไม่ถูกต้อง", "ไม่ยืนยัน").contains(normalizedMessage)) {
             DialogNodeInput waiting = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
             return new RuntimeResponse(
                     render(missingEntityPrompt(waiting, current.pendingEntity()), mergeRenderVariables(safeSystemVariables, current.variables())),
@@ -566,11 +574,20 @@ public class DialogRuntimeService {
             return Pattern.compile("(?<![\\p{L}\\p{N}_])"+Pattern.quote(alias)
                     + "(?=(?:(?:에서|으로|이에요|입니다|예요|은|는|이|가|을|를|에|로|와|과|도|요))?(?:\\s|$))").matcher(message).find();
         }
-        // Chinese words do not require spaces. Keep Latin identifiers on the
+        // Chinese and Thai words do not require spaces. Keep Latin identifiers on the
         // original token-boundary path so a partial SKU cannot become an entity.
         if (alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)) {
             if (alias.codePoints().allMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)) return message.contains(alias);
             return Pattern.compile("(?<![a-z0-9_])" + Pattern.quote(alias) + "(?![a-z0-9_])").matcher(message).find();
+        }
+        if (alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.THAI)) {
+            if (alias.codePoints().noneMatch(cp -> (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || cp == '_')) {
+                return message.contains(alias);
+            }
+            return Pattern.compile("(?<![a-z0-9_])" + Pattern.quote(alias) + "(?![a-z0-9_])").matcher(message).find();
+        }
+        if (message.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.THAI)) {
+            return Pattern.compile("(?<![a-z0-9_-])" + Pattern.quote(alias) + "(?![a-z0-9_-])").matcher(message).find();
         }
         return (" " + message + " ").contains(" " + alias + " ");
     }
@@ -620,7 +637,7 @@ public class DialogRuntimeService {
     }
 
     static String normalize(String input) {
-        String value = input == null ? "" : Normalizer.normalize(input,Normalizer.Form.NFKC).trim().toLowerCase(Locale.ROOT).replace('đ', 'd');
+        String value = input == null ? "" : Normalizer.normalize(input,Normalizer.Form.NFKC).replace("\u0e4d\u0e32", "ำ").trim().toLowerCase(Locale.ROOT).replace('đ', 'd');
         value = Normalizer.normalize(COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll(""),Normalizer.Form.NFC);
         return NON_WORD.matcher(value).replaceAll(" ").trim().replaceAll("\\s+", " ");
     }
