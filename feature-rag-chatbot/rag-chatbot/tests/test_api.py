@@ -1,3 +1,4 @@
+import asyncio
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -146,26 +147,30 @@ class RagApiTest(unittest.TestCase):
         self.assertIn("lastError", response["documentWorker"])
 
     def test_ingest_trigger_requires_the_shared_worker_key(self):
+        self.assertTrue(asyncio.iscoroutinefunction(document_controller.trigger_ingest))
         with patch.dict("os.environ", {
             "JAVA_API_BASE_URL": "http://127.0.0.1:8080",
             "JAVA_WORKER_API_KEY": "worker-key",
         }):
             with patch.object(document_controller, "request_run") as request_run:
                 with self.assertRaises(health_controller.HTTPException) as wrong_key:
-                    document_controller.trigger_ingest(x_worker_api_key="nope")
+                    asyncio.run(document_controller.trigger_ingest(x_worker_api_key="nope"))
                 self.assertEqual(401, wrong_key.exception.status_code)
                 with self.assertRaises(health_controller.HTTPException) as no_key:
-                    document_controller.trigger_ingest(x_worker_api_key=None)
+                    asyncio.run(document_controller.trigger_ingest(x_worker_api_key=None))
                 self.assertEqual(401, no_key.exception.status_code)
                 request_run.assert_not_called()
 
-                self.assertEqual({"status": "queued"}, document_controller.trigger_ingest(x_worker_api_key="worker-key"))
+                self.assertEqual(
+                    {"status": "queued"},
+                    asyncio.run(document_controller.trigger_ingest(x_worker_api_key="worker-key")),
+                )
                 request_run.assert_called_once_with()
 
     def test_ingest_trigger_reports_an_unconfigured_worker(self):
         with patch.dict("os.environ", {}, clear=True):
             with self.assertRaises(health_controller.HTTPException) as error:
-                document_controller.trigger_ingest(x_worker_api_key="anything")
+                asyncio.run(document_controller.trigger_ingest(x_worker_api_key="anything"))
         self.assertEqual(503, error.exception.status_code)
 
     def test_readiness_rejects_missing_gemini_key(self):

@@ -1,13 +1,20 @@
 """Normalize, rank and filter retrieval matches before returning evidence."""
 
+from datetime import date, datetime, timezone
 import hashlib
 import re
 
 from app.core.config import _float_env, _int_env
-from app.models.schemas import RetrievalMatch
 from app.models.faiss_model import FaissModel
+from app.models.schemas import RetrievalMatch
 
 WHITESPACE = re.compile(r"\s+")
+ALLOWED_SHARED_SOURCE_TYPES = frozenset(
+    {"ENTERPRISE_DOCUMENT", "SYNTHETIC_DEMO", "APPROVED_KB"}
+)
+NON_RESTRICTED_ACCESS_SCOPES = frozenset(
+    {"", "PUBLIC", "PUBLIC_SAFE", "INTERNAL", "PARTNER"}
+)
 
 
 def _normalize_query(query: str) -> str:
@@ -27,6 +34,49 @@ def _relevance_from_distance(distance: float) -> float:
 
 def _content_fingerprint(content: str) -> str:
     return hashlib.sha256(_normalize_query(content).encode("utf-8")).hexdigest()
+
+
+def _is_not_expired(metadata: dict, now_utc: datetime) -> bool:
+    raw = str(metadata.get("expires_at") or "").strip()
+    if not raw:
+        return True
+    try:
+        if len(raw) == 10 and "T" not in raw and " " not in raw:
+            expiry_date = date.fromisoformat(raw)
+            return now_utc.date() <= expiry_date
+        normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+        expiry_dt = datetime.fromisoformat(normalized)
+        if expiry_dt.tzinfo is None:
+            expiry_dt = expiry_dt.replace(tzinfo=timezone.utc)
+        return now_utc < expiry_dt.astimezone(timezone.utc)
+    except ValueError:
+        return False
+
+
+def _is_scope_authorized(metadata: dict, allow_restricted: bool) -> bool:
+    if allow_restricted:
+        return True
+    raw_scope = str(metadata.get("access_scope") or "").strip().upper()
+    return raw_scope in NON_RESTRICTED_ACCESS_SCOPES
+
+
+def _is_chunk_visible(
+    metadata: dict, user_id: str, now_utc: datetime, allow_restricted: bool
+) -> bool:
+    source_type = str(metadata.get("source_type") or "").strip()
+    if source_type == "USER_DOCUMENT":
+        owner_id = str(metadata.get("owner_id") or "")
+        return (
+            bool(user_id)
+            and owner_id == user_id
+            and _is_not_expired(metadata, now_utc)
+        )
+    if source_type in ALLOWED_SHARED_SOURCE_TYPES:
+        return _is_not_expired(metadata, now_utc) and _is_scope_authorized(
+            metadata, allow_restricted
+        )
+    # Deny-by-default for any unknown or missing source_type.
+    return False
 
 
 def _select_diverse(
@@ -63,14 +113,18 @@ def _collect_visible_matches(
     user_id: str,
     allowed_document_ids: list[str] | None,
     minimum_relevance: float,
+    *,
+    allow_restricted: bool = False,
+    now_utc: datetime | None = None,
 ) -> list[RetrievalMatch]:
+    current_time = now_utc if now_utc is not None else datetime.now(timezone.utc)
     visible: list[RetrievalMatch] = []
     seen_chunks: set[str] = set()
     for index, (document, distance) in enumerate(results):
         metadata = document.metadata
-        source_type = str(metadata.get("source_type") or "UNKNOWN")
-        if source_type == "USER_DOCUMENT" and metadata.get("owner_id") != user_id:
+        if not _is_chunk_visible(metadata, user_id, current_time, allow_restricted):
             continue
+        source_type = str(metadata.get("source_type") or "")
         document_id = str(
             metadata.get("document_id") or metadata.get("source") or "unknown"
         )
@@ -109,6 +163,18 @@ class RetrievalService:
     def __init__(self, repository: FaissModel) -> None:
         self.repository = repository
 
+    @staticmethod
+    def _vector_search(
+        store: object,
+        normalized_query: str,
+        query_vector: list[float] | None,
+        k: int,
+    ) -> list[tuple[object, float]]:
+        by_vector = getattr(store, "similarity_search_with_score_by_vector", None)
+        if query_vector is not None and callable(by_vector):
+            return by_vector(query_vector, k=k)
+        return store.similarity_search_with_score(normalized_query, k=k)
+
     def search(
         self,
         user_id: str,
@@ -130,6 +196,35 @@ class RetrievalService:
         per_document_limit = _int_env("RAG_MAX_CHUNKS_PER_DOCUMENT", 3, 1, 20)
 
         with self.repository._lock:
+            initial_store = self.repository._get_vectorstore()
+            initial_index = getattr(initial_store, "index", None)
+            initial_ntotal = getattr(initial_index, "ntotal", None)
+            if initial_ntotal == 0:
+                return []
+            if (
+                allowed_document_ids is not None
+                and initial_ntotal is not None
+                and initial_ntotal > 100_000
+            ):
+                raise RuntimeError(
+                    "Integration retrieval index exceeds the 100,000-vector allowlist scan limit."
+                )
+            supports_vector_search = callable(
+                getattr(
+                    initial_store, "similarity_search_with_score_by_vector", None
+                )
+            )
+
+        # Compute query embedding ONCE outside _lock so Gemini network I/O never
+        # blocks concurrent search/ingest/purge and progressive k-expansion never
+        # re-embeds the same query.
+        query_vector = (
+            self.repository._embeddings().embed_query(normalized_query)
+            if supports_vector_search
+            else None
+        )
+
+        with self.repository._lock:
             store = self.repository._get_vectorstore()
             index = getattr(store, "index", None)
             ntotal = getattr(index, "ntotal", None)
@@ -145,8 +240,8 @@ class RetrievalService:
                         "Integration retrieval index exceeds the 100,000-vector allowlist scan limit."
                     )
                 search_k = ntotal if ntotal is not None else candidates
-                results = store.similarity_search_with_score(
-                    normalized_query, k=search_k
+                results = self._vector_search(
+                    store, normalized_query, query_vector, search_k
                 )
                 visible = _collect_visible_matches(
                     results, user_id, allowed_document_ids, minimum_relevance
@@ -156,8 +251,8 @@ class RetrievalService:
             search_k = min(candidates, ntotal) if ntotal is not None else candidates
             max_scan = min(ntotal, 100_000) if ntotal is not None else None
             while True:
-                results = store.similarity_search_with_score(
-                    normalized_query, k=search_k
+                results = self._vector_search(
+                    store, normalized_query, query_vector, search_k
                 )
                 visible = _collect_visible_matches(
                     results, user_id, None, minimum_relevance

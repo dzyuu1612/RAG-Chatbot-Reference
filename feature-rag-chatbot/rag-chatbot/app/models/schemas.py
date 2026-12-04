@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 
 
 class RetrievalRequest(BaseModel):
-    userId: str = Field(min_length=1)
-    query: str = Field(min_length=1)
+    userId: str = Field(min_length=1, max_length=256)
+    query: str = Field(min_length=1, max_length=8_000)
     limit: int = Field(default=6, ge=1, le=20)
     # Optional allowlist used by machine integrations. Legacy callers retain
     # their owner-scoped behavior when this is omitted.
@@ -32,7 +32,7 @@ class RetrievalResponse(BaseModel):
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=32_000)
 
 
 class ResponseFormat(BaseModel):
@@ -41,7 +41,7 @@ class ResponseFormat(BaseModel):
 
 class ChatCompletionRequest(BaseModel):
     model: str | None = None
-    messages: list[ChatMessage] = Field(min_length=1)
+    messages: list[ChatMessage] = Field(min_length=1, max_length=50)
     temperature: float = Field(default=0.2, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=1, le=8192)
     operation_id: str | None = Field(default=None, max_length=36)

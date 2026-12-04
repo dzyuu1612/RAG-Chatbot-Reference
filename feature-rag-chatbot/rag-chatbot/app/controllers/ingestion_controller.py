@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from app.core.config import _is_production_env
 from app.services.document_parser import extract_text
 from app.services.ingestion_service import (
     Indexer,
@@ -51,15 +52,17 @@ def request_run() -> None:
 
 def worker_status() -> dict[str, object]:
     """Non-secret worker telemetry for /health, so a misconfigured worker is visible."""
-    return {
+    status: dict[str, object] = {
         "configured": bool(
             os.getenv("JAVA_API_BASE_URL") and os.getenv("JAVA_WORKER_API_KEY")
         ),
         "running": _worker_task is not None and not _worker_task.done(),
-        "javaApiBaseUrl": os.getenv("JAVA_API_BASE_URL") or "",
         "intervalSeconds": _interval(),
         **_state,
     }
+    if not _is_production_env():
+        status["javaApiBaseUrl"] = os.getenv("JAVA_API_BASE_URL") or ""
+    return status
 
 
 def _record_failure(description: str) -> None:
