@@ -2,10 +2,10 @@
 
 from datetime import date, datetime, timezone
 import hashlib
+import inspect
 import re
 
 from app.core.config import _float_env, _int_env
-from app.models.faiss_model import FaissModel
 from app.models.schemas import RetrievalMatch
 
 WHITESPACE = re.compile(r"\s+")
@@ -22,14 +22,14 @@ def _normalize_query(query: str) -> str:
 
 
 def _relevance_from_distance(distance: float) -> float:
-    """Map a FAISS squared-L2 distance to an approximate cosine similarity in [0, 1].
-
-    Gemini embeddings are unit length at their default dimensionality, so
-    squared_l2 = 2 - 2 * cosine. The mapping is monotonic either way, so ranking
-    and thresholds stay consistent even if a future model returns unnormalized
-    vectors.
-    """
+    """Map a FAISS squared-L2 distance to an approximate cosine similarity in [0, 1]."""
     return max(0.0, min(1.0, 1.0 - float(distance) / 2.0))
+
+
+def _relevance_from_score(raw_score: float, *, scores_are_similarity: bool) -> float:
+    if scores_are_similarity:
+        return max(0.0, min(1.0, float(raw_score)))
+    return _relevance_from_distance(raw_score)
 
 
 def _content_fingerprint(content: str) -> str:
@@ -37,7 +37,17 @@ def _content_fingerprint(content: str) -> str:
 
 
 def _is_not_expired(metadata: dict, now_utc: datetime) -> bool:
-    raw = str(metadata.get("expires_at") or "").strip()
+    raw_value = metadata.get("expires_at")
+    if raw_value is None:
+        return True
+    if isinstance(raw_value, datetime):
+        expiry_dt = (
+            raw_value.replace(tzinfo=timezone.utc)
+            if raw_value.tzinfo is None
+            else raw_value.astimezone(timezone.utc)
+        )
+        return not (expiry_dt < now_utc)
+    raw = str(raw_value).strip()
     if not raw:
         return True
     try:
@@ -48,7 +58,7 @@ def _is_not_expired(metadata: dict, now_utc: datetime) -> bool:
         expiry_dt = datetime.fromisoformat(normalized)
         if expiry_dt.tzinfo is None:
             expiry_dt = expiry_dt.replace(tzinfo=timezone.utc)
-        return now_utc < expiry_dt.astimezone(timezone.utc)
+        return not (expiry_dt.astimezone(timezone.utc) < now_utc)
     except ValueError:
         return False
 
@@ -82,12 +92,7 @@ def _is_chunk_visible(
 def _select_diverse(
     matches: list[RetrievalMatch], limit: int, per_document_limit: int
 ) -> list[RetrievalMatch]:
-    """Keep the best matches while stopping one document from filling every slot.
-
-    Matches arrive ordered by relevance. A first pass caps how many chunks each
-    document may contribute; a second pass fills any remaining slots from the
-    capped-out chunks so recall never drops when only one document matches.
-    """
+    """Keep the best matches while stopping one document from filling every slot."""
     selected: list[RetrievalMatch] = []
     deferred: list[RetrievalMatch] = []
     used_per_document: dict[str, int] = {}
@@ -116,11 +121,12 @@ def _collect_visible_matches(
     *,
     allow_restricted: bool = False,
     now_utc: datetime | None = None,
+    scores_are_similarity: bool = False,
 ) -> list[RetrievalMatch]:
     current_time = now_utc if now_utc is not None else datetime.now(timezone.utc)
     visible: list[RetrievalMatch] = []
     seen_chunks: set[str] = set()
-    for index, (document, distance) in enumerate(results):
+    for index, (document, raw_score) in enumerate(results):
         metadata = document.metadata
         if not _is_chunk_visible(metadata, user_id, current_time, allow_restricted):
             continue
@@ -133,7 +139,9 @@ def _collect_visible_matches(
             and document_id not in allowed_document_ids
         ):
             continue
-        relevance = _relevance_from_distance(distance)
+        relevance = _relevance_from_score(
+            raw_score, scores_are_similarity=scores_are_similarity
+        )
         if relevance < minimum_relevance:
             continue
         fingerprint = _content_fingerprint(document.page_content)
@@ -159,8 +167,22 @@ def _collect_visible_matches(
     return visible
 
 
+def _supports_document_ids_kwarg(fn: object) -> bool:
+    if not callable(fn):
+        return False
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        param.name == "document_ids"
+        or param.kind == inspect.Parameter.VAR_KEYWORD
+        for param in params
+    )
+
+
 class RetrievalService:
-    def __init__(self, repository: FaissModel) -> None:
+    def __init__(self, repository: object) -> None:
         self.repository = repository
 
     @staticmethod
@@ -169,11 +191,26 @@ class RetrievalService:
         normalized_query: str,
         query_vector: list[float] | None,
         k: int,
+        *,
+        allowed_document_ids: list[str] | None = None,
     ) -> list[tuple[object, float]]:
         by_vector = getattr(store, "similarity_search_with_score_by_vector", None)
         if query_vector is not None and callable(by_vector):
+            if allowed_document_ids is not None and _supports_document_ids_kwarg(
+                by_vector
+            ):
+                return by_vector(
+                    query_vector, k=k, document_ids=allowed_document_ids
+                )
             return by_vector(query_vector, k=k)
-        return store.similarity_search_with_score(normalized_query, k=k)
+        by_query = getattr(store, "similarity_search_with_score")
+        if allowed_document_ids is not None and _supports_document_ids_kwarg(
+            by_query
+        ):
+            return by_query(
+                normalized_query, k=k, document_ids=allowed_document_ids
+            )
+        return by_query(normalized_query, k=k)
 
     def search(
         self,
@@ -226,14 +263,14 @@ class RetrievalService:
 
         with self.repository._lock:
             store = self.repository._get_vectorstore()
+            scores_are_similarity = bool(
+                getattr(store, "scores_are_similarity", False)
+            )
             index = getattr(store, "index", None)
             ntotal = getattr(index, "ntotal", None)
             if ntotal == 0:
                 return []
 
-            # For machine tasks the caller's document allowlist must be applied
-            # before top-k selection; otherwise unauthorized neighbors can fill
-            # the candidate window. Search the indexed vectors and filter below.
             if allowed_document_ids is not None:
                 if ntotal is not None and ntotal > 100_000:
                     raise RuntimeError(
@@ -241,10 +278,18 @@ class RetrievalService:
                     )
                 search_k = ntotal if ntotal is not None else candidates
                 results = self._vector_search(
-                    store, normalized_query, query_vector, search_k
+                    store,
+                    normalized_query,
+                    query_vector,
+                    search_k,
+                    allowed_document_ids=allowed_document_ids,
                 )
                 visible = _collect_visible_matches(
-                    results, user_id, allowed_document_ids, minimum_relevance
+                    results,
+                    user_id,
+                    allowed_document_ids,
+                    minimum_relevance,
+                    scores_are_similarity=scores_are_similarity,
                 )
                 return _select_diverse(visible, limit, per_document_limit)
 
@@ -255,7 +300,11 @@ class RetrievalService:
                     store, normalized_query, query_vector, search_k
                 )
                 visible = _collect_visible_matches(
-                    results, user_id, None, minimum_relevance
+                    results,
+                    user_id,
+                    None,
+                    minimum_relevance,
+                    scores_are_similarity=scores_are_similarity,
                 )
                 if (
                     len(visible) >= limit

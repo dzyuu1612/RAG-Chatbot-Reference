@@ -25,6 +25,13 @@ DEFAULT_CHAT_MODEL = "gemini-3-flash-preview"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 DEFAULT_COMPLETION_TIMEOUT_SECONDS = 30
 INDEX_METADATA_FILENAME = "index_meta.json"
+DOCSTORE_JSON_FILENAME = "docstore.json"
+INDEX_MANIFEST_FILENAME = "manifest.json"
+
+DEFAULT_VECTOR_BACKEND = "faiss"
+SUPPORTED_VECTOR_BACKENDS = frozenset({"faiss", "qdrant"})
+DEFAULT_QDRANT_COLLECTION = "blueai_rag_chunks"
+DEFAULT_QDRANT_TIMEOUT_SECONDS = 10.0
 
 
 def _int_env(name: str, default: int, minimum: int, maximum: int) -> int:
@@ -67,3 +74,44 @@ def _chat_models() -> list[str]:
 
 def _index_dir() -> Path:
     return Path(os.getenv("RAG_INDEX_DIR", ".rag-index"))
+
+
+def _vector_backend() -> str:
+    raw = (
+        os.getenv("VECTOR_BACKEND")
+        or os.getenv("RAG_VECTOR_BACKEND")
+        or DEFAULT_VECTOR_BACKEND
+    )
+    backend = raw.strip().lower()
+    if backend not in SUPPORTED_VECTOR_BACKENDS:
+        raise ValueError(
+            f"Unsupported VECTOR_BACKEND '{backend}'. Expected one of: "
+            f"{', '.join(sorted(SUPPORTED_VECTOR_BACKENDS))}."
+        )
+    return backend
+
+
+def _qdrant_url() -> str:
+    return os.getenv("QDRANT_URL", "").strip().rstrip("/")
+
+
+def _qdrant_api_key() -> str:
+    return os.getenv("QDRANT_API_KEY", "").strip()
+
+
+def _qdrant_collection() -> str:
+    value = os.getenv("QDRANT_COLLECTION", DEFAULT_QDRANT_COLLECTION).strip()
+    return value or DEFAULT_QDRANT_COLLECTION
+
+
+def _qdrant_timeout_seconds() -> float:
+    return _float_env(
+        "QDRANT_TIMEOUT_SECONDS", DEFAULT_QDRANT_TIMEOUT_SECONDS, 0.5, 120.0
+    )
+
+
+VECTOR_BACKEND = os.getenv("VECTOR_BACKEND", DEFAULT_VECTOR_BACKEND).strip().lower() or DEFAULT_VECTOR_BACKEND
+QDRANT_URL = _qdrant_url()
+QDRANT_API_KEY = _qdrant_api_key()
+QDRANT_COLLECTION = _qdrant_collection()
+QDRANT_TIMEOUT_SECONDS = _qdrant_timeout_seconds()

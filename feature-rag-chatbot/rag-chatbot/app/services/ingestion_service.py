@@ -1,17 +1,29 @@
 """Business logic for claiming, parsing, indexing and reporting uploaded documents."""
 
 import asyncio
-import logging
 from collections.abc import Callable
+import inspect
+import logging
 
 import httpx
 
+from app.core.observability import outbound_correlation_headers
 from app.services.document_parser import extract_text
 
 LOGGER = logging.getLogger("blueai.rag.ingestion")
 
-Indexer = Callable[[str, str, str, str, str, int, int], int]
+Indexer = Callable[..., int]
 ParserFn = Callable[[bytes, str, str], str]
+
+
+def _indexer_supports_governance_kwargs(indexer: Indexer) -> bool:
+    try:
+        params = inspect.signature(indexer).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    names = {param.name for param in params}
+    has_var_kw = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in params)
+    return has_var_kw or ("access_scope" in names and "expires_at" in names)
 
 
 def safe_failure_reason(error: Exception) -> str:
@@ -37,7 +49,7 @@ async def claim_and_process_documents(
     *,
     parser: ParserFn = extract_text,
 ) -> int:
-    headers = {"X-Worker-Api-Key": api_key}
+    headers = {"X-Worker-Api-Key": api_key, **outbound_correlation_headers()}
     purge_response = await client.post(
         f"{base_url}/api/v1/internal/documents/purge",
         params={"limit": 100},
@@ -55,6 +67,7 @@ async def claim_and_process_documents(
     )
     response.raise_for_status()
     documents = response.json()
+    supports_governance_kwargs = _indexer_supports_governance_kwargs(indexer)
     for document in documents:
         document_id = document["id"]
         attempt_id = document["attemptId"]
@@ -74,6 +87,16 @@ async def claim_and_process_documents(
             )
             if not text.strip():
                 raise ValueError("Document contains no extractable text.")
+
+            access_scope = document.get("accessScope") or document.get("access_scope")
+            expires_at = document.get("expiresAt") or document.get("expires_at")
+            indexer_kwargs: dict[str, object] = {}
+            if supports_governance_kwargs:
+                if access_scope is not None:
+                    indexer_kwargs["access_scope"] = access_scope
+                if expires_at is not None:
+                    indexer_kwargs["expires_at"] = expires_at
+
             chunk_count = await asyncio.to_thread(
                 indexer,
                 document_id,
@@ -83,6 +106,7 @@ async def claim_and_process_documents(
                 text,
                 document["requestedChunkSize"],
                 document["requestedChunkOverlap"],
+                **indexer_kwargs,
             )
             result = {
                 "attemptId": attempt_id,

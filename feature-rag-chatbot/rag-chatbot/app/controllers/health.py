@@ -3,6 +3,7 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 
 from app.controllers.ingestion_controller import worker_status
 from app.core.config import (
@@ -13,10 +14,12 @@ from app.core.config import (
     _int_env,
     _is_production_env,
 )
+from app.core.observability import render_prometheus_metrics
 from app.services.runtime import RagRuntime, runtime
 from app.views.api_views import (
     format_health_response,
     format_http_error,
+    format_metrics_response,
     format_operational_readiness_response,
     format_startup_readiness_response,
 )
@@ -32,7 +35,7 @@ def health() -> dict[str, object]:
         gemini_configured=runtime.is_gemini_configured(),
         chat_model=os.getenv("GEMINI_CHAT_MODEL", DEFAULT_CHAT_MODEL),
         embedding_model=_embedding_model(),
-        index_present=index_dir.joinpath("index.faiss").exists(),
+        index_present=runtime.is_index_present(),
         index_embedding_model=RagRuntime._read_index_model(index_dir),
         document_worker_configured=bool(
             os.getenv("JAVA_API_BASE_URL") and os.getenv("JAVA_WORKER_API_KEY")
@@ -86,3 +89,9 @@ def operational_readiness() -> dict[str, str]:
             status_code=503, detail="Document worker has no recent successful poll."
         )
     return format_operational_readiness_response()
+
+
+@router.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    """Prometheus 0.0.4 exposition endpoint scraped on the private backend network."""
+    return format_metrics_response(render_prometheus_metrics())
