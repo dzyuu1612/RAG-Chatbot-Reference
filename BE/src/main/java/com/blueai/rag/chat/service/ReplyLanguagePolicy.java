@@ -92,6 +92,7 @@ public final class ReplyLanguagePolicy {
         State state = previous;
         if (state != null && "fr-FR".equals(state.code()) && !ReplyLanguages.frenchEnabled()) state = null;
         if (state != null && "ru-RU".equals(state.code()) && !ReplyLanguages.russianEnabled()) state = null;
+        if (state != null && "th-TH".equals(state.code()) && !ReplyLanguages.thaiEnabled()) state = null;
         if (state == null) {
             for (LlmChatMessage item : history) {
                 if ("user".equals(item.role())) state = next(item.content(), state);
@@ -109,6 +110,9 @@ public final class ReplyLanguagePolicy {
         if (ReplyLanguages.japaneseEnabled() && text.matches("(?:japanese|tieng nhat|日本語)(?: please)?")) return new State("ja-JP", true);
         if (ReplyLanguages.russianEnabled() && RussianLanguage.isLanguageName(text)) return new State("ru-RU", true);
         boolean frenchEnabled = ReplyLanguages.frenchEnabled();
+        if (isThaiLanguageOnlyRequest(message)) {
+            return new State(ThaiLanguage.request(message, text), true);
+        }
         if (frenchEnabled && isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
             return new State("fr-FR", true);
         }
@@ -119,6 +123,12 @@ public final class ReplyLanguagePolicy {
             if (clause.stripLeading().matches("^[\"'`“‘「『《].*")) continue;
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
+            if (ReplyLanguages.thaiEnabled()) {
+                String thaiPreference = ThaiLanguage.request(clause, command);
+                if (thaiPreference != null && thaiPreference.equals(ReplyLanguages.canonical(thaiPreference))) {
+                    preference = thaiPreference;
+                }
+            }
             if (ReplyLanguages.russianEnabled()) {
                 String russianPreference = RussianLanguage.requestedLanguage(command);
                 if (russianPreference != null) preference = russianPreference;
@@ -162,6 +172,7 @@ public final class ReplyLanguagePolicy {
         }
         if (preference != null) return new State(preference, true);
         if (previous != null && previous.explicit()) return previous;
+        if (ReplyLanguages.thaiEnabled() && previous != null && ThaiLanguage.isQuantitySlot(message == null ? "" : message)) return previous;
         String detected = detect(message);
         return detected == null ? (previous == null ? new State("vi", false) : previous) : new State(detected, false);
     }
@@ -181,11 +192,18 @@ public final class ReplyLanguagePolicy {
         return RussianLanguage.isLanguageName(text) || RussianLanguage.isLanguageCommand(text);
     }
 
+    public static boolean isThaiLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.thaiEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = ThaiLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
     public static String detect(String message) {
         String original = message == null ? "" : message;
         String sample = Normalizer.normalize(IDENTIFIERS.matcher(original).replaceAll(" "), Normalizer.Form.NFKC);
         String normalized = normalize(sample);
         if (normalized.isBlank() || NEUTRAL.contains(normalized)) return null;
+        if (ThaiLanguage.hasScript(sample)) return ReplyLanguages.thaiEnabled() ? "th-TH" : null;
         if (RussianLanguage.hasCyrillic(sample)) {
             String other = RussianLanguage.withoutCyrillic(sample);
             long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
@@ -271,6 +289,7 @@ public final class ReplyLanguagePolicy {
 
     public static String instruction(State state) {
         return "\nReply language for this turn: " + state.name() + " (" + state.code() + "). "
+                + ("th-TH".equals(state.code()) ? "ตอบเป็นภาษาไทยอย่างสุภาพ รวมถึงคำถามและข้อความเมื่อข้อมูลไม่เพียงพอ แปลชื่อเมนูตามหลักฐานเท่านั้น คง eSIM, iPhone, EID, *#06#, SKU, ตัวเลข สกุลเงิน และเงื่อนไขตามแหล่งข้อมูล อย่าสันนิษฐานว่าผู้ใช้เดินทางจากประเทศไทยหรือใช้เงินบาทเพียงเพราะใช้ภาษาไทย. " : "")
                 + ("ru-RU".equals(state.code()) ? "Отвечайте по-русски, включая уточнения и сообщения об ошибках. "
                     + "Сохраняйте исходные SKU, APN, URL, цены, валюты, объём данных, сроки и покрытие. "
                     + "Переводите названия меню только по подтверждённой инструкции. Не определяйте гражданство, валюту или страну поездки по языку. " : "")

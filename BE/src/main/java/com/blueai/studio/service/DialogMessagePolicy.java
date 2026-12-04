@@ -22,7 +22,8 @@ final class DialogMessagePolicy {
 
     static boolean isIndependentRequest(String message, String normalized, boolean hasRecognizedEntity) {
         if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)) return false;
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)) return false;
         int words = normalized.isBlank() ? 0 : normalized.split(" ").length;
         long han = normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
         boolean chineseRequest = han >= 4 && !isGreetingOnly(normalized)
@@ -36,7 +37,11 @@ final class DialogMessagePolicy {
         boolean japaneseRequest=normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
                 ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA) && !isGreetingOnly(normalized)
                 &&Pattern.compile("どう|なぜ|何|いつ|どこ|教えて|ください|インストール|使えない|圏外|おすすめ|購入|返金").matcher(normalized).find();
-        return chineseRequest || koreanRequest || japaneseRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
+        boolean thaiRequest = com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()
+                && com.blueai.rag.chat.service.ThaiLanguage.hasScript(message)
+                && Pattern.compile("อย่างไร|ยังไง|ทำไม|เมื่อไหร่|เท่าไหร่|ติดตั้ง|เปิดใช้งาน|โรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ขอคำแนะนำ")
+                        .matcher(com.blueai.rag.chat.service.ThaiLanguage.text(message)).find();
+        return chineseRequest || koreanRequest || japaneseRequest || thaiRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
                 || (words >= 4 && !hasRecognizedEntity && REQUEST_CUE.matcher(normalized).find());
     }
 }

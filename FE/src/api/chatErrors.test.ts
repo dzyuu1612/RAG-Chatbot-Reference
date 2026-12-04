@@ -47,6 +47,13 @@ describe('chat request errors', () => {
     expect(message.error).toEqual({ category: 'quota', code: 'RAG_RATE_LIMITED' });
   });
 
+  it('uses Thai for a localized 429 and suppresses the upstream error', () => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, 429, 'RAG_RATE_LIMITED', 17, 'th-TH'));
+    expect(message.content).toContain('17 วินาที');
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY/);
+    expect(message.error).toEqual({ category: 'quota', code: 'RAG_RATE_LIMITED' });
+  });
+
   it('handles fetch rejection and unknown thrown values without exposing details', () => {
     expect(chatErrorToMessage(new TypeError(upstream)).error?.category).toBe('network');
     expect(chatErrorToMessage(upstream).error?.category).toBe('service');

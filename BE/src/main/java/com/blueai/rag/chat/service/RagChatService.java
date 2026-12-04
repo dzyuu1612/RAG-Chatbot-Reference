@@ -124,7 +124,8 @@ public class RagChatService {
         BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
         requireActiveUser(ownerId);
         boolean needsLocaleForQuota = ReplyLanguages.russianEnabled()
-                && RussianLanguage.isSlot(question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", ""));
+                && RussianLanguage.isSlot(question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", ""))
+                || ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(question);
         if (!needsLocaleForQuota) checkUserQuota(ownerId);
         Conversation conversation = findOwnedConversation(ownerId, conversationId);
         RagChatDialogCoordinator.ActiveConfiguration activeConfiguration = dialogCoordinator.loadActiveConfiguration();

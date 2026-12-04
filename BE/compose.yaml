@@ -108,6 +108,7 @@ services:
       APP_CHAT_JAPANESE_ENABLED: ${APP_CHAT_JAPANESE_ENABLED:-true}
       APP_CHAT_FRENCH_ENABLED: ${APP_CHAT_FRENCH_ENABLED:-true}
       APP_CHAT_RUSSIAN_ENABLED: ${APP_CHAT_RUSSIAN_ENABLED:-false}
+      APP_CHAT_THAI_ENABLED: ${APP_CHAT_THAI_ENABLED:-false}
       APP_RAG_RETRIEVAL_SEARCH_PATH: ${APP_RAG_RETRIEVAL_SEARCH_PATH:-/v1/retrieval/search}
       # Keep unreviewed SYNTHETIC_DEMO records out of the main application.
       # Tests enable them explicitly through the Spring test profile.

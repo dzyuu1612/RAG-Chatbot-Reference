@@ -64,6 +64,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class OrderSelectionHandoffIntegrationTest {
 
     @Autowired ProductCatalogService catalog;
+    @Autowired ProductAdvisor advisor;
     @Autowired ProductRepository products;
     @Autowired UserRepository users;
     @Autowired ConversationRepository conversations;
@@ -335,6 +336,96 @@ class OrderSelectionHandoffIntegrationTest {
         }
         assertThat(capturedRetrievalQueries).hasSize(3).allMatch(query -> query.contains("procédure de commande"));
         retrieval.verify();
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void thaiSalesAndSupportAcrossAuthenticatedChatAndPublishedWidget() throws Exception {
+        String thaiFlag = "blueai.chat.thai-enabled";
+        String russianFlag = "blueai.chat.russian-enabled";
+        String previousThai = System.getProperty(thaiFlag);
+        String previousRussian = System.getProperty(russianFlag);
+        System.setProperty(thaiFlag, "true");
+        System.setProperty(russianFlag, "false");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("VN-TH-FIRST-86K", "VN", 30, 3, "86000"),
+                    plan("VN-TH-SECOND-121K", "VN", 30, 5, "121000")
+            ));
+            catalog.sync();
+            var bot = botWithoutCheckoutNode();
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "Thai sales and support"));
+            String address = "127.20.1.41";
+            var widget = runtime.createSession(bot.bot().publicKey(), address);
+            expectKbRetrievalSuccess(4);
+            when(completion.complete(anyList())).thenAnswer(invocation -> {
+                List<LlmChatMessage> messages = invocation.getArgument(0);
+                assertThat(messages.getFirst().content()).contains("Thai (th-TH)", "Quy trinh tu van ban hang");
+                return messages.getLast().content().contains("ติดตั้ง")
+                        ? "ตรวจสอบว่า iPhone รองรับ eSIM และกด *#06# เพื่อดู EID"
+                        : "คุณเลือกแพ็กเกจราคา 50,000 VND";
+            });
+            var turns = List.of("อยากซื้อ eSIM 5G ค่ะ", "ไปเวียดนามค่ะ", "๓๑ วันค่ะ", "เปลี่ยนเป็น 30 วันค่ะ",
+                    "ขอซื้อแพ็กเกจราคา 121,000 VND ค่ะ", "ติดตั้ง eSIM บน iPhone ยังไง");
+            List<List<String>> expected = List.of(List.of("ประเทศไหน"), List.of("กี่วัน"),
+                    List.of("30 วัน", "31 วัน"), List.of("VN-TH-FIRST-86K", "VN-TH-SECOND-121K"),
+                    List.of("เลือกแพ็กเกจ", "VN-TH-SECOND-121K", "121,000 VND", "SANDBOX"),
+                    List.of("iPhone", "*#06#", "EID"));
+            for (int index = 0; index < turns.size(); index++) {
+                String turn = turns.get(index);
+                var web = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(turn));
+                var request = new RuntimeMessageRequest(UUID.randomUUID().toString(), turn);
+                var publicResult = runtime.message(widget.sessionId(), widget.accessToken(), request, address);
+                for (String answer : List.of(web.assistantMessage().content(), publicResult.result().message())) {
+                    assertThat(answer).as("Thai turn %s", turn).contains(expected.get(index)).doesNotContain("[S1]", "50,000 VND");
+                }
+                if (index == 4) {
+                    assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("VN-TH-SECOND-121K");
+                    assertThat(persistedWidgetSelectedSku(widget.sessionId())).isEqualTo("VN-TH-SECOND-121K");
+                    var replay = runtime.message(widget.sessionId(), widget.accessToken(), request, address);
+                    assertThat(replay.result().message()).isEqualTo(publicResult.result().message());
+                }
+            }
+            retrieval.verify();
+        } finally {
+            if (previousThai == null) System.clearProperty(thaiFlag); else System.setProperty(thaiFlag, previousThai);
+            if (previousRussian == null) System.clearProperty(russianFlag); else System.setProperty(russianFlag, previousRussian);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void thaiCheckoutRejectsAmbiguousAndChangedQuotesAndConfirmsAnOrdinal() {
+        String flag = "blueai.chat.thai-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            String first = "VN-TH-FIRST-86K";
+            String second = "VN-TH-SECOND-86K";
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan(first, "VN", 7, 3, "86000"),
+                    plan(second, "VN", 7, 5, "86000")
+            ));
+            catalog.sync();
+            var shown = advisor.grounding("อยากซื้อ eSIM ไปเวียดนาม 7 วัน", List.of());
+            String firstDisplayed = shown.facts().getFirst().sku();
+            assertThat(shown.facts()).hasSize(2);
+            var numbered = advisor.grounding("ขอสั่งซื้อแพ็กเกจแรกค่ะ", List.of(), false, shown.continuation());
+            assertThat(numbered.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo(firstDisplayed);
+            assertThat(advisor.grounding("ขอซื้อแพ็กเกจราคา 86,000 VND ค่ะ", List.of(), false, shown.continuation()).details())
+                    .contains(ProductAdvisor.Detail.SELECTION);
+            assertThat(advisor.grounding("ขอสั่งซื้อแพ็กเกจแรกค่ะ", List.of()).isOrderSelection()).isFalse();
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan(first, "VN", 7, 3, "99000"),
+                    plan(second, "VN", 7, 5, "99000")
+            ));
+            catalog.sync();
+            var changed = advisor.grounding("ขอสั่งซื้อแพ็กเกจแรกค่ะ", List.of(), false, shown.continuation());
+            assertThat(changed.isOrderSelection()).isFalse();
+            assertThat(changed.details()).contains(ProductAdvisor.Detail.SELECTION);
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
     }
 
     @Test

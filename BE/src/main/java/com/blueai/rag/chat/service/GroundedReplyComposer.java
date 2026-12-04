@@ -156,6 +156,7 @@ public class GroundedReplyComposer {
         if (text == null || language == null) return false;
         return switch (language.code()) {
             case "ru-RU" -> RussianLanguage.isRussian(text);
+            case "th-TH" -> ThaiLanguage.hasScript(text);
             case "ja-JP" -> text.codePoints().anyMatch(cp -> {
                 var script = Character.UnicodeScript.of(cp);
                 return script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA;
@@ -183,6 +184,7 @@ public class GroundedReplyComposer {
 
     public static Reply safeFallback(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "th-TH" -> "ขณะนี้ยังไม่สามารถให้คำตอบที่เชื่อถือได้ กรุณาลองอีกครั้งภายหลังหรือติดต่อฝ่ายบริการลูกค้า";
             case "ru-RU" -> "Сейчас не удалось подготовить надёжный ответ. Попробуйте позже или обратитесь в службу поддержки.";
             case "fr-FR" -> "Désolé, je ne peux pas fournir une réponse fiable pour le moment. Réessayez plus tard ou contactez le service client.";
             case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
@@ -195,6 +197,7 @@ public class GroundedReplyComposer {
 
     public static Reply insufficient(ReplyLanguagePolicy.State language) {
         return new Reply(switch (language.code()) {
+            case "th-TH" -> "ข้อมูลที่ตรวจสอบได้ยังไม่เพียงพอ กรุณาระบุรายละเอียดเพิ่มเติมเพื่อให้ตรวจสอบได้ตรงคำถาม";
             case "ru-RU" -> "У меня недостаточно подтверждённых сведений для точного ответа. Уточните, пожалуйста, ваш вопрос.";
             case "fr-FR" -> "Je ne dispose pas d’informations vérifiées suffisantes pour répondre avec certitude. Pouvez-vous préciser votre demande ?";
             case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
@@ -207,6 +210,7 @@ public class GroundedReplyComposer {
 
     private static Reply clarifyNetworkControls(ReplyLanguagePolicy.State language) {
         return new Reply(switch(language.code()) {
+            case "th-TH" -> "กรุณาระบุรุ่นโทรศัพท์และเวอร์ชันระบบปฏิบัติการ เพื่อให้แนะนำการตั้งค่าได้ตรงกับเครื่อง";
             case "ru-RU" -> "Укажите модель устройства и версию операционной системы, чтобы я мог подсказать нужную настройку.";
             case "fr-FR" -> "Pour vous indiquer le bon réglage, précisez le modèle de votre appareil et sa version du système.";
             case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";

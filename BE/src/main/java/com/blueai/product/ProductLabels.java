@@ -11,6 +11,7 @@ final class ProductLabels {
         return language.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
                 : language.startsWith("en") ? Locale.US : language.startsWith("ko") ? Locale.KOREAN
                 : language.startsWith("ja") ? Locale.JAPAN : language.startsWith("fr") ? Locale.FRANCE
+                : language.startsWith("th") ? Locale.forLanguageTag("th-TH")
                 : language.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
