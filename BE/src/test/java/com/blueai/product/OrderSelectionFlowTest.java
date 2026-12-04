@@ -634,4 +634,176 @@ class OrderSelectionFlowTest {
         assertThat(ambiguousCurrency.details()).contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
         assertThat(ambiguousCurrency.isOrderSelection()).isFalse();
     }
+
+    @Test
+    void frenchShortDataSlotsRefusalsOrderHeaderLabelsAndHelpersWorkEndToEnd() {
+        var fr = new ReplyLanguagePolicy.State("fr-FR", false);
+        var parser = new ProductQueryParser();
+
+        // Short French data slot replies (10 Go, 500 Mo, 1 Go/jour, 10 Go au total) vs "3 mo plan for japan" / "3 mo contract"
+        for (String slot : List.of("10 Go", "10 Go au total")) {
+            var parsed = ProductDataRequirement.parse(slot);
+            assertThat(parsed.requirement()).as(slot).isNotNull();
+            assertThat(parsed.requirement().minimumMb()).isEqualByComparingTo("10240");
+            assertThat(parsed.requirement().period()).isEqualTo(ProductFacts.DataAllowance.Period.TOTAL);
+        }
+        var dailyGo = ProductDataRequirement.parse("1 Go/jour");
+        assertThat(dailyGo.requirement().minimumMb()).isEqualByComparingTo("1024");
+        assertThat(dailyGo.requirement().period()).isEqualTo(ProductFacts.DataAllowance.Period.DAILY);
+        var shortMo = ProductDataRequirement.parse("500 Mo");
+        assertThat(shortMo.requirement()).isNotNull();
+        assertThat(shortMo.requirement().minimumMb()).isEqualByComparingTo("500");
+        assertThat(shortMo.requirement().period()).isEqualTo(ProductFacts.DataAllowance.Period.TOTAL);
+        assertThat(ProductDataRequirement.parse("2 go to japan").mentioned()).isFalse();
+        assertThat(ProductDataRequirement.parse("3 mo contract").mentioned()).isFalse();
+
+        // French orderHeader replay in displayedSkus + hardened FRENCH_REFUSAL
+        var offers = advisor.grounding("Je voudrais une eSIM au Japon pour 7 jours.", List.of(), true, null);
+        var selected = advisor.grounding("Je prends le deuxième forfait.", List.of(), true, offers.continuation());
+        String frOrderReply = selected.orderSelectionFallbackReply(fr).orElseThrow();
+        assertThat(frOrderReply).contains("Couverture: ", "Validité: ", "Données: ", "Prix de vente conseillé: ", "Technologie réseau compatible: ");
+        assertThat(ProductSelection.displayedSkus(frOrderReply)).containsExactly("JP-MID");
+        for (String refusal : List.of(
+                "Je ne veux pas prendre le deuxième forfait.",
+                "Je ne le prends pas.",
+                "Je ne souhaite pas commander.",
+                "Je ne prends aucun.",
+                "Non, je prends pas.")) {
+            assertThat(ProductSelection.isOrderSelection(refusal)).as(refusal).isFalse();
+        }
+
+        // French budget formats & durations & regions & requirements
+        var prefixGrouped = new ProductBudgetInput.State();
+        prefixGrouped.apply("budget de € 1 500");
+        assertThat(prefixGrouped.value().amount()).isEqualByComparingTo("1500");
+        assertThat(prefixGrouped.value().currencyCode()).isEqualTo("EUR");
+        var dotDecimal = new ProductBudgetInput.State();
+        dotDecimal.apply("1 500.50 EUR maximum");
+        assertThat(dotDecimal.value().amount()).isEqualByComparingTo("1500.50");
+        assertThat(dotDecimal.value().currencyCode()).isEqualTo("EUR");
+        var dongBudget = new ProductBudgetInput.State();
+        dongBudget.apply("1 500 dong svp");
+        assertThat(dongBudget.value().amount()).isEqualByComparingTo("1500");
+        assertThat(dongBudget.value().currencyCode()).isEqualTo("VND");
+        var bareGrouped = new ProductBudgetInput.State();
+        bareGrouped.apply("budget de 200 000 pour 2 personnes");
+        assertThat(bareGrouped.amount).isEqualByComparingTo("200000");
+        assertThat(bareGrouped.pending).isTrue();
+        bareGrouped.apply("en vnd merci");
+        assertThat(bareGrouped.value().currencyCode()).isEqualTo("VND");
+        bareGrouped.apply("sans limite de budget");
+        assertThat(bareGrouped.amount).isNull();
+        assertThat(bareGrouped.pending).isFalse();
+
+        assertThat(parser.parse("eSIM Japon vingt-et-un jours", List.of(), null).days()).isEqualTo(21);
+        assertThat(parser.parse("eSIM Japon trente-et-un jours", List.of(), null).days()).isEqualTo(31);
+        assertThat(parser.parse("eSIM Japon deux ou trois jours", List.of(), null).details())
+                .contains(ProductAdvisor.Detail.MULTIPLE_DURATIONS);
+        assertThat(parser.parse("eSIM Japon deux mois", List.of(), null).details())
+                .contains(ProductAdvisor.Detail.CALENDAR_MONTH);
+        assertThat(ProductCountryMatcher.countryInput("pas le Japon, mais la Corée", true, false).included())
+                .containsExactly("KR");
+        assertThat(ProductCountryMatcher.countryInput("au lieu du Japon, seulement la Corée", true, false).included())
+                .containsExactly("KR");
+        assertThat(ProductCountryMatcher.countryInput("tous sauf le Japon, sans le Japon, hors Japon, excepté le Japon", true, false).excluded())
+                .containsExactly("JP");
+        assertThat(parser.parse("Je voudrais une eSIM Asie pour 7 jours", List.of(), null).region()).isEqualTo("Asia");
+        assertThat(parser.parse("Je voudrais une eSIM Afrique pour 7 jours", List.of(), null).region()).isEqualTo("Africa");
+        assertThat(parser.parse("Je voudrais une eSIM Amérique du Nord pour 7 jours", List.of(), null).region()).isEqualTo("North America");
+        assertThat(parser.parse("Je voudrais une eSIM Océanie pour 7 jours", List.of(), null).region()).isEqualTo("Oceania");
+        assertThat(parser.parse("Je voudrais une eSIM mondial pour 7 jours", List.of(), null).region()).isEqualTo("Global");
+        assertThat(parser.parse("Japon ou Corée eSIM 7 jours", List.of(), null).details())
+                .contains(ProductAdvisor.Detail.ALTERNATIVES);
+        assertThat(parser.parse("Payer ma commande", List.of(), null).details())
+                .contains(ProductAdvisor.Detail.TRANSACTION);
+        assertThat(ProductSalesFlow.bareDays("oui, 7")).isEqualTo(7);
+        assertThat(ProductSalesFlow.unclearDays("7 ou 10")).isTrue();
+        var frReqs = ProductSalesRequirements.update(ProductSalesRequirements.empty(),
+                "2 personnes, partage de connexion, pas besoin de recharge", true);
+        assertThat(frReqs.quantity()).isEqualTo(2);
+        assertThat(frReqs.topUpRequired()).isNull();
+        assertThat(frReqs.pending()).contains(ProductSalesRequirements.Clarification.CAPABILITIES);
+    }
+
+    @Test
+    void russianCountriesDurationsBudgetsDataDatesAndTurn1HighestPriceWork() {
+        withRussian(() -> {
+            var parser = new ProductQueryParser();
+            assertThat(parser.parse("Нужна eSIM в Корею на 7 дней", List.of(), null).countries()).containsExactly("KR");
+            assertThat(parser.parse("Нужна eSIM в Южную Корею на 7 дней", List.of(), null).countries()).containsExactly("KR");
+            assertThat(parser.parse("Нужна eSIM в США на 7 дней", List.of(), null).countries()).containsExactly("US");
+            assertThat(parser.parse("Нужна eSIM в Соединенные Штаты на 7 дней", List.of(), null).countries()).containsExactly("US");
+            assertThat(parser.parse("Нужна eSIM в ОАЭ на 7 дней", List.of(), null).countries()).containsExactly("AE");
+            assertThat(ProductCountryMatcher.countryCodes("в Турцию, Великобританию, Индонезию, Малайзию, Индию, на Филиппины, в Камбоджу, Швейцарию, Египет, Гонконг"))
+                    .containsExactlyInAnyOrder("TR", "GB", "ID", "MY", "IN", "PH", "KH", "CH", "EG", "HK");
+
+            var northAmerica = parser.parse("Нужна eSIM в Северную Америку на 7 дней", List.of(), null);
+            assertThat(northAmerica.region()).isEqualTo("North America");
+            assertThat(northAmerica.countries()).isEmpty();
+            assertThat(parser.parse("Нужна глобальная eSIM на 7 дней", List.of(), null).region()).isEqualTo("Global");
+            assertThat(ProductCountryMatcher.countryInput("не хочу в Японию, вместо Японии в Корею", true, false).included())
+                    .containsExactly("KR");
+            assertThat(ProductCountryMatcher.countryInput("за исключением Японии", true, false).excluded())
+                    .containsExactly("JP");
+
+            assertThat(parser.parse("Нужна eSIM для Вьетнама на 1 месяц", List.of(), null).details())
+                    .contains(ProductAdvisor.Detail.CALENDAR_MONTH);
+            assertThat(ProductSalesFlow.next("следующая страница")).isTrue();
+            assertThat(ProductSalesFlow.next("дальше")).isTrue();
+            assertThat(ProductSalesFlow.next("показать ещё")).isTrue();
+            assertThat(ProductSalesFlow.browse("покажите все пакеты")).isTrue();
+
+            var start = parser.parse("Нужна eSIM в Японию на 7 дней", List.of(), null);
+            var priceAsk = parser.parse("Сколько стоит eSIM?", List.of(), start.continuation());
+            assertThat(priceAsk.countries()).containsExactly("JP");
+            assertThat(priceAsk.days()).isEqualTo(7);
+
+            var hyphenBudget = parser.parse("Нужна eSIM во Вьетнаме на 7 дней. Мой бюджет - 200 000 VND.", List.of(), null);
+            assertThat(hyphenBudget.budget().amount()).isEqualByComparingTo("200000");
+            assertThat(hyphenBudget.budget().currencyCode()).isEqualTo("VND");
+            var negativeBudget = new ProductBudgetInput.State();
+            negativeBudget.apply("Мой бюджет -200 VND");
+            assertThat(negativeBudget.value()).isNull();
+            var trailingProse = parser.parse("Нужна eSIM, бюджет 20 USD на 7 дней в Японию", List.of(), null);
+            assertThat(trailingProse.budget().amount()).isEqualByComparingTo("20");
+            assertThat(trailingProse.budget().currencyCode()).isEqualTo("USD");
+            assertThat(parser.parse("Нужна eSIM в Японию на 7 дней, бюджет 700 рублей", List.of(), null).details())
+                    .contains(ProductAdvisor.Detail.BUDGET_CURRENCY);
+
+            assertThat(ProductDataRequirement.parse("не более 5 ГБ").requirement().relation())
+                    .isEqualTo(ProductDataRequirement.Relation.MAXIMUM);
+            assertThat(ProductDataRequirement.parse("ровно 5 ГБ").requirement().relation())
+                    .isEqualTo(ProductDataRequirement.Relation.EXACT);
+            assertThat(ProductDataRequirement.parse("Мне не нужно 10 ГБ").ambiguous()).isTrue();
+            assertThat(ProductDataRequirement.parse("без 10 ГБ").ambiguous()).isTrue();
+            assertThat(ProductDataRequirement.parse("3–5 ГБ").ambiguous()).isTrue();
+            assertThat(ProductDataRequirement.parse("2 ГБ/сутки").requirement().period())
+                    .isEqualTo(ProductFacts.DataAllowance.Period.DAILY);
+            assertThat(ProductDataRequirement.parse("неограниченный трафик").requirement().unlimited()).isTrue();
+
+            assertThat(ProductSelection.ordinal("пакет 2")).isEqualTo(2);
+            assertThat(ProductSelection.ordinal("второе предложение")).isEqualTo(2);
+            assertThat(ProductSelection.isDeicticThisPlan("эту eSIM")).isTrue();
+            assertThat(ProductSelection.isBareOrderClose("подтверждаю")).isTrue();
+            assertThat(ProductSelection.preference("с самым большим объёмом данных"))
+                    .isEqualTo(ProductSelection.Preference.HIGHEST_DATA);
+            assertThat(ProductSelection.priceChoice("Беру за 7 дней")).isNull();
+
+            // Turn-1 HIGHEST_PRICE when previousDisplayed is empty
+            plans.add(fact("VN-LOW", Set.of("VN"), 30, BigDecimal.valueOf(2048), false, "7.30", "USD", "SANDBOX"));
+            plans.add(fact("VN-TOP", Set.of("VN"), 30, BigDecimal.valueOf(5120), false, "19.95", "USD", "SANDBOX"));
+            var turn1Highest = advisor.grounding("Какой самый дорогой eSIM во Вьетнам на 30 дней?", List.of(), true, null);
+            assertThat(turn1Highest.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(turn1Highest.facts()).extracting(ProductFacts::sku).containsExactly("VN-TOP");
+
+            // Dot dates & partial dates
+            var dotDates = ProductTravelDates.parse("выезд 15.02.2026 и возвращение 20.02.2026");
+            assertThat(dotDates.invalid()).isFalse();
+            assertThat(dotDates.range().elapsedDays()).isEqualTo(5);
+            assertThat(ProductTravelDates.parse("выезд 01.02.2026").invalid()).isTrue();
+            assertThat(ProductTravelDates.parse("1 декабря").invalid()).isTrue();
+        });
+        // Russian displayedSkus must be guarded when russianEnabled() is false
+        assertThat(ProductSelection.displayedSkus("Пакеты из синхронизированного каталога (вариантов: 1)\n- VN-1 — VN")).isEmpty();
+    }
 }

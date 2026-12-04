@@ -124,17 +124,17 @@ final class ProductQueryParser {
     }
 
     private static final Pattern SKU = Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159}|[a-z][a-z0-9]{1,31}(?=[a-z0-9-]*\\d)(?:-[a-z0-9]{1,32}){1,6}(?![a-z0-9-]))");
-    private static final Pattern COMPARE = Pattern.compile("so sanh|\\bcompare\\b|比较|比較|비교|比べ");
-    private static final Pattern CHANGE_DESTINATION = Pattern.compile("doi sang|chuyen (?:sang|diem den)|thay diem den|change (?:my )?(?:destination|country)|(?:switch|change|instead) to|改去|改到|换到|換到|목적지.*변경|行き先.*変更|渡航先.*変更|目的地.*変更|に変更|へ変更");
+    private static final Pattern COMPARE = Pattern.compile("so sanh|\\b(?:compare|compar(?:er|ez|ons|aison))\\b|比较|比較|비교|比べ|сравн(?:ить|и|ите|ение)|เปรียบเทียบ|เทียบ(?:แพ็กเกจ|แพคเกจ|แพ็คเกจ|ให้หน่อย)?");
+    private static final Pattern CHANGE_DESTINATION = Pattern.compile("doi sang|chuyen (?:sang|diem den)|thay diem den|change (?:my )?(?:destination|country)|(?:switch|change|instead) to|\\b(?:changer|changez|modifier|modifiez)\\s+(?:de\\s+|la\\s+|ma\\s+)?(?:destination|pays)\\b|\\b(?:changer|passer|opter)\\s+pour\\b|改去|改到|换到|換到|목적지.*변경|行き先.*変更|渡航先.*変更|目的地.*変更|に変更|へ変更|(?:сменить|поменять|изменить)\\s+(?:страну|направление)|другую страну|вместо этого\\s+(?:в|во|на)|เปลี่ยน(?:ประเทศ|ปลายทาง|จุดหมาย)|ไป(?:ประเทศ)?อื่น|เปลี่ยนเป็น");
     private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日|일(?!본)|날)(?![a-z])");
     private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|주(?:일)?|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
-    private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|1)\\s+(?:calendar\\s+)?month\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月|(?:한|1)\\s*(?:달|개월)|1\\s*(?:か月|ヶ月|カ月))");
+    private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|\\d{1,4})\\s+(?:calendar\\s+)?months?\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)个?月|(?:한|1)\\s*(?:달|개월)|1\\s*(?:か月|ヶ月|カ月))");
     private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|activation|refund|qr|signal|error|setup|installer|activer|depanner|remboursement|panne|erreur)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|check\\s*(?:thiet bi|may|dien thoai|iphone|samsung|eid|lock|unlock)|kiem tra\\s*(?:thiet bi|may|dien thoai|iphone|samsung|tuong thich|esim|eid|lock|unlock)|(?:thiet bi|may|dien thoai|iphone|samsung).{0,25}(?:co\\s+(?:ho tro|dung duoc|sai duoc|xai duoc|tuong thich)|dung duoc esim)|cach\\s*(?:kiem tra|check).{0,25}(?:thiet bi|may|esim|lock|unlock)|\\b(?:compatibilite|telephone (?:est )?compatible|telephone (?:est )?verrouille|pas de reseau|ne fonctionne pas)\\b|\\b(?:check\\s+(?:my\\s+)?(?:device|phone|compatibility|eid)|device\\s+compatibility|is\\s+my\\s+(?:phone|device)\\s+(?:compatible|unlocked|locked)|does\\s+my\\s+(?:phone|device)\\s+support\\s+esim|how\\s+to\\s+check\\s+(?:if\\s+)?(?:my\\s+)?(?:phone|device|esim))\\b|检查设备|检查手机|查询设备|设备兼容|是否支持esim|查看eid|기기\\s*(?:확인|호환)|단말기\\s*(?:확인|호환)|휴대폰\\s*(?:확인|호환)|esim\\s*지원\\s*(?:기기|여부|확인)|호환\\s*(?:기기|여부|확인)|端末\\s*(?:の)?(?:確認|互換)|機種\\s*(?:確認|対応)|対応機種|esim\\s*(?:対応確認|使えるか確認)|simロック確認|安装|安裝|激活|啟用|故障|无法|無法|没信号|沒有信號|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제|インストール|アクティベート|開通|接続でき|使えない|圏外|データローミング|返金|不具合");
-    private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|asia|southeast\\s+asia|north\\s+america|south\\s+america|latin\\s+america|middle\\s+east|africa|oceania|global|worldwide|regional|multi[- ]?country|multi[- ]?region)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセアニア|グローバル|周遊|複数国");
-    private static final Pattern NAMED_BUNDLE = Pattern.compile("\\b(?:gói|goi|package|plan)\\s+[A-Z]{2,}[A-Z0-9-]*\\s+[A-Z0-9]{1,4}\\b", Pattern.UNICODE_CASE);
+    private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|asia|southeast\\s+asia|north\\s+america|south\\s+america|latin\\s+america|middle\\s+east|africa|oceania|global|worldwide|regional|multi[- ]?country|multi[- ]?region|asie(?:\\s+du\\s+sud[- ]est)?|afrique|amerique\\s+du\\s+(?:nord|sud)|oceanie|mondial(?:e|es)?|multi[- ]?pays)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセアニア|グローバル|周遊|複数国|мультистранов\\p{L}*|несколько\\s+стран|ยุโรป|เอเชีย(?:ตะวันออกเฉียงใต้|แปซิฟิก)?|อาเซียน|อเมริกา(?:เหนือ|ใต้)|แอฟริกา|โอเชียเนีย|ทั่วโลก|หลายประเทศ");
+    private static final Pattern NAMED_BUNDLE = Pattern.compile("\\b(?:gói|goi|package|plan|forfait)\\s+[A-Z]{2,}[A-Z0-9-]*\\s+[A-Z0-9]{1,4}\\b", Pattern.UNICODE_CASE);
     private static final Pattern EXPLICIT_APAC_BUNDLE = Pattern.compile("(?<![A-Za-z0-9])(APAC(?:\\s+|-)([A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
     private static final Pattern HYPHEN_APAC_BUNDLE = Pattern.compile("(?<![a-z0-9])(apac-[a-z0-9]{1,4})(?![a-z0-9-])");
-    private static final Pattern NAMED_BUNDLE_CODE = Pattern.compile("(?iu)(?<!\\p{L})(?:gói|goi|package|plan)\\s+((?-i:[A-Z]{2,}[A-Z0-9-]*(?:\\s+[A-Z0-9]{1,4})?|[A-Z][A-Za-z0-9-]+\\s+[A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
+    private static final Pattern NAMED_BUNDLE_CODE = Pattern.compile("(?iu)(?<!\\p{L})(?:gói|goi|package|plan|forfait)\\s+((?-i:[A-Z]{2,}[A-Z0-9-]*(?:\\s+[A-Z0-9]{1,4})?|[A-Z][A-Za-z0-9-]+\\s+[A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
     private static final Pattern TRAILING_UNIT_OR_DURATION = Pattern.compile("(?iu)^\\s*(?:\\d+(?:[.,]\\d+)?\\s*)?(?:ngày|ngay|days?|tuần|tuan|weeks?|tháng|thang|months?|gb|mb|tb|vnd|usd|eur|gbp|cny|jpy|krw)(?!\\p{L})");
     private static final Set<String> NON_BUNDLE_CODES = Set.of(
             "ESIM", "E-SIM", "SIM", "GB", "MB", "TB", "2G", "3G", "4G", "5G",
@@ -142,26 +142,26 @@ final class ProductQueryParser {
             "VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW"
     );
     private static final List<Map.Entry<String, Pattern>> CANONICAL_REGIONS = List.of(
-            Map.entry("North America", Pattern.compile("(?<![a-z])(?:north\\s+america|bac\\s+my)(?![a-z])|北美洲|北美|북아메리카|북미|北アメリカ|北米")),
-            Map.entry("South America", Pattern.compile("(?<![a-z])(?:south\\s+america|nam\\s+my)(?![a-z])|南美洲|南美|남아메리카|남미|南アメリカ|南米")),
-            Map.entry("Global", Pattern.compile("(?<![a-z])(?:global|worldwide|toan\\s+cau)(?![a-z])|全球|글로벌|グローバル")),
-            Map.entry("Asia", Pattern.compile("(?<![a-z])(?:southeast\\s+asia|se\\s+asia|dong\\s+nam\\s+a|chau\\s+a|asia|asean|apac)(?![a-z])|东南亚|東南亞|亚洲|亞洲|亚太|亞太|동남아시아|동남아|아시아|아태|東南アジア|アジア太平洋|アジア")),
-            Map.entry("Europe", Pattern.compile("(?<![a-z])(?:europe|chau\\s+au|e\\.?u\\.?)(?![a-z])|欧洲|歐洲|유럽|ヨーロッパ|欧州")),
-            Map.entry("Africa", Pattern.compile("(?<![a-z])(?:africa|chau\\s+phi)(?![a-z])|非洲|아프리카|アフリカ")),
-            Map.entry("Oceania", Pattern.compile("(?<![a-z])(?:oceania|chau\\s+dai\\s+duong)(?![a-z])|大洋洲|오세아니아|オセアニア"))
+            Map.entry("North America", Pattern.compile("(?<![a-z])(?:north\\s+america|bac\\s+my|amerique\\s+du\\s+nord)(?![a-z])|北美洲|北美|북아메리카|북미|北アメリカ|北米|อเมริกาเหนือ")),
+            Map.entry("South America", Pattern.compile("(?<![a-z])(?:south\\s+america|nam\\s+my|amerique\\s+du\\s+sud)(?![a-z])|南美洲|南美|남아메리카|남미|南アメリカ|南米|อเมริกาใต้")),
+            Map.entry("Global", Pattern.compile("(?<![a-z])(?:global|worldwide|toan\\s+cau|mondial(?:e|es)?|monde\\s+entier)(?![a-z])|全球|글로벌|グローバル|ทั่วโลก|รอบโลก|โกลบอล")),
+            Map.entry("Asia", Pattern.compile("(?<![a-z])(?:southeast\\s+asia|se\\s+asia|dong\\s+nam\\s+a|chau\\s+a|asie(?:\\s+du\\s+sud[- ]est)?|asia|asean|apac)(?![a-z])|东南亚|東南亞|亚洲|亞洲|亚太|亞太|동남아시아|동남아|아시아|아태|東南アジア|アジア太平洋|アジア|เอเชียตะวันออกเฉียงใต้|อาเซียน|เอเชียแปซิฟิก|เอเชีย")),
+            Map.entry("Europe", Pattern.compile("(?<![a-z])(?:europe|chau\\s+au|e\\.?u\\.?)(?![a-z])|欧洲|歐洲|유럽|ヨーロッパ|欧州|ยุโรป")),
+            Map.entry("Africa", Pattern.compile("(?<![a-z])(?:africa|chau\\s+phi|afrique)(?![a-z])|非洲|아프리카|アフリカ|แอฟริกา")),
+            Map.entry("Oceania", Pattern.compile("(?<![a-z])(?:oceania|chau\\s+dai\\s+duong|oceanie)(?![a-z])|大洋洲|오세아니아|オセアニア|โอเชียเนีย"))
     );
-    private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|forfaits?|goi|san pham)\\b|套餐|产品|產品|요금제|유심|이심|상품|패키지|플랜|プラン|商品|パッケージ");
+    private static final Pattern PRODUCT = Pattern.compile("esim|e-sim|\\b(?:sim|plans?|packages?|products?|forfaits?|goi|san pham)\\b|(?<!\\p{L})(?:сим(?:ка|ку|ки|ке|кой)?|тариф(?:ы|а|ов|у|е)?|пакет(?:ы|а|ов|у|е)?)(?!\\p{L})|套餐|产品|產品|요금제|유심|이심|상품|패키지|플랜|プラン|商品|パッケージ");
     private static final Pattern SALES = Pattern.compile("\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products|acheter|voyage|voyager|prix|coute|tarifs?|forfaits?|conseiller|recommander|recommandez|proposez|disponible|combien)\\b|how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop|co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|购买|購買|套餐|价格|價格|价钱|價錢|预算|預算|有效期|旅行|旅游|旅遊|추천|구매|판매|여행|출장|가격|비용|예산|요금제|목록|저렴|유효기간|지원|가능|찾고|찾아|알려|얼마|おすすめ|購入|買|販売|利用可能|使える|料金|価格|予算|旅行|出張|有効期間|一覧|探|見せ|教えて");
-    private static final Pattern TRANSACTION = Pattern.compile("thanh toan|huy don|tra (?:cuu )?don|hoan tien (?:ngay|don)|\\b(?:checkout|pay for|order status|cancel (?:my |the )?order|refund (?:my |the )?order)\\b|支付|付款|取消订单|取消訂單|订单状态|訂單狀態|退还.*订单|退還.*訂單|결제|주문\\s*(?:취소|상태)|환불해|注文状況|注文状態|注文をキャンセル|返金して|支払|決済");
-    private static final Pattern NON_TRANSACTION_POLICY = Pattern.compile("chinh sach|huong dan|cach |\\b(?:policy|how|when|conditions)\\b|政策|如何|怎么|怎麼|정책|방법|方法|手順|ポリシー|条件|いつ|どう");
-    private static final Pattern MIXED_PURCHASE_ACTION = Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧");
-    private static final Pattern PURCHASE_WITH_SUPPORT_ACTION = Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧");
-    private static final Pattern FOLLOWUP_MORE_DETAILS = Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang|자세히|상세|더 알려|한국어|영어|중국어|베트남어|日本語|英語|詳しく|詳細");
-    private static final Pattern BARE_PURCHASE_EXCLUSION = Pattern.compile("\\b(?:which|what|cheaper|cheapest|price|prices|cost)\\b|goi nao|nhung goi|cac goi|re nhat|gia\\b|bao nhieu|哪些|价格|多少钱|저렴|가격|얼마|どれ|安い|価格|いくら");
-    private static final Pattern LANG_CHANGE_EXCLUSION = Pattern.compile("tieng (?:anh|viet|trung|han)|english|vietnamese|chinese|korean|中文|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語");
-    private static final Pattern ALTERNATIVES_OR = Pattern.compile("\\b(?:or|hoac)\\b|或者|还是|還是|或|또는|혹은|または|それとも|あるいは");
-    private static final Pattern LEG_SPLIT = Pattern.compile("(?iu)\\s*(?:\\brồi\\b|\\broi\\b|\\bthen\\b|然后|然後|그다음|그 다음|その後|それから|次に|続いて)\\s*");
-    private static final Pattern SHOW_LIST_AGAIN = Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|重新.*列表|显示.*套餐|목록.*(?:다시|보여)|다시.*목록|一覧.*(?:もう一度|見せ|表示)|もう一度.*一覧");
+    private static final Pattern TRANSACTION = Pattern.compile("thanh toan|huy don|tra (?:cuu )?don|hoan tien (?:ngay|don)|\\b(?:checkout|pay for|order status|cancel (?:my |the )?order|refund (?:my |the )?order|payer|paiement|passer a la caisse|annuler (?:ma |la )?commande|statut de (?:ma |la )?commande|suivi de (?:ma |la )?commande|rembourser (?:ma |la )?commande|demander un remboursement)\\b|支付|付款|取消订单|取消訂單|订单状态|訂單狀態|退还.*订单|退還.*訂單|결제|주문\\s*(?:취소|상태)|환불해|注文状況|注文状態|注文をキャンセル|返金して|支払|決済|оплат(?:ить|а)|оформить заказ|статус заказа|отмен(?:ить|а) заказ\\p{L}*|вернуть заказ|возврат (?:средств|денег|заказа)|ชำระเงิน|จ่ายเงิน|ยกเลิกคำสั่งซื้อ|สถานะคำสั่งซื้อ|ขอคืนเงิน(?:คำสั่งซื้อ)?|คืนเงิน(?:คำสั่งซื้อ)?");
+    private static final Pattern NON_TRANSACTION_POLICY = Pattern.compile("chinh sach|huong dan|cach |\\b(?:policy|how|when|conditions|politique|comment|quand)\\b|政策|如何|怎么|怎麼|정책|방법|方法|手順|ポリシー|条件|いつ|どう|(?<!\\p{L})(?:политика|как|когда|условия)(?!\\p{L})|นโยบาย|เงื่อนไข|ยังไง|อย่างไร|เมื่อไหร่");
+    private static final Pattern MIXED_PURCHASE_ACTION = Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|danh sach|muon mua|cac goi|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧|посоветуй\\p{L}*|порекомендуй\\p{L}*|подбер\\p{L}*|купить|какие|доступн\\p{L}*|список|แนะนำ|อยากซื้อ|ต้องการซื้อ|ซื้อ|ขอซื้อ|มีขาย|มีไหม|รายการ");
+    private static final Pattern PURCHASE_WITH_SUPPORT_ACTION = Pattern.compile("recommend|advise|purchase|buy|available|list|tu van|muon mua|推荐|推薦|购买|購買|哪些|추천|구매|판매|목록|おすすめ|購入|買|販売|一覧|посоветуй\\p{L}*|порекомендуй\\p{L}*|подбер\\p{L}*|купить|какие|доступн\\p{L}*|список|แนะนำ|อยากซื้อ|ต้องการซื้อ|ซื้อ|ขอซื้อ|มีขาย|มีไหม|รายการ");
+    private static final Pattern FOLLOWUP_MORE_DETAILS = Pattern.compile("more details|tell me more|chi tiet|详细|详情|英语|中文|越南语|answer in|tra loi bang|자세히|상세|더 알려|한국어|영어|중국어|베트남어|日本語|英語|詳しく|詳細|подробн\\p{L}*|детал\\p{L}*|расскажите больше|отвечайте по-|на русском|на английском");
+    private static final Pattern BARE_PURCHASE_EXCLUSION = Pattern.compile("\\b(?:which|what|cheaper|cheapest|price|prices|cost)\\b|goi nao|nhung goi|cac goi|re nhat|gia\\b|bao nhieu|哪些|价格|多少钱|저렴|가격|얼마|どれ|安い|価格|いくら|сколько\\s+стоит|цен[ауы]|как(?:ой|ая|ие)|дешев\\p{L}*");
+    private static final Pattern LANG_CHANGE_EXCLUSION = Pattern.compile("tieng (?:anh|viet|trung|han)|english|vietnamese|chinese|korean|中文|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語|en\\s+(?:francais|anglais|vietnamien|chinois|coreen|japonais|russe|thai)|по-?(?:русски|английски|французски|китайски|корейски|японски|вьетнамски|тайски)|на\\s+(?:русском|английском)|ภาษา(?:ไทย|อังกฤษ|เวียดนาม|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|รัสเซีย)");
+    private static final Pattern ALTERNATIVES_OR = Pattern.compile("\\b(?:or|hoac|ou)\\b|或者|还是|還是|或|또는|혹은|または|それとも|あるいは|หรือ");
+    private static final Pattern LEG_SPLIT = Pattern.compile("(?iu)\\s*(?:\\brồi\\b|\\broi\\b|\\bthen\\b|然后|然後|그다음|그 다음|その後|それから|次に|続いて|(?<!\\p{L})(?:потом|затем|далее|после этого)(?!\\p{L}))\\s*");
+    private static final Pattern SHOW_LIST_AGAIN = Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|\\b(?:revoir|montrer|afficher|voir)\\s+(?:a nouveau\\s+|encore\\s+)?(?:la\\s+liste|les\\s+forfaits|les\\s+offres)\\b|(?:la\\s+liste|les\\s+forfaits)\\s+(?:a\\s+nouveau|encore)\\b|重新.*列表|显示.*套餐|목록.*(?:다시|보여)|다시.*목록|一覧.*(?:もう一度|見せ|表示)|もう一度.*一覧");
 
     private static final class ParseState {
         TripContext trip;
@@ -182,7 +182,7 @@ final class ProductQueryParser {
     Query parse(String question, List<LlmChatMessage> history, ProductConversationState saved) {
         String current = ProductCatalogService.normalize(question);
         boolean transaction = TRANSACTION.matcher(current).find() && !NON_TRANSACTION_POLICY.matcher(current).find();
-        boolean mixed = SUPPORT.matcher(current).find() && PRODUCT.matcher(current).find()
+        boolean mixed = isSupportQuery(current) && PRODUCT.matcher(current).find()
                 && MIXED_PURCHASE_ACTION.matcher(current).find();
         TripContext initialTrip = TripContext.load(saved);
         if (transaction) {
@@ -233,7 +233,7 @@ final class ProductQueryParser {
             dateInput = new ProductTravelDates.Input("", null, true, true, null, ProductTravelDates.Endpoint.UNSPECIFIED);
         }
         List<Integer> durations = thaiDate ? List.of() : durationValues(durationText);
-        boolean durationAmbiguous = ProductQuantities.ambiguousDuration(durationText) || ThaiSalesInput.ambiguousDuration(turn);
+        boolean durationAmbiguous = ProductQuantities.ambiguousDuration(durationText) || ThaiSalesInput.ambiguousDuration(dateInput.durationText());
         if (trip.active && trip.flow.awaiting() == ProductSalesFlow.Slot.DAYS && ProductSalesFlow.unclearDays(text)) {
             durationAmbiguous = true;
         }
@@ -298,7 +298,8 @@ final class ProductQueryParser {
                 || preference != ProductSelection.Preference.NONE
                 || priceChoice != null || (deicticOrBareClose && hasSelectionContext));
         state.intent = (!support || purchaseWithSupport) && (sales || followup || browse || candidate != null
-                || ordinal != null || exactSku != null || priceChoice != null || ThaiSalesInput.destinationOnly(text)
+                || ordinal != null || exactSku != null || priceChoice != null
+                || (trip.active && ThaiSalesInput.destinationOnly(text))
                 || preference == ProductSelection.Preference.HIGHEST_PRICE);
         if (!state.intent) {
             if ((!support || trip.flow.awaiting() == ProductSalesFlow.Slot.NONE) && !ProductSalesFlow.acknowledgement(text)) {
@@ -326,7 +327,7 @@ final class ProductQueryParser {
             trip.selectionInvalid = false;
             trip.region = null;
             trip.bundleQuery = null;
-        } else if (exactSku != null && orderSelected && ThaiSalesInput.enabled(text)) {
+        } else if (exactSku != null && orderSelected && ThaiSalesInput.enabled(text) && !state.displayedSkus.isEmpty()) {
             String requested = exactSku;
             trip.sku = state.displayedSkus.stream().filter(sku -> sku.equalsIgnoreCase(requested)).findFirst().orElse(null);
             trip.selectionInvalid = trip.sku == null;
@@ -466,6 +467,8 @@ final class ProductQueryParser {
             state.orderSelection = orderSelected && !trip.selectionInvalid;
         }
         if (state.orderSelection && ThaiSalesInput.enabled(text) && priceChoice == null
+                && preference == ProductSelection.Preference.NONE
+                && !(exactSku != null && state.displayedSkus.isEmpty())
                 && (trip.sku == null || !trip.displayedQuoteSignatures.containsKey(trip.sku))) {
             trip.sku = null;
             trip.selectionInvalid = true;

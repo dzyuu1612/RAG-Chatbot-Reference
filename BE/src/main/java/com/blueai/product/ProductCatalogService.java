@@ -347,6 +347,7 @@ public class ProductCatalogService {
     public static String normalize(String value) {
         return Normalizer.normalize(Normalizer.normalize(Normalizer.normalize(value,Normalizer.Form.NFKC),Normalizer.Form.NFD)
                 .replaceAll("(?<=\\p{IsLatin})\\p{M}+", "")
-                .replace('đ','d').replace('Đ','D').toLowerCase(Locale.ROOT),Normalizer.Form.NFC);
+                .replace('đ','d').replace('Đ','D').toLowerCase(Locale.ROOT),Normalizer.Form.NFC)
+                .replace("\u0e4d\u0e32", "ำ");
     }
 }
