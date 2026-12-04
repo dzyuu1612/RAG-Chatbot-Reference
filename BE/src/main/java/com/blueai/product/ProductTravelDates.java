@@ -17,7 +17,10 @@ final class ProductTravelDates {
     private static final Pattern FRENCH = Pattern.compile(
             "(?iu)(?<![\\p{L}\\d])(\\d{1,2})(?:er)?\\h+(janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)\\h+(\\d{4})(?!\\d)");
     private static final Pattern KOREAN = Pattern.compile("(?<!\\d)(\\d{4})\\s*년\\s*(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일(?!\\d)");
-    private static final Pattern VAGUE = Pattern.compile("年|月初|月底|月末|月中|一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月|\\b(?:departure|depart|return|travel dates|early|late|January|February|March|April|May|June|July|August|September|October|November|December)\\b|ngay di|ngay ve|dau thang|cuoi thang",Pattern.CASE_INSENSITIVE);
+    private static final Pattern VAGUE = Pattern.compile("年|月初|月底|月末|月中|一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月|\\b(?:departure|depart|return|travel dates|early|late|January|February|March|April|June|July|August|September|October|November|December)\\b|ngay di|ngay ve|dau thang|cuoi thang",Pattern.CASE_INSENSITIVE);
+    private static final Pattern VAGUE_MAY = Pattern.compile(
+            "(?i)(?<![\\p{L}\\d])(?:(?:in|for|during|early|mid|late|until|from|to|through|next|this)\\s+may(?![\\p{L}\\d])|may\\s+\\d{1,2}(?![\\p{L}\\d])|may\\s+20\\d{2}(?![\\p{L}\\d]))"
+            + "|(?-i:(?<![\\p{L}\\d])May(?![\\p{L}\\d])(?!\\s+(?:I|we|you|he|she|it|they|there|not|be|have)(?![\\p{L}\\d])))");
     record Range(LocalDate start, LocalDate end) {
         int elapsedDays() { return Math.toIntExact(ChronoUnit.DAYS.between(start,end)); }
         int minimumDays() { return Math.max(1,elapsedDays()); }
@@ -74,6 +77,7 @@ final class ProductTravelDates {
             for (int i = french.start(); i < french.end(); i++) rest.setCharAt(i, ' ');
         }
         boolean mentioned=invalid||!dates.isEmpty()||VAGUE.matcher(ProductCatalogService.normalize(text)).find()
+                ||VAGUE_MAY.matcher(text).find()
                 ||Pattern.compile("출발|출국|귀국|귀환|돌아|여행\\s*날짜|\\d{4}\\s*년|\\d{1,2}\\s*월|월초|월말|出発|帰国|帰り|旅行日程").matcher(text).find();
         dates.sort(Comparator.comparingInt(Dated::offset));
         Range range=null;LocalDate single=null;Endpoint endpoint=Endpoint.UNSPECIFIED;

@@ -891,4 +891,29 @@ class OrderSelectionFlowTest {
                 .containsExactly("VN-CHEAP-1", "VN-CHEAP-2", "VN-MID-3");
         verify(catalog, never()).searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt());
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "sao mấy cái này ít dung lượng vậy ?",
+            "sao may cai nay it dung luong vay ?",
+            "mình dùng máy samsung",
+            "May I ask about eSIM?",
+            "It may not work"
+    })
+    void vietnameseMayAndEnglishModalMayDoNotTriggerTravelDatesMentioned(String text) {
+        assertThat(ProductTravelDates.parse(text).mentioned()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Early May to late May",
+            "Traveling in May",
+            "May 2027",
+            "May 15",
+            "From May to June",
+            "May"
+    })
+    void explicitEnglishMayDatePhrasesTriggerTravelDatesMentioned(String text) {
+        assertThat(ProductTravelDates.parse(text).mentioned()).isTrue();
+    }
 }
