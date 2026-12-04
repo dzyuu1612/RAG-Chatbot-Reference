@@ -78,22 +78,22 @@ function Read-DotEnvMap {
 }
 
 function Resolve-ExistingGoogleApiKey {
-    if (-not [string]::IsNullOrWhiteSpace($env:GOOGLE_API_KEY)) {
-        return $env:GOOGLE_API_KEY.Trim()
-    }
-    if (Test-Path -LiteralPath $EnvQaPath) {
-        $existingQa = Read-DotEnvMap -FilePath $EnvQaPath
-        if ($existingQa.ContainsKey("GOOGLE_API_KEY") -and -not [string]::IsNullOrWhiteSpace($existingQa["GOOGLE_API_KEY"])) {
-            return $existingQa["GOOGLE_API_KEY"]
+    foreach ($envVar in @($env:GOOGLE_API_KEY, $env:GEMINI_API_KEY)) {
+        if (-not [string]::IsNullOrWhiteSpace($envVar)) {
+            return $envVar.Trim()
         }
     }
-    if (Test-Path -LiteralPath $RagDotEnvPath) {
-        $ragMap = Read-DotEnvMap -FilePath $RagDotEnvPath
-        if ($ragMap.ContainsKey("GOOGLE_API_KEY") -and -not [string]::IsNullOrWhiteSpace($ragMap["GOOGLE_API_KEY"])) {
-            return $ragMap["GOOGLE_API_KEY"]
+    foreach ($candidatePath in @($EnvQaPath, $RagDotEnvPath, (Join-Path $BeDir ".env"))) {
+        if (Test-Path -LiteralPath $candidatePath) {
+            $envMap = Read-DotEnvMap -FilePath $candidatePath
+            foreach ($k in @("GOOGLE_API_KEY", "GEMINI_API_KEY")) {
+                if ($envMap.ContainsKey($k) -and -not [string]::IsNullOrWhiteSpace($envMap[$k]) -and $envMap[$k] -ne "qa-placeholder-set-real-gemini-api-key") {
+                    return $envMap[$k]
+                }
+            }
         }
     }
-    return ""
+    return "qa-placeholder-set-real-gemini-api-key"
 }
 
 function Set-EnvLineValue {
@@ -141,7 +141,7 @@ if ((-not (Test-Path -LiteralPath $EnvQaPath)) -or $RegenerateEnv) {
     [System.IO.File]::WriteAllLines($EnvQaPath, $lines, $utf8NoBom)
 } elseif (-not [string]::IsNullOrWhiteSpace($resolvedGoogleKey)) {
     $currentMap = Read-DotEnvMap -FilePath $EnvQaPath
-    if (-not $currentMap.ContainsKey("GOOGLE_API_KEY") -or [string]::IsNullOrWhiteSpace($currentMap["GOOGLE_API_KEY"])) {
+    if (-not $currentMap.ContainsKey("GOOGLE_API_KEY") -or [string]::IsNullOrWhiteSpace($currentMap["GOOGLE_API_KEY"]) -or $currentMap["GOOGLE_API_KEY"] -eq "qa-placeholder-set-real-gemini-api-key") {
         $lines = [System.IO.File]::ReadAllLines($EnvQaPath, [System.Text.Encoding]::UTF8)
         $lines = Set-EnvLineValue -Lines $lines -Key "GOOGLE_API_KEY" -Value $resolvedGoogleKey
         $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -155,7 +155,7 @@ $sandboxPort = if ($qaEnv.ContainsKey("QA_SANDBOX_PORT") -and -not [string]::IsN
 $hubCoreKey = if ($qaEnv.ContainsKey("QA_HUBCORE_API_KEY") -and -not [string]::IsNullOrWhiteSpace($qaEnv["QA_HUBCORE_API_KEY"])) { $qaEnv["QA_HUBCORE_API_KEY"] } else { "hc_qa_secret_key_2026" }
 $adminEmail = if ($qaEnv.ContainsKey("APP_BOOTSTRAP_ADMIN_EMAIL")) { $qaEnv["APP_BOOTSTRAP_ADMIN_EMAIL"] } else { "qa-admin@blueai.vn" }
 $adminPassword = if ($qaEnv.ContainsKey("APP_BOOTSTRAP_ADMIN_PASSWORD")) { $qaEnv["APP_BOOTSTRAP_ADMIN_PASSWORD"] } else { "(see BE/.env.qa)" }
-$hasGoogleKey = $qaEnv.ContainsKey("GOOGLE_API_KEY") -and (-not [string]::IsNullOrWhiteSpace($qaEnv["GOOGLE_API_KEY"]))
+$hasGoogleKey = $qaEnv.ContainsKey("GOOGLE_API_KEY") -and (-not [string]::IsNullOrWhiteSpace($qaEnv["GOOGLE_API_KEY"])) -and ($qaEnv["GOOGLE_API_KEY"] -ne "qa-placeholder-set-real-gemini-api-key")
 
 $composeArgs = @(
     "compose",
