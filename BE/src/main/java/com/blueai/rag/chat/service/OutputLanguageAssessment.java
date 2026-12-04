@@ -36,7 +36,8 @@ public final class OutputLanguageAssessment {
     private static final Pattern FRENCH_PROSE = Pattern.compile(
             "\\b(?:veuillez|activez|ouvrez|selectionnez|verifiez|scannez|contactez|choisissez|indiquez|precisez|pouvez|souhaitez|forfait|donnees|votre|notre|vous)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
-            "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消");
+            "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消",
+            "確認", "取消", "不客氣", "了解", "早安", "晚安");
 
     private OutputLanguageAssessment() { }
 
@@ -107,6 +108,29 @@ public final class OutputLanguageAssessment {
                 else if (!language.code().equals(detected)) return Result.MISMATCH;
                 else matched = true;
             }
+        }
+        if ("zh-TW".equals(language.code())) {
+            if (TraditionalChineseLanguage.hasSimplifiedLeak(prose)) {
+                return Result.MISMATCH;
+            }
+            for (String sentence : prose.split("[。.!?！？\\n]+")) {
+                StringBuilder hanChars = new StringBuilder();
+                var sentenceHan = HAN_PROSE.matcher(sentence);
+                while (sentenceHan.find()) hanChars.append(sentenceHan.group());
+                String hanSample = hanChars.toString();
+                if (hanSample.isEmpty()) continue;
+                String detected = SHORT_CHINESE.contains(hanSample) ? "zh-CN"
+                        : hanSample.length() >= 2 ? LocalLanguageDetector.detect(hanSample) : null;
+                if ("zh-CN".equals(detected)) detected = "zh-TW";
+                if (detected == null) {
+                    if (!(hanSample.length() == 1 && matched)) uncertain = true;
+                } else if (!"zh-TW".equals(detected)) {
+                    return Result.MISMATCH;
+                } else {
+                    matched = true;
+                }
+            }
+            return matched && !uncertain ? Result.MATCH : Result.UNCERTAIN;
         }
         var han = HAN_PROSE.matcher(prose);
         while (han.find()) {
