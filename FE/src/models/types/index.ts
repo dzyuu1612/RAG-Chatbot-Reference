@@ -1,5 +1,6 @@
 export type UserRole = 
   | 'employee'        // Người dùng nội bộ (Hỏi BlueAI)
+  | 'customers'       // Trung tâm Dữ liệu Khách hàng 360° (Customer Hub)
   | 'sales_copilot'   // Sales / CSKH Copilot (Trợ lý bán hàng)
   | 'knowledge_owner' // Quản lý tài liệu (Tài liệu nội bộ / RAG Admin)
   | 'studio'          // Thiết kế và phát hành chatbot
