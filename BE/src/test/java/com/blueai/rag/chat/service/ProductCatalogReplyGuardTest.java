@@ -148,4 +148,18 @@ class ProductCatalogReplyGuardTest {
                 prodGrounding, EN);
         assertThat(prodReply.text()).isEqualTo("BLU-ESIM-JP-7D is 150,000 VND.");
     }
+
+    @Test
+    void containsUnauthorizedSkuTokenDetectsSkuTokensWithoutFalsePositivesOnTravelProse() {
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("Gợi ý gói BLU-ESIM-FAKE-99D cho chuyến đi")).isTrue();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("Bạn có thể chọn SKU: ABC-123")).isTrue();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("Tham khảo SKU ABC-123 nhé")).isTrue();
+
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Đi Thái Lan tháng 12 thời tiết mát mẻ, taxi sân bay khoảng 400 THB, bấm *#06# kiểm tra EID và eSIM 4G/5G"))
+                .isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("Đón xe tại suvarnabhumi-airport")).isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(null)).isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken("   ")).isFalse();
+    }
 }

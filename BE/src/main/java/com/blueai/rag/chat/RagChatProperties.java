@@ -17,6 +17,7 @@ public class RagChatProperties {
     private Duration llmRetryInitialDelay = Duration.ofMillis(250);
     private Duration llmRetryMaxDelay = Duration.ofSeconds(2);
     private boolean allowSharedDemoKnowledge;
+    private boolean conversationalModeEnabled;
 
     public String getRetrievalBaseUrl() {
         return retrievalBaseUrl;
@@ -102,6 +103,14 @@ public class RagChatProperties {
 
     public void setAllowSharedDemoKnowledge(boolean allowSharedDemoKnowledge) {
         this.allowSharedDemoKnowledge = allowSharedDemoKnowledge;
+    }
+
+    public boolean isConversationalModeEnabled() {
+        return conversationalModeEnabled;
+    }
+
+    public void setConversationalModeEnabled(boolean conversationalModeEnabled) {
+        this.conversationalModeEnabled = conversationalModeEnabled;
     }
 
     public boolean isRetrieverConfigured() {

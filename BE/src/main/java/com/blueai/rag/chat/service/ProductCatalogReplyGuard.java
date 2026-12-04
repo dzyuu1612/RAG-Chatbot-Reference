@@ -75,10 +75,18 @@ public final class ProductCatalogReplyGuard {
         return llmReply;
     }
 
+    /**
+     * Checks whether free-form conversational text leaks an explicit SKU or {@code BLU-ESIM-*}
+     * token without flagging ordinary hyphenated terms, device codes, or travel prose.
+     */
+    public static boolean containsUnauthorizedSkuToken(String text) {
+        return text != null
+                && (BLU_ESIM_SKU.matcher(text).find() || EXPLICIT_SKU_PREFIX.matcher(text).find());
+    }
+
     private static boolean containsAnySkuToken(String text) {
-        return BLU_ESIM_SKU.matcher(text).find()
-                || EXPLICIT_SKU_PREFIX.matcher(text).find()
-                || HYPHENATED_PRODUCT_CODE.matcher(text).find();
+        return text != null
+                && (containsUnauthorizedSkuToken(text) || HYPHENATED_PRODUCT_CODE.matcher(text).find());
     }
 
     private static boolean containsAnyCurrencyPrice(String text) {
