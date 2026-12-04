@@ -14,7 +14,7 @@ public final class ThaiLanguage {
     private static final Pattern LATIN_COMMAND = Pattern.compile(
             "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|speak|write|continue|switch)(?: to| in| using)? thai\\b"
                     + "|(?:vui long |hay )?(?:tra loi|noi|viet|chuyen sang|dung|su dung)(?: bang)? tieng thai\\b"
-                    + "|(?:thai|tieng thai)(?: please| nhe)?$");
+                    + "|(?:thai\\s+(?:please|nhe)|tieng thai(?:\\s+(?:please|nhe))?)$");
     private static final Pattern QUANTITY_SLOT = Pattern.compile(
             "(?:[0-9๐-๙]{1,4}(?:[.,][0-9๐-๙]+)?|(?:(?:ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?สิบ)(?:เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?|สองสาม|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)"
                     + "\\s*(?:วัน|สัปดาห์|อาทิตย์|เดือน|GB|MB|TB|กิกะไบต์|เมกะไบต์)?(?:\\s*(?:นะ(?:ครับ|ค่ะ|คะ)?|ครับ|ค่ะ|คะ|จ้า|จ๊ะ))*[.!?？]*",
