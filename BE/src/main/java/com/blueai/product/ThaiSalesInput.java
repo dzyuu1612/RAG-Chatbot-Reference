@@ -30,6 +30,8 @@ final class ThaiSalesInput {
             "ติดตั้ง|เปิดใช้งาน|เปิดโรมมิ่ง|ดาต้าโรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ไม่มีเน็ต|เน็ตไม่ขึ้น|เชื่อมต่อไม่ได้|สแกน|รองรับ\\s*e-?sim\\s*(?:ไหม|หรือไม่)|(?:iphone|เครื่อง|มือถือ|โทรศัพท์).{0,18}(?:รองรับ|ใช้ได้ไหม)|ล็อกเครือข่าย");
     private static final Pattern SALES = Pattern.compile(
             "อยาก(?:ได้|ซื้อ)|ต้องการ(?:หา|ซื้อ|ใช้)|ขอ\\s*(?:ซื้อ|e-?sim|ซิม)|ซื้อ|แนะนำ|หา(?:ซิม|แพ็ก)|เดินทาง|เที่ยว|ไป(?:ประเทศ|ต่างประเทศ)|(?:ขอ|มี|ราคา|ดู|เปลี่ยน)\\s*" + PLAN);
+    private static final Pattern HYBRID_SIGNAL = Pattern.compile(
+            "แพ็กเกจ|แพคเกจ|แพ็คเกจ|ราคา|แพง|ถูก|เน็ต|ดาต้า|ซื้อ|เลือก|สั่งซื้อ|แนะนำ|ท่องเที่ยว|ต่างประเทศ|กิกะไบต์");
     private static final Pattern AVAILABILITY = Pattern.compile(
             "(?:มี|รองรับ).{0,55}(?:ไหม|มั้ย|หรือไม่|หรือเปล่า)|(?:e-?sim|ซิม|" + PLAN + ").{0,24}(?:ใช้ได้ไหม|มีไหม)");
     private static final Pattern PRODUCT = Pattern.compile("e-?sim|ซิม|" + PLAN);
@@ -82,6 +84,9 @@ final class ThaiSalesInput {
 
     static boolean isProduct(String text) { return enabled(text) && PRODUCT.matcher(input(text)).find(); }
     static boolean wantsAdvice(String text) { return enabled(text) && SALES.matcher(input(text)).find(); }
+    static boolean hybridSignal(String normalized) {
+        return enabled(normalized) && (HYBRID_SIGNAL.matcher(input(normalized)).find() || wantsAdvice(normalized));
+    }
     static boolean availability(String text) { return isProduct(text) && AVAILABILITY.matcher(input(text)).find(); }
     static boolean support(String text) { return enabled(text) && SUPPORT.matcher(input(text)).find(); }
     static boolean asksToListAgain(String text) { return enabled(text) && REPEAT.matcher(input(text)).find(); }

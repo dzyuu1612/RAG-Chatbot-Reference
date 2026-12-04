@@ -37,12 +37,16 @@ public class ProductHybridExtractor {
     private static final double MIN_CONFIDENCE = 0.70;
     private static final int MIN_DAYS = 1;
     private static final int MAX_DAYS = 3650;
+    private static final int MIN_OPTION_INDEX = 1;
+    private static final int MAX_OPTION_INDEX = 6;
+    private static final int MAX_SKU_LENGTH = 160;
     private static final BigDecimal MB_PER_GB = BigDecimal.valueOf(1024);
     private static final BigDecimal MAX_DATA_MB = new BigDecimal("1000000000");
 
     private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
-    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW");
+    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW", "RUB", "THB");
     private static final Set<String> VALID_NETWORKS = Set.of("4G", "5G");
+    private static final Pattern VALID_SKU = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,159}$");
     private static final Map<String, String> CANONICAL_REGIONS = Map.of(
             "global", "Global",
             "asia", "Asia",
@@ -66,23 +70,27 @@ public class ProductHybridExtractor {
               "bundle_name": string | null,
               "days": integer (1..3650) | null,
               "budget_amount": positive number | null,
-              "budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | null,
+              "budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | null,
               "data_gb": positive number | null,
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
               "top_up_required": boolean | null,
-              "selection_preference": "CHEAPEST" | "HIGHEST_DATA" | "CURRENT" | null,
+              "selection_preference": "CHEAPEST" | "HIGHEST_DATA" | "HIGHEST_PRICE" | "CURRENT" | null,
+              "option_index": integer (1..6) | null,
+              "selected_sku": string | null,
               "confidence": number (0.0..1.0)
             }
             Rules:
             - Resolve cities/landmarks/colloquial destinations (e.g. Tokyo->JP, Seoul->KR, Sydney->AU, Singapore->SG) into ISO 3166-1 alpha-2 codes.
             - Resolve colloquial durations (e.g. "a week"->7, "2 weeks"->14, "half a month"->15) to integer days.
             - Use SUPPORT for installation, activation, QR code, troubleshooting, compatibility, eID, SIM lock, signal, or refund questions.
-            - Use ORDER_SELECTION when the user is choosing, confirming, or asking to buy/order a specific plan, the current plan, the cheapest plan, or the highest-data plan (never for installation/compatibility/payment/cancel/refund questions).
+            - Use ORDER_SELECTION when the user is choosing, confirming, or asking to buy/order a specific plan (by option index or SKU), the current plan, the cheapest plan, the highest-data plan, or the highest-price/most expensive plan (never for installation/compatibility/payment/cancel/refund questions).
             - Use AVAILABILITY when asking if coverage/plans exist for a destination.
             - Use BROWSE for general catalog listing without strict trip constraints.
             - Use SALES_ADVICE for plan recommendations, pricing, duration, data, or buying inquiries.
-            - Set selection_preference to "CHEAPEST" if selecting the cheapest option, "HIGHEST_DATA" if selecting the highest-data option, "CURRENT" if confirming the currently discussed/single plan, otherwise null.
+            - Set selection_preference to "CHEAPEST" if selecting the cheapest option, "HIGHEST_DATA" if selecting the highest-data option, "HIGHEST_PRICE" if selecting the most expensive/highest-price option, "CURRENT" if confirming the currently discussed/single plan, otherwise null.
+            - Set option_index to the 1-based index (1..6) when selecting an option from displayed_skus, otherwise null.
+            - Set selected_sku to the exact SKU identifier when explicitly selecting a specific SKU from displayed_skus or the message, otherwise null.
             - Set budget_amount and budget_currency only when explicitly stated; if currency is unknown set budget_currency to null.
             - When data is unlimited, set data_period="UNLIMITED" and data_gb=null.
             """;
@@ -109,7 +117,7 @@ public class ProductHybridExtractor {
     }
 
     public enum SelectionPreference {
-        CHEAPEST, HIGHEST_DATA, CURRENT
+        CHEAPEST, HIGHEST_DATA, HIGHEST_PRICE, CURRENT
     }
 
     public record ExtractedQuery(
@@ -123,7 +131,9 @@ public class ProductHybridExtractor {
             Set<String> networks,
             Boolean topUpRequired,
             double confidence,
-            SelectionPreference selectionPreference
+            SelectionPreference selectionPreference,
+            Integer optionIndex,
+            String selectedSku
     ) {
         public ExtractedQuery(
                 Intent intent,
@@ -137,7 +147,23 @@ public class ProductHybridExtractor {
                 Boolean topUpRequired,
                 double confidence
         ) {
-            this(intent, countries, region, bundleQuery, days, budget, data, networks, topUpRequired, confidence, null);
+            this(intent, countries, region, bundleQuery, days, budget, data, networks, topUpRequired, confidence, null, null, null);
+        }
+
+        public ExtractedQuery(
+                Intent intent,
+                Set<String> countries,
+                String region,
+                String bundleQuery,
+                Integer days,
+                ProductCatalogService.Budget budget,
+                ProductDataRequirement data,
+                Set<String> networks,
+                Boolean topUpRequired,
+                double confidence,
+                SelectionPreference selectionPreference
+        ) {
+            this(intent, countries, region, bundleQuery, days, budget, data, networks, topUpRequired, confidence, selectionPreference, null, null);
         }
 
         public ExtractedQuery {
@@ -254,6 +280,8 @@ public class ProductHybridExtractor {
         Set<String> networks = parseNetworks(root.path("networks"));
         Boolean topUpRequired = parseTopUpRequired(root.path("top_up_required"));
         SelectionPreference selectionPreference = parseSelectionPreference(root.path("selection_preference"));
+        Integer optionIndex = parseOptionIndex(root.path("option_index"));
+        String selectedSku = parseSelectedSku(root.path("selected_sku"));
 
         return Optional.of(new ExtractedQuery(
                 intent,
@@ -266,7 +294,9 @@ public class ProductHybridExtractor {
                 networks,
                 topUpRequired,
                 confidence,
-                selectionPreference
+                selectionPreference,
+                optionIndex,
+                selectedSku
         ));
     }
 
@@ -442,5 +472,35 @@ public class ProductHybridExtractor {
             }
         }
         return null;
+    }
+
+    private Integer parseOptionIndex(JsonNode node) {
+        if (node == null || !node.isNumber()) {
+            return null;
+        }
+        BigDecimal value = node.decimalValue();
+        if (value.stripTrailingZeros().scale() > 0) {
+            return null;
+        }
+        try {
+            long index = value.longValueExact();
+            if (index < MIN_OPTION_INDEX || index > MAX_OPTION_INDEX) {
+                return null;
+            }
+            return (int) index;
+        } catch (ArithmeticException ex) {
+            return null;
+        }
+    }
+
+    private String parseSelectedSku(JsonNode node) {
+        if (node == null || !node.isTextual()) {
+            return null;
+        }
+        String trimmed = node.asText().trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_SKU_LENGTH || !VALID_SKU.matcher(trimmed).matches()) {
+            return null;
+        }
+        return trimmed;
     }
 }

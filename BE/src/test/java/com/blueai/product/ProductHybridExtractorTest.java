@@ -314,12 +314,28 @@ class ProductHybridExtractorTest {
     @Test
     void dropsBudgetWhenCurrencyInvalidOrAmountNonPositive() {
         when(completionClient.completeJson(anyList(), anyInt())).thenReturn("""
-                {"intent":"SALES_ADVICE","budget_amount":100,"budget_currency":"THB","confidence":0.85}
+                {"intent":"SALES_ADVICE","budget_amount":100,"budget_currency":"XXX","confidence":0.85}
                 """);
-        assertThat(extractor.extract("under 100 THB", List.of(), null))
+        assertThat(extractor.extract("under 100 XXX", List.of(), null))
                 .get()
                 .extracting(ProductHybridExtractor.ExtractedQuery::budget)
                 .isNull();
+
+        when(completionClient.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","budget_amount":500,"budget_currency":"thb","confidence":0.85}
+                """);
+        assertThat(extractor.extract("under 500 THB", List.of(), null))
+                .get()
+                .extracting(ProductHybridExtractor.ExtractedQuery::budget)
+                .isEqualTo(new ProductCatalogService.Budget(new BigDecimal("500"), "THB"));
+
+        when(completionClient.completeJson(anyList(), anyInt())).thenReturn("""
+                {"intent":"SALES_ADVICE","budget_amount":1500,"budget_currency":"RUB","confidence":0.85}
+                """);
+        assertThat(extractor.extract("under 1500 RUB", List.of(), null))
+                .get()
+                .extracting(ProductHybridExtractor.ExtractedQuery::budget)
+                .isEqualTo(new ProductCatalogService.Budget(new BigDecimal("1500"), "RUB"));
 
         when(completionClient.completeJson(anyList(), anyInt())).thenReturn("""
                 {"intent":"SALES_ADVICE","budget_amount":0,"budget_currency":"USD","confidence":0.85}
@@ -512,5 +528,55 @@ class ProductHybridExtractorTest {
             verify(quota).release(reservation);
             server.verify();
         }
+    }
+
+    @Test
+    void parsesHighestPriceOptionIndexAndSafeSelectedSkuAndPreservesLegacyConstructors() {
+        when(completionClient.completeJson(anyList(), anyInt())).thenReturn("""
+                {
+                  "intent": "ORDER_SELECTION",
+                  "selection_preference": "HIGHEST_PRICE",
+                  "option_index": 2,
+                  "selected_sku": "  BLU-ESIM-JP-7D  ",
+                  "confidence": 0.92
+                }
+                """);
+        Optional<ProductHybridExtractor.ExtractedQuery> valid = extractor.extract("Take the most expensive one", List.of(), null);
+        assertThat(valid).isPresent();
+        assertThat(valid.get().selectionPreference()).isEqualTo(ProductHybridExtractor.SelectionPreference.HIGHEST_PRICE);
+        assertThat(valid.get().optionIndex()).isEqualTo(2);
+        assertThat(valid.get().selectedSku()).isEqualTo("BLU-ESIM-JP-7D");
+
+        for (String badJson : List.of(
+                "{\"intent\":\"ORDER_SELECTION\",\"option_index\":0,\"selected_sku\":\"   \",\"confidence\":0.9}",
+                "{\"intent\":\"ORDER_SELECTION\",\"option_index\":7,\"selected_sku\":\"BAD<SKU>\",\"confidence\":0.9}",
+                "{\"intent\":\"ORDER_SELECTION\",\"option_index\":1.5,\"selected_sku\":\"" + "A".repeat(161) + "\",\"confidence\":0.9}"
+        )) {
+            when(completionClient.completeJson(anyList(), anyInt())).thenReturn(badJson);
+            Optional<ProductHybridExtractor.ExtractedQuery> invalid = extractor.extract("Select", List.of(), null);
+            assertThat(invalid).isPresent();
+            assertThat(invalid.get().optionIndex()).isNull();
+            assertThat(invalid.get().selectedSku()).isNull();
+        }
+
+        // Verify legacy 10-arg and 11-arg constructor overloads remain intact
+        var legacy10 = new ProductHybridExtractor.ExtractedQuery(
+                ProductHybridExtractor.Intent.SALES_ADVICE, Set.of("JP"), null, null, 7, null, null, Set.of(), null, 0.9);
+        assertThat(legacy10.selectionPreference()).isNull();
+        assertThat(legacy10.optionIndex()).isNull();
+        assertThat(legacy10.selectedSku()).isNull();
+
+        var legacy11 = new ProductHybridExtractor.ExtractedQuery(
+                ProductHybridExtractor.Intent.ORDER_SELECTION, Set.of("JP"), null, null, 7, null, null, Set.of(), null, 0.9,
+                ProductHybridExtractor.SelectionPreference.HIGHEST_PRICE);
+        assertThat(legacy11.selectionPreference()).isEqualTo(ProductHybridExtractor.SelectionPreference.HIGHEST_PRICE);
+        assertThat(legacy11.optionIndex()).isNull();
+        assertThat(legacy11.selectedSku()).isNull();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LlmChatMessage>> messagesCaptor = ArgumentCaptor.forClass(List.class);
+        verify(completionClient, org.mockito.Mockito.atLeastOnce()).completeJson(messagesCaptor.capture(), anyInt());
+        String systemPrompt = messagesCaptor.getValue().getFirst().content();
+        assertThat(systemPrompt).contains("HIGHEST_PRICE", "option_index", "selected_sku", "RUB", "THB");
     }
 }

@@ -90,9 +90,15 @@ final class ProductHybridCoordinator {
                 return false;
             }
             return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find()
-                    || RussianSalesInput.hybridSignal(normalized) || ThaiSalesInput.wantsAdvice(normalized);
+                    || RussianSalesInput.hybridSignal(normalized) || ThaiSalesInput.hybridSignal(normalized);
         }
         if (answer.status() == ProductAdvisor.Status.NEEDS_DETAILS) {
+            if (answer.details().contains(ProductAdvisor.Detail.SELECTION)
+                    && state != null && !state.displayedSkus().isEmpty()) {
+                return answer.details().stream()
+                        .noneMatch(detail -> detail != ProductAdvisor.Detail.SELECTION
+                                && ZONE_B_EXCLUDED_DETAILS.contains(detail));
+            }
             // PR #32: never fall back to hybrid extraction when a deterministic bundle or region query is already present.
             if (query != null && (query.bundleQuery() != null || query.region() != null)) return false;
             boolean missingCountryOrDays = answer.details().contains(ProductAdvisor.Detail.COUNTRY)
@@ -120,6 +126,7 @@ final class ProductHybridCoordinator {
                 ? ProductQueryParser.TripContext.load(deterministicQuery.continuation())
                 : ProductQueryParser.TripContext.load(state);
         trip.active = true;
+        trip.selectionInvalid = false;
 
         boolean orderIntent = extracted.intent() == ProductHybridExtractor.Intent.ORDER_SELECTION;
         boolean destinationChanged = applyExtractedDestination(trip, extracted);
@@ -145,6 +152,21 @@ final class ProductHybridCoordinator {
             if (selectionPreference != ProductSelection.Preference.NONE) {
                 trip.sku = null;
                 trip.selectionInvalid = false;
+            } else if (extracted.selectedSku() != null) {
+                trip.sku = displayedSkus.stream()
+                        .filter(sku -> sku.equalsIgnoreCase(extracted.selectedSku()))
+                        .findFirst()
+                        .orElse(extracted.selectedSku());
+                trip.selectionInvalid = false;
+            } else if (extracted.optionIndex() != null) {
+                int index = extracted.optionIndex();
+                if (index >= 1 && index <= displayedSkus.size()) {
+                    trip.sku = displayedSkus.get(index - 1);
+                    trip.selectionInvalid = false;
+                } else {
+                    trip.sku = null;
+                    trip.selectionInvalid = true;
+                }
             } else if (trip.sku != null) {
                 trip.selectionInvalid = false;
             } else if (displayedSkus.size() == 1) {
@@ -183,6 +205,7 @@ final class ProductHybridCoordinator {
         return switch (pref) {
             case CHEAPEST -> ProductSelection.Preference.CHEAPEST;
             case HIGHEST_DATA -> ProductSelection.Preference.HIGHEST_DATA;
+            case HIGHEST_PRICE -> ProductSelection.Preference.HIGHEST_PRICE;
             case CURRENT -> ProductSelection.Preference.NONE;
         };
     }
@@ -286,6 +309,11 @@ final class ProductHybridCoordinator {
                         && detail != ProductAdvisor.Detail.COUNTRY_AVAILABLE
                         && detail != ProductAdvisor.Detail.CONFIRM_COUNTRY
                         && detail != ProductAdvisor.Detail.BROWSE
+                        && detail != ProductAdvisor.Detail.SELECTION
+                        && detail != ProductAdvisor.Detail.ORDER_SELECTION
+                        && !(detail == ProductAdvisor.Detail.BUDGET_CURRENCY && !trip.budget.pending)
+                        && !(detail == ProductAdvisor.Detail.CALENDAR_MONTH && !trip.month)
+                        && !(detail == ProductAdvisor.Detail.DATA_REQUIREMENT && !trip.dataPending)
                         && !(detail == ProductAdvisor.Detail.DESTINATION_CHANGE
                                 && (!trip.countries.isEmpty() || trip.region != null || trip.bundleQuery != null))) {
                     details.add(detail);
