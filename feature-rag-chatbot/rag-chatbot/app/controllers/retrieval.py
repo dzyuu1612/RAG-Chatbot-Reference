@@ -4,9 +4,10 @@ from fastapi import APIRouter, Header, HTTPException
 
 from app.core.security import _require_worker_api_key
 from app.models.schemas import RetrievalRequest, RetrievalResponse
-from app.services.runtime import runtime
 from app.services.embedding_usage import query_usage
 from app.services.provider_error import provider_http_error
+from app.services.runtime import runtime
+from app.views.api_views import format_retrieval_response
 
 LOGGER = logging.getLogger("blueai.rag")
 router = APIRouter()
@@ -21,11 +22,16 @@ def retrieval_search(
     try:
         with query_usage() as usage:
             if request.allowedDocumentIds is None:
-                matches = runtime.search(request.userId, request.query.strip(), request.limit)
+                matches = runtime.search(
+                    request.userId, request.query.strip(), request.limit
+                )
             else:
-                matches = runtime.search(request.userId, request.query.strip(), request.limit, request.allowedDocumentIds)
-        tokens = sum(value.tokens for value in usage) if all(value.tokens is not None for value in usage) else None
-        method = "COUNT_TOKENS" if any(value.source == "COUNT_TOKENS" for value in usage) else "USAGE_METADATA"
-        return RetrievalResponse(matches=matches, embeddingTokens=tokens, embeddingCountMethod=method)
+                matches = runtime.search(
+                    request.userId,
+                    request.query.strip(),
+                    request.limit,
+                    request.allowedDocumentIds,
+                )
+        return format_retrieval_response(matches, usage)
     except Exception as exception:
         raise provider_http_error(exception, 503) from exception

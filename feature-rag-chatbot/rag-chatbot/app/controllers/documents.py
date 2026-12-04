@@ -3,9 +3,14 @@ import os
 
 from fastapi import APIRouter, Header, HTTPException
 
+from app.controllers.ingestion_controller import request_run
 from app.core.security import _require_worker_api_key
 from app.services.runtime import runtime
-from app.workers.ingestion import request_run
+from app.views.api_views import (
+    format_document_purged_response,
+    format_http_error,
+    format_ingest_queued_response,
+)
 
 LOGGER = logging.getLogger("blueai.rag")
 router = APIRouter()
@@ -19,12 +24,12 @@ def trigger_ingest(
     key, exactly like the Java side authenticates the worker's own calls."""
     expected_key = os.getenv("JAVA_WORKER_API_KEY", "")
     if not expected_key or not os.getenv("JAVA_API_BASE_URL"):
-        raise HTTPException(
+        raise format_http_error(
             status_code=503, detail="Document worker is not configured."
         )
     _require_worker_api_key(x_worker_api_key)
     request_run()
-    return {"status": "queued"}
+    return format_ingest_queued_response()
 
 
 @router.post("/v1/internal/documents/{document_id}/purge")
@@ -34,7 +39,7 @@ def purge_document(
     """Idempotently compact one deleted document out of FAISS and its docstore."""
     expected_key = os.getenv("JAVA_WORKER_API_KEY", "")
     if not expected_key:
-        raise HTTPException(
+        raise format_http_error(
             status_code=503, detail="Document worker is not configured."
         )
     _require_worker_api_key(x_worker_api_key)
@@ -46,11 +51,7 @@ def purge_document(
             document_id,
             exception,
         )
-        raise HTTPException(
+        raise format_http_error(
             status_code=503, detail="Document vector purge unavailable."
         ) from exception
-    return {
-        "status": "purged",
-        "documentId": document_id,
-        "removedChunks": removed_chunks,
-    }
+    return format_document_purged_response(document_id, removed_chunks)

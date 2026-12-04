@@ -37,19 +37,28 @@ CSV_METADATA_COLUMNS = [
 ]
 
 
+class KnowledgeBaseModel:
+    """Persistence reader for bundled CSV knowledge base records."""
+
+    @staticmethod
+    def load_documents():
+        """Đọc mỗi dòng CSV thành một LangChain Document."""
+        loader = DirectoryLoader(
+            path=str(PROJECT_DIR / "Papers"),
+            glob="**/*.csv",
+            loader_cls=CSVLoader,
+            loader_kwargs={
+                "encoding": "utf-8-sig",
+                "source_column": "record_id",
+                "content_columns": CSV_CONTENT_COLUMNS,
+                "metadata_columns": CSV_METADATA_COLUMNS,
+            },
+            show_progress=True,
+            use_multithreading=True,
+        )
+        return loader.load()
+
+
 def load_documents():
     """Đọc mỗi dòng CSV thành một LangChain Document."""
-    loader = DirectoryLoader(
-        path=str(PROJECT_DIR / "Papers"),
-        glob="**/*.csv",
-        loader_cls=CSVLoader,
-        loader_kwargs={
-            "encoding": "utf-8-sig",
-            "source_column": "record_id",
-            "content_columns": CSV_CONTENT_COLUMNS,
-            "metadata_columns": CSV_METADATA_COLUMNS,
-        },
-        show_progress=True,
-        use_multithreading=True,
-    )
-    return loader.load()
+    return KnowledgeBaseModel.load_documents()
