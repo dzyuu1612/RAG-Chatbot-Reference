@@ -121,6 +121,53 @@ describe('standalone widget IME submission', () => {
     expect(submitted()).toHaveLength(1);
   });
 
+  it('recognizes Thai Baht, numerals, and leading vowels in \\u0E01-\\u0E5B on 401/410 reconnect failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    input.value = '฿๑๐๐';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('เซสชันแชตหมดอายุ'));
+    expect(input.value).toBe('฿๑๐๐');
+  });
+
+  it('shows Russian session-expired guidance for Cyrillic input when 401/410 reconnect fails', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    input.value = 'Сколько стоит eSIM?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Сеанс чата истёк'));
+    expect(input.value).toBe('Сколько стоит eSIM?');
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it('handles French Content-Language on 429, !response.ok, and 401/410 reconnect failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'fr-FR', 'Retry-After': '19' },
+    }));
+    input.value = 'Quel forfait pour Paris ?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 secondes'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': 'fr-FR' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Impossible d’envoyer le message'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 410,
+      headers: { 'Content-Language': 'fr-FR' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La session de chat a expiré'));
+    expect(input.value).toBe('Quel forfait pour Paris ?');
+  });
+
   it('auto-reinitializes on HTTP 410 SESSION_EXPIRED without page reload and preserves draft on failure', async () => {
     let sessionSeq = 1;
     let firstMessage = true;

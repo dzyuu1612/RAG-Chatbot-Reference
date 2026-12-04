@@ -109,4 +109,42 @@ describe('Dialog language dictionaries', () => {
     expect(edit.translations?.en.responseText).toBe('Welcome');
     expect(edit.englishResponseText).toBe('Welcome');
   });
+
+  it.each([
+    ['th-TH', 'th', 'สวัสดี'],
+    ['ko-KR', 'ko', '안녕하세요'],
+  ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
+    const legacyOnly = { ...node, translations: { [legacy]: { responseText: text } } };
+    expect(dialogReply(legacyOnly, canonical)).toEqual({ responseText: text });
+
+    const both = { ...node, translations: { [legacy]: { responseText: text }, [canonical]: { responseText: `${text}!` } } };
+    expect(dialogReply(both, canonical)).toEqual({ responseText: `${text}!` });
+  });
+
+  it.each([
+    ['fr-FR', 'fr'],
+    ['ru-RU', 'ru'],
+    ['th-TH', 'th'],
+    ['ko-KR', 'ko'],
+    ['ja-JP', 'ja'],
+  ] as const)('removes legacy %s even when canonical %s already exists without touching other legacy keys', (canonical, legacy) => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        fr: { responseText: 'fr-legacy' },
+        ru: { responseText: 'ru-legacy' },
+        th: { responseText: 'th-legacy' },
+        ko: { responseText: 'ko-legacy' },
+        ja: { responseText: 'ja-legacy' },
+        [canonical]: { responseText: 'canonical-before', missingEntityPrompt: 'prompt' },
+      },
+    };
+    const edit = patchDialogReply(original, canonical, { responseText: 'canonical-after' });
+    expect(edit.translations?.[legacy]).toBeUndefined();
+    expect(edit.translations?.[canonical]).toEqual({ responseText: 'canonical-after', missingEntityPrompt: 'prompt' });
+    for (const otherLegacy of ['fr', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
+      expect(edit.translations?.[otherLegacy]).toEqual({ responseText: `${otherLegacy}-legacy` });
+    }
+  });
 });
