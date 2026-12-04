@@ -46,6 +46,8 @@ final class ProductHybridCoordinator {
         this.matchEvaluator = matchEvaluator;
     }
 
+    record HybridResult(ProductAdvisor.Grounding grounding, ProductQueryParser.Query effectiveQuery) { }
+
     ProductAdvisor.Grounding applyIfNeeded(ProductHybridExtractor hybridExtractor,
                                            String question,
                                            List<LlmChatMessage> history,
@@ -53,15 +55,39 @@ final class ProductHybridCoordinator {
                                            ProductAdvisor.Grounding deterministicAnswer,
                                            boolean publicAccess,
                                            ProductConversationState state) {
-        if (!shouldInvokeHybridFallback(hybridExtractor, question, query, deterministicAnswer, publicAccess, state)) {
-            return deterministicAnswer;
+        return applyIfNeeded(hybridExtractor, question, history, query, deterministicAnswer, publicAccess, state, false);
+    }
+
+    ProductAdvisor.Grounding applyIfNeeded(ProductHybridExtractor hybridExtractor,
+                                           String question,
+                                           List<LlmChatMessage> history,
+                                           ProductQueryParser.Query query,
+                                           ProductAdvisor.Grounding deterministicAnswer,
+                                           boolean publicAccess,
+                                           ProductConversationState state,
+                                           boolean skipZoneA) {
+        return resolveWithEffectiveQuery(
+                hybridExtractor, question, history, query, deterministicAnswer, publicAccess, state, skipZoneA
+        ).grounding();
+    }
+
+    HybridResult resolveWithEffectiveQuery(ProductHybridExtractor hybridExtractor,
+                                             String question,
+                                             List<LlmChatMessage> history,
+                                             ProductQueryParser.Query query,
+                                             ProductAdvisor.Grounding deterministicAnswer,
+                                             boolean publicAccess,
+                                             ProductConversationState state,
+                                             boolean skipZoneA) {
+        if (!shouldInvokeHybridFallback(hybridExtractor, question, query, deterministicAnswer, publicAccess, state, skipZoneA)) {
+            return new HybridResult(deterministicAnswer, query);
         }
         ProductConversationState extractorState = deterministicAnswer.continuation() != null
                 ? deterministicAnswer.continuation()
                 : state;
         Optional<ProductHybridExtractor.ExtractedQuery> extracted = hybridExtractor.extract(question, history, extractorState);
         if (extracted.isEmpty()) {
-            return deterministicAnswer;
+            return new HybridResult(deterministicAnswer, query);
         }
         return applyHybridExtraction(publicAccess, state, query, deterministicAnswer, extracted.get());
     }
@@ -72,6 +98,16 @@ final class ProductHybridCoordinator {
                                          ProductAdvisor.Grounding answer,
                                          boolean publicAccess,
                                          ProductConversationState state) {
+        return shouldInvokeHybridFallback(hybridExtractor, question, query, answer, publicAccess, state, false);
+    }
+
+    boolean shouldInvokeHybridFallback(ProductHybridExtractor hybridExtractor,
+                                         String question,
+                                         ProductQueryParser.Query query,
+                                         ProductAdvisor.Grounding answer,
+                                         boolean publicAccess,
+                                         ProductConversationState state,
+                                         boolean skipZoneA) {
         if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
         String trimmed = question.trim();
@@ -80,6 +116,7 @@ final class ProductHybridCoordinator {
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
+            if (skipZoneA) return false;
             if (ProductQueryParser.isSupportQuery(normalized)) return false;
             if (TRIVIAL_GREETING.matcher(normalized).matches() || RussianSalesInput.greeting(normalized) || ThaiSalesInput.greeting(normalized)) return false;
             if (ProductSalesFlow.acknowledgement(normalized)
@@ -109,18 +146,21 @@ final class ProductHybridCoordinator {
         return false;
     }
 
-    private ProductAdvisor.Grounding applyHybridExtraction(boolean publicAccess,
-                                                           ProductConversationState state,
-                                                           ProductQueryParser.Query deterministicQuery,
-                                                           ProductAdvisor.Grounding deterministicAnswer,
-                                                           ProductHybridExtractor.ExtractedQuery extracted) {
+    private HybridResult applyHybridExtraction(boolean publicAccess,
+                                             ProductConversationState state,
+                                             ProductQueryParser.Query deterministicQuery,
+                                             ProductAdvisor.Grounding deterministicAnswer,
+                                             ProductHybridExtractor.ExtractedQuery extracted) {
         if (extracted.intent() == ProductHybridExtractor.Intent.SUPPORT) {
-            return matchEvaluator.result(ProductAdvisor.Status.NONE, List.of(), Set.of()).continuing(state);
+            return new HybridResult(
+                    matchEvaluator.result(ProductAdvisor.Status.NONE, List.of(), Set.of()).continuing(state),
+                    null);
         }
         if (extracted.intent() == ProductHybridExtractor.Intent.OTHER) {
-            return deterministicAnswer.status() == ProductAdvisor.Status.NONE
+            ProductAdvisor.Grounding g = deterministicAnswer.status() == ProductAdvisor.Status.NONE
                     ? deterministicAnswer
                     : matchEvaluator.result(ProductAdvisor.Status.NONE, List.of(), Set.of()).continuing(state);
+            return new HybridResult(g, null);
         }
         ProductQueryParser.TripContext trip = deterministicQuery.intent()
                 ? ProductQueryParser.TripContext.load(deterministicQuery.continuation())
@@ -197,7 +237,9 @@ final class ProductHybridCoordinator {
                 deterministicQuery.comparisonSkus(), deterministicQuery.ordinalSelected(),
                 trip.region, trip.bundleQuery, orderSelection, selectionPreference
         );
-        return matchEvaluator.finalizeGrounding(mergedQuery, matchEvaluator.evaluate(mergedQuery, publicAccess));
+        return new HybridResult(
+                matchEvaluator.finalizeGrounding(mergedQuery, matchEvaluator.evaluate(mergedQuery, publicAccess)),
+                mergedQuery);
     }
 
     private static ProductSelection.Preference toSelectionPreference(ProductHybridExtractor.SelectionPreference pref) {
