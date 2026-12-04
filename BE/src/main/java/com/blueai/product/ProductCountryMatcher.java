@@ -36,10 +36,11 @@ final class ProductCountryMatcher {
     private static final Pattern US_VIETNAMESE = Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})");
     private static final Pattern ISO_TWO_LETTER = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])");
     private static final Pattern NEGATIVE_CLAUSE_SPLIT = Pattern.compile(
-            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma)\\b|而是|但是|只去|只到");
+            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到");
     private static final Pattern NEGATIVE_PREFIX = Pattern.compile(
-            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru)\\b|instead of|rather than|thay vi|不去|不去往|不是|而不是|除了|不包括");
-    private static final Pattern NEGATIVE_RUSSIAN_PREFIX = Pattern.compile("(?<!\\p{L})(?:не\\s+(?:в|во|на|для)|кроме|без)\\s*$");
+            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non|sans|sauf|hors|excepte)\\b|instead of|rather than|au lieu (?:de|du|des|d['’])|thay vi|不去|不去往|不是|而不是|除了|不包括");
+    private static final Pattern NEGATIVE_RUSSIAN_PREFIX = Pattern.compile(
+            "(?<!\\p{L})(?:не(?:\\s+(?:хочу|буду|надо|нужна|нужен|поеду|еду|лечу|планирую))?(?:\\s+(?:в|во|на|для))?|кроме|без|вместо|за\\s+исключением)\\s*$");
     private static final Pattern NEGATIVE_KOREAN_SUFFIX = Pattern.compile(
             "^\\s*(?:에는|에서는|은|는|이|가|을|를|에|으로|로)?\\s*(?:말고|제외|아니라|아니고|빼고|대신|안\\s*(?:가|갈)|가지\\s*않)");
     private static final Pattern NEGATIVE_JAPANESE_SUFFIX = Pattern.compile(
@@ -88,9 +89,12 @@ final class ProductCountryMatcher {
         List<CountryMatch> matches = new ArrayList<>();
         COUNTRIES.forEach((name, code) -> {
             if (name.isEmpty()) return;
-            boolean cyrillic = Character.UnicodeScript.of(name.codePointAt(0)) == Character.UnicodeScript.CYRILLIC;
+            Character.UnicodeScript script = Character.UnicodeScript.of(name.codePointAt(0));
+            boolean cyrillic = script == Character.UnicodeScript.CYRILLIC;
+            boolean thai = script == Character.UnicodeScript.THAI;
             if (cyrillic && !com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()) return;
-            String left = cyrillic ? "(?<!\\p{L})" : name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
+            if (thai && !com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()) return;
+            String left = cyrillic ? "(?<!\\p{L})" : thai ? "(?<!ภาษา)" : name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
             String right = cyrillic ? "(?!\\p{L})" : name.codePointBefore(name.length()) < 128 ? "(?![a-z])" : "";
             var matcher = Pattern.compile(left + Pattern.quote(name) + right).matcher(folded);
             while (matcher.find()) {
@@ -120,7 +124,7 @@ final class ProductCountryMatcher {
             if (accepted.stream().noneMatch(other -> match.start() < other.end() && other.start() < match.end())) {
                 accepted.add(match);
                 String before = ProductCatalogService.normalize(base.substring(0, Math.min(match.start(), base.length())));
-                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\bnot\\s+only\\b", ""));
+                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\b(?:not\\s+only|pas\\s+seulement)\\b", ""));
                 String clause = clauses.length == 0 ? "" : clauses[clauses.length - 1];
                 boolean negative = NEGATIVE_PREFIX.matcher(clause).find()
                         || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find();
@@ -292,7 +296,9 @@ final class ProductCountryMatcher {
             String before = ProductCatalogService.normalize(base.substring(0, thai.start()));
             String after = ProductCatalogService.normalize(base.substring(thai.end()));
             if (!before.matches("(?s).*\\b(?:trang|tam|hinh|bien|cuc|benh|tieng|thong|than|uyen)\\s+$")
-                    && !after.matches("(?s)^\\s+(?:do|binh|qua|tu|y|hoa|cuc|duong|nguyen|lan)(?![a-z]).*")) {
+                    && !before.matches("(?s).*\\b(?:answer|reply|respond|speak|write|talk|explain|translate|switch|change)\\s+(?:(?:to|in)\\s+)?$")
+                    && !before.matches("(?s).*\\bin\\s+$")
+                    && !after.matches("(?s)^\\s+(?:do|binh|qua|tu|y|hoa|cuc|duong|nguyen|lan|language|version|translation|text|script)(?![a-z]).*")) {
                 matches.add(new CountryMatch(thai.start(), thai.end(), "TH"));
             }
         }
@@ -346,10 +352,14 @@ final class ProductCountryMatcher {
 
     private static Map<String, String> countries() {
         Map<String, String> countries = new LinkedHashMap<>();
+        Locale thaiLocale = Locale.forLanguageTag("th-TH");
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.forLanguageTag("ru"))) {
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.forLanguageTag("ru"), thaiLocale)) {
                 String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
+                if (language.equals(thaiLocale) && ThaiSalesInput.PLACES.containsKey(normalized)) {
+                    continue;
+                }
                 if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized)) {
                     countries.put(normalized, code);
                 }
@@ -357,6 +367,14 @@ final class ProductCountryMatcher {
         }
         countries.putAll(Map.of("di nhat", "JP", "nhat ban", "JP", "han quoc", "KR", "trung quoc", "CN", "dai loan", "TW",
                 "thai lan", "TH", "hong kong", "HK", "viet nam", "VN", "vietnam", "VN"));
+        countries.put("корея", "KR");
+        countries.put("южная корея", "KR");
+        countries.put("coree", "KR");
+        countries.put("сша", "US");
+        countries.put("соединенные штаты", "US");
+        countries.put("оаэ", "AE");
+        countries.put("гонконг", "HK");
+        countries.put("ตุรกี", "TR");
         countries.put("台湾", "TW");
         countries.put("香港", "HK");
         countries.put("韩国", "KR");

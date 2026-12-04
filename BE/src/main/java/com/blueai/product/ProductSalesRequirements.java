@@ -45,29 +45,35 @@ public record ProductSalesRequirements(Boolean topUpRequired,
     }
     static ProductSalesRequirements update(ProductSalesRequirements previous,String input,boolean hasBudget) {
         ProductSalesRequirements old=previous==null?empty():previous;
-        String text=ProductQuantities.normalize(input);
+        StringBuilder foldedThaiDigits = new StringBuilder(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            char ch = input.charAt(i);
+            foldedThaiDigits.append(ch >= '๐' && ch <= '๙' ? (char) ('0' + ch - '๐') : ch);
+        }
+        String text=ProductQuantities.normalize(foldedThaiDigits.toString());
         Boolean topup=old.topUpRequired;Set<String> networks=new HashSet<>(old.networks);
         Set<Clarification> pending=new HashSet<>(old.pending);Integer quantity=old.quantity;boolean group=old.groupBudget;
-        boolean remove=Pattern.compile("bo (?:cac )?(?:dieu kien|yeu cau)|khong can.*(?:nap them|5g|4g|hotspot|sms)|remove.*(?:condition|requirement)|no.*(?:top.?up|hotspot).*requirement|取消.*(?:条件|要求)|조건.*(?:없|제거|취소|제외)|条件(?:を|は)?(?:解除|取り消し|なし|不要|外)").matcher(text).find();
+        boolean remove=Pattern.compile("bo (?:cac )?(?:dieu kien|yeu cau)|khong can.*(?:nap them|5g|4g|hotspot|sms)|remove.*(?:condition|requirement)|no.*(?:top.?up|hotspot).*requirement|取消.*(?:条件|要求)|조건.*(?:없|제거|취소|제외)|条件(?:を|は)?(?:解除|取り消し|なし|不要|外)|(?:sans|aucune) exigence|supprimer.*condition|(?:убрать|убери|снять).*услови|без услови|ไม่ต้อง(?:ใช้|มี)?.*(?:เติมเงิน|เติมเน็ต|เติมข้อมูล|5g|4g|แชร์เน็ต|ฮอตสปอต|โทร|sms)|ลบเงื่อนไข|ยกเลิกเงื่อนไข|ไม่จำกัดเงื่อนไข").matcher(text).find();
         if(remove){topup=null;networks.clear();pending.remove(Clarification.CAPABILITIES);}
         else {
-            if(Pattern.compile("nap them|top[ -]?up|recharge|充值|续费|續費|추가\\s*충전|충전.*가능|追加チャージ|チャージ可能|リチャージ").matcher(text).find()
-                    &&!Pattern.compile("(?:追加)?チャージ(?:は|が|も)?(?:不要|いらない|必要ない)").matcher(text).find())topup=true;
+            boolean negatedTopUp=Pattern.compile("(?:追加)?チャージ(?:は|が|も)?(?:不要|いらない|必要ない)|(?:pas besoin de|sans|ne veux pas de|aucune|pas de)\\s+recharge|(?:не\\s+(?:нужн[оаы]?|надо)|без)\\s+пополнени[яей]|(?:ไม่ต้อง|ไม่เอา|ไม่ใช้|ไม่มี)\\s*(?:เติมเงิน|เติมเน็ต|เติมดาต้า|เติมข้อมูล)").matcher(text).find();
+            if(negatedTopUp){topup=null;}
+            else if(Pattern.compile("nap them|top[ -]?up|recharge|充值|续费|續費|추가\\s*충전|충전.*가능|追加チャージ|チャージ可能|リチャージ|пополн(?:ить|ение)|เติมเงิน|เติมเน็ต|เติมดาต้า|เติมข้อมูล").matcher(text).find())topup=true;
             for(String technology:List.of("4g","5g"))if(Pattern.compile("(?<![a-z0-9])"+technology+"(?![a-z0-9])").matcher(text).find()){
-                if(Pattern.compile(technology+"(?:は|が|も)?(?:不要|いらない|必要ない)").matcher(text).find())networks.remove(technology.toUpperCase(Locale.ROOT));
+                if(Pattern.compile(technology+"(?:は|が|も)?(?:不要|いらない|必要ない)|(?:pas besoin de|sans|не\\s+(?:нужн[оаы]?|надо)|без|ไม่เอา|ไม่ต้อง|ไม่ใช้)\\s*"+technology).matcher(text).find())networks.remove(technology.toUpperCase(Locale.ROOT));
                 else networks.add(technology.toUpperCase(Locale.ROOT));
             }
-            if(Pattern.compile("hotspot|chia se (?:mang|du lieu)|phat wifi|tether|sms|nghe goi|goi thoai|phone number|voice call|throttl|fup|giam toc|(?:may|iphone).*\\block|\\blocked\\b|tuong thich|compatible|热点|熱點|短信|通话|通話|限速|锁机|鎖機|핫스팟|테더링|문자|음성|전화번호|속도\\s*제한|잠금|テザリング|ホットスポット|通話|電話番号|速度制限|simロック|端末対応").matcher(text).find())pending.add(Clarification.CAPABILITIES);
+            if(Pattern.compile("hotspot|chia se (?:mang|du lieu)|phat wifi|tether|sms|nghe goi|goi thoai|phone number|voice call|throttl|fup|giam toc|(?:may|iphone).*\\block|\\blocked\\b|tuong thich|compatible|热点|熱點|短信|通话|通話|限速|锁机|鎖機|핫스팟|테더링|문자|음성|전화번호|속도\\s*제한|잠금|テザリング|ホットスポット|通話|電話番号|速度制限|simロック|端末対応|partage de connexion|partage (?:de )?donnees|point d['’ ]acces|appels?\\s*(?:et|/)?\\s*sms|verrouille|deverrouille|раздача интернета|точка доступа|звонки|смс|блокировка|совместим\\p{L}*|ฮอตสปอต|แชร์เน็ต|แชร์ไวไฟ|ปล่อยเน็ต|ปล่อยฮอตสปอต|โทร(?:ออก|เข้า)?|เบอร์โทร|ข้อความ|ลดสปีด|จำกัดความเร็ว|ล็อกเครื่อง|ล็อกซิม|รองรับ(?:เครื่อง|รุ่น|มือถือ|ไอโฟน)").matcher(text).find())pending.add(Clarification.CAPABILITIES);
         }
-        var people=Pattern.compile("(?<![a-z0-9])([0-9]+)\\s*(?:nguoi|people|persons?|esims?\\b|sims?\\b|张|張|人|명|개|名|枚)(?!あたり|当たり|につき)").matcher(text);
+        var people=Pattern.compile("(?<![a-z0-9])([0-9]+)\\s*(?:nguoi|people|persons?|personnes?|esims?\\b|sims?\\b|张|張|人|명|개|名|枚|человек|людей|сим(?:ок|ка|ки)?|คน|ท่าน|ซิม)(?!あたり|当たり|につき|ต่อ|ละ)").matcher(text);
         if(people.find()) {
             int count=people.group(1).length()>3?101:Integer.parseInt(people.group(1));
             if(count<1||count>100){quantity=null;pending.add(Clarification.QUANTITY);}
             else{quantity=count;pending.remove(Clarification.QUANTITY);}
         }
-        boolean perPerson=Pattern.compile("moi (?:nguoi|e?sim)|per (?:person|e?sim)|each (?:person|e?sim)|每人|每张|每張|1인당|일인당|(?:1|一)(?:人|枚)(?:あたり|当たり|につき)").matcher(text).find();
+        boolean perPerson=Pattern.compile("moi (?:nguoi|e?sim)|per (?:person|e?sim)|each (?:person|e?sim)|par (?:personne|e?sim|sim)|每人|每张|每張|1인당|일인당|(?:1|一)(?:人|枚)(?:あたり|当たり|につき)|(?:за|на)\\s+(?:одного|кажд(?:ого|ую)|человека|одну\\s+e?sim)|ต่อ(?:คน|ท่าน|e-?sim|ซิม|เครื่อง|รายการ)|คนละ|ซิมละ").matcher(text).find();
         if(perPerson){group=false;pending.remove(Clarification.BUDGET_SCOPE);}
-        else if(Pattern.compile("ca nhom|tong ngan sach|tong cong.*vnd|(?:total|group).{0,20}budget|budget.{0,20}(?:total|group)|总预算|總預算|전체.{0,10}예산|총\\s*예산|(?:グループ|全員|全体|合計).{0,12}予算|予算.{0,12}(?:グループ|全員|全体|合計)|(?:人|名|枚).{0,8}合計").matcher(text).find()){group=true;pending.remove(Clarification.BUDGET_SCOPE);}
+        else if(Pattern.compile("ca nhom|tong ngan sach|tong cong.*vnd|(?:total|group).{0,20}budget|budget.{0,20}(?:total|group)|budget (?:du groupe|de groupe|pour le groupe|pour tous)|pour tout le groupe|总预算|總預算|전체.{0,10}예산|총\\s*예산|(?:グループ|全員|全体|合計).{0,12}予算|予算.{0,12}(?:グループ|全員|全体|合計)|(?:人|名|枚).{0,8}合計|(?:общий|групповой)\\s+бюджет|бюджет\\s+(?:на\\s+всю\\s+группу|для\\s+всей\\s+группы|на\\s+всех)|на\\s+всю\\s+группу|งบ(?:ประมาณ)?(?:รวม|ทั้งกลุ่ม|ทั้งหมด)|ทั้งกลุ่ม|รวมทุกคน|สำหรับทุกคน").matcher(text).find()){group=true;pending.remove(Clarification.BUDGET_SCOPE);}
         else if(quantity!=null&&quantity>1&&hasBudget&&people.reset().find())pending.add(Clarification.BUDGET_SCOPE);
         if(group&&quantity==null)pending.add(Clarification.QUANTITY);
         return new ProductSalesRequirements(topup,networks,quantity,group,pending,old.legs);

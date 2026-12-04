@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 /** Calendar dates are not durations. No locale, timezone or inclusive-day convention is guessed. */
 final class ProductTravelDates {
     private ProductTravelDates() { }
-    private static final Pattern NUMERIC = Pattern.compile("(?<!\\d)(?:(\\d{4})年(\\d{1,2})月(\\d{1,2})日|(\\d{4})-(\\d{1,2})-(\\d{1,2})|(\\d{1,2})/(\\d{1,2})/(\\d{4}))(?!\\d)");
+    private static final Pattern NUMERIC = Pattern.compile("(?<!\\d|\\d\\.)(?:(\\d{4})年(\\d{1,2})月(\\d{1,2})日|(\\d{4})-(\\d{1,2})-(\\d{1,2})|(\\d{1,2})([./])(\\d{1,2})\\8(\\d{4}))(?!(?:\\d|\\.\\d))");
     private static final Pattern ENGLISH = Pattern.compile("(?i)\\b(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2},? \\d{4}\\b");
     private static final List<String> FRENCH_MONTHS = List.of(
             "janvier", "fevrier", "mars", "avril", "mai", "juin", "juillet", "aout",
@@ -47,14 +47,14 @@ final class ProductTravelDates {
                 if(numeric.group(1)!=null) dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(1)),Integer.parseInt(numeric.group(2)),Integer.parseInt(numeric.group(3)))));
                 else if(numeric.group(4)!=null) dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(4)),Integer.parseInt(numeric.group(5)),Integer.parseInt(numeric.group(6)))));
                 else {
-                    int day=Integer.parseInt(numeric.group(7)),month=Integer.parseInt(numeric.group(8));
+                    int day=Integer.parseInt(numeric.group(7)),month=Integer.parseInt(numeric.group(9));
                     if(day<=12 && month<=12 && day!=month)invalid=true;
-                    else dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(9)),month,day)));
+                    else dates.add(new Dated(numeric.start(),LocalDate.of(Integer.parseInt(numeric.group(10)),month,day)));
                 }
             } catch(java.time.DateTimeException ex) { invalid=true; }
             for(int i=numeric.start();i<numeric.end();i++) rest.setCharAt(i,' ');
         }
-        var partial=Pattern.compile("\\d{1,2}月\\d{1,2}日|\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일").matcher(rest.toString());
+        var partial=Pattern.compile("(?iu)\\d{1,2}月\\d{1,2}日|\\d{1,2}\\s*월\\s*\\d{1,2}\\s*일|(?<![\\p{L}\\d])\\d{1,2}\\h+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?!\\h+\\d{4})(?![\\p{L}\\d])").matcher(rest.toString());
         while(partial.find()) { invalid=true; for(int i=partial.start();i<partial.end();i++)rest.setCharAt(i,' '); }
         var english=ENGLISH.matcher(text);
         while(english.find()) {
@@ -83,8 +83,8 @@ final class ProductTravelDates {
         } else if(dates.size()==1&&!invalid) {
             single=dates.getFirst().value();
             String normalized=ProductCatalogService.normalize(rest.toString());
-            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|\\b(?:je pars|depart|aller)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程|출발|출국|떠나|시작|出発").matcher(normalized).find();
-            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|\\b(?:retour|je rentre|je reviens)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來|귀국|귀환|돌아|복귀|종료|帰国|帰り").matcher(normalized).find();
+            boolean depart=Pattern.compile("\\b(?:depart(?:ure)?|leave|leaving|start)\\b|\\b(?:je pars|depart|aller)\\b|ngay di|khoi hanh|toi di|minh di|出发|出發|启程|啟程|출발|출국|떠나|시작|出発|วันเดินทางไป|เดินทางไป|ออกเดินทาง|เดินทางวันที่").matcher(normalized).find();
+            boolean returning=Pattern.compile("\\b(?:return|returning|back|end)\\b|\\b(?:retour|je rentre|je reviens)\\b|ngay ve|tro ve|toi ve|minh ve|返回|回国|回國|回来|回來|귀국|귀환|돌아|복귀|종료|帰国|帰り|วันเดินทางกลับ|เดินทางกลับ|วันกลับ|ขากลับ").matcher(normalized).find();
             if(depart!=returning)endpoint=depart?Endpoint.DEPARTURE:Endpoint.RETURN;
             else invalid=true;
         } else if(!dates.isEmpty())invalid=true;
