@@ -80,6 +80,7 @@ describe.each(surfaces)('$name IME submission', surface => {
 
   it.each([
     ['Chinese', '你', '你好，请问价格？'],
+    ['Traditional Chinese', '繁體', '請問台灣 eSIM 的價格是多少？'],
     ['Korean', '미', '미국 여행용 eSIM을 추천해 주세요.'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
   ])('keeps partial %s during composition, guards Safari compositionend timing, and sends once on the next Enter', async (_language, partial, complete) => {

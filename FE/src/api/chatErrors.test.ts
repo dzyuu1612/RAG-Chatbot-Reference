@@ -74,6 +74,27 @@ describe('chat request errors', () => {
     expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
   });
 
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /繁體中文/],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /過長/],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /上限/],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /額度/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 秒/],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /稍候再試/],
+    ['API_UNREACHABLE', 0, 'network', undefined, /網路連線/],
+    ['UNAUTHORIZED', 401, 'access', undefined, /工作階段已過期/],
+    ['FORBIDDEN', 403, 'access', undefined, /無法存取此對話/],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /無法存取此對話/],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /暫時無法使用/],
+  ] as const)('localizes Traditional Chinese %s (%i) without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'zh-TW'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
   it('distinguishes 401 session expiry from 403/404 access errors in Russian and Thai', () => {
     const ru401 = chatErrorToMessage(new BlueAiApiError(upstream, 401, 'UNAUTHORIZED', undefined, 'ru-RU'));
     const ru403 = chatErrorToMessage(new BlueAiApiError(upstream, 403, 'FORBIDDEN', undefined, 'ru-RU'));
@@ -91,6 +112,8 @@ describe('chat request errors', () => {
   });
 
   it.each([
+    ['zh-TW', 'RAG_RATE_LIMITED', 23, /23 秒/],
+    ['zh-TW', 'WIDGET_RATE_LIMITED', 23, /23 秒/],
     ['fr-FR', 'RAG_RATE_LIMITED', 23, /23 secondes/],
     ['fr-FR', 'WIDGET_RATE_LIMITED', 23, /23 secondes/],
     ['ru-RU', 'RAG_RATE_LIMITED', 23, /через 23 сек\./],
