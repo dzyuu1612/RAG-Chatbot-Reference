@@ -20,6 +20,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -31,6 +32,7 @@ import org.springframework.web.client.RestClient;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,9 +44,48 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.mockito.Mockito.when;
 
-@SpringBootTest(classes = BlueAiAuthApplication.class)
+@SpringBootTest(
+        classes = BlueAiAuthApplication.class,
+        properties = "spring.datasource.url=jdbc:h2:mem:conversation-summary-it;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+)
 @ActiveProfiles("test")
 class ConversationSummaryServiceIntegrationTest {
+
+    private static final List<String> CHILD_TABLES_BEFORE_USERS = List.of(
+            "studio_bot_api_sessions",
+            "studio_bot_api_keys",
+            "studio_bot_api_settings",
+            "bot_hubcore_configs",
+            "ai_integration_bot_sessions",
+            "ai_integration_bot_grants",
+            "studio_bot_turns",
+            "studio_bot_sessions",
+            "studio_bot_releases",
+            "studio_bot_dialog_nodes",
+            "studio_bot_entity_synonyms",
+            "studio_bot_entity_values",
+            "studio_bot_entities",
+            "studio_bot_intent_examples",
+            "studio_bot_intents",
+            "studio_bots",
+            "ai_task_external_context",
+            "ai_task_evidence",
+            "ai_task_ledger",
+            "ai_integration_document_grants",
+            "ai_integration_capabilities",
+            "ai_integration_clients",
+            "rag_conversation_links",
+            "rag_user_memories",
+            "rag_conversation_summaries",
+            "rag_conversation_messages",
+            "rag_conversations",
+            "rag_documents",
+            "customer_interactions",
+            "customers",
+            "customer_ingestion_keys",
+            "password_reset_tokens",
+            "refresh_tokens"
+    );
 
     @Autowired
     private ApplicationEventPublisher eventPublisher;
@@ -69,6 +110,9 @@ class ConversationSummaryServiceIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     private RagRestClientFactory restClientFactory;
@@ -135,11 +179,14 @@ class ConversationSummaryServiceIntegrationTest {
     }
 
     private void cleanDatabase() {
-        linkRepository.deleteAll();
-        memoryRepository.deleteAll();
-        summaryRepository.deleteAll();
-        messageRepository.deleteAll();
-        conversationRepository.deleteAll();
-        userRepository.deleteAll();
+        linkRepository.deleteAllInBatch();
+        memoryRepository.deleteAllInBatch();
+        summaryRepository.deleteAllInBatch();
+        messageRepository.deleteAllInBatch();
+        conversationRepository.deleteAllInBatch();
+        for (String table : CHILD_TABLES_BEFORE_USERS) {
+            jdbcTemplate.update("DELETE FROM " + table);
+        }
+        userRepository.deleteAllInBatch();
     }
 }

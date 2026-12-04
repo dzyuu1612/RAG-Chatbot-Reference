@@ -409,6 +409,7 @@ class P0RagSecurityTest(unittest.TestCase):
             with patch.dict(
                 "os.environ", {"APP_ENV": "dev", "TEST_DOTENV_KEEP": "from_process"}, clear=False
             ):
+                os.environ.pop("PYTHON_DOTENV_DISABLED", None)
                 os.environ.pop("TEST_DOTENV_NEW", None)
                 try:
                     self.assertTrue(config._load_dotenv_if_allowed(dotenv_file))
