@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7+ is required.' }
+if ($PSVersionTable.PSVersion.Major -lt 5) { throw 'PowerShell 5.1+ is required.' }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'docker is required.' }
 if ([string]::IsNullOrWhiteSpace($WorkerApiKey)) { throw 'Provide the private worker key through APP_WORKER_API_KEY or -WorkerApiKey.' }
 

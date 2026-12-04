@@ -3,8 +3,10 @@ param(
     [string]$BackupRoot = (Join-Path $PSScriptRoot 'backups'),
     [string]$AgeRecipient,
     [switch]$AllowPlaintextForRecoveryTesting,
+    [switch]$QuiesceWriters,
     [switch]$SkipQuiesce,
     [switch]$KeepQuiesced,
+    [string]$OffsiteRcloneDestination = '',
     [string[]]$ComposeFile = @('compose.yaml', 'compose.production.yaml'),
     [string]$EnvFile = '.env'
 )
@@ -17,6 +19,15 @@ Assert-ArchivePowerShellVersion
 
 if (-not $AgeRecipient -and -not $AllowPlaintextForRecoveryTesting) {
     throw 'Production backup requires -AgeRecipient (age public key). Use -AllowPlaintextForRecoveryTesting only for a disposable local recovery test.'
+}
+if ($QuiesceWriters -and $SkipQuiesce) {
+    throw 'Choose -QuiesceWriters or -SkipQuiesce, not both.'
+}
+if ($KeepQuiesced -and -not $QuiesceWriters) {
+    throw '-KeepQuiesced requires -QuiesceWriters.'
+}
+if ($OffsiteRcloneDestination -and -not $AgeRecipient) {
+    throw 'Offsite backup upload requires -AgeRecipient encryption; refusing to upload plaintext recovery test artifacts.'
 }
 
 $beRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -62,6 +73,7 @@ function Remove-SafeStagingDirectory {
 try {
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'docker is required.' }
     if ($AgeRecipient -and -not (Get-Command age -ErrorAction SilentlyContinue)) { throw 'age is required when -AgeRecipient is used.' }
+    if ($OffsiteRcloneDestination -and -not (Get-Command rclone -ErrorAction SilentlyContinue)) { throw 'rclone is required when -OffsiteRcloneDestination is specified.' }
     New-Item -ItemType Directory -Force -Path $stagingDir | Out-Null
     $stagingCreated = $true
     New-Item -ItemType Directory -Force -Path $finalDir | Out-Null
@@ -69,12 +81,12 @@ try {
     # Refuse an incomplete stack before taking a snapshot. Compose config also
     # validates the production secret gates without printing their values.
     Invoke-Compose @('config', '--quiet')
-    if (-not $SkipQuiesce) {
-        Write-Host 'Quiescing API and RAG writers before the snapshot...'
+    if ($QuiesceWriters) {
+        Write-Host 'Quiescing API and RAG writers before cold snapshot (-QuiesceWriters)...'
         Invoke-Compose @('stop', 'auth-api', 'rag-ai')
         $quiesced = $true
     } else {
-        Write-Warning 'SkipQuiesce was requested: document/database/index timestamps are best-effort, not point-in-time consistent.'
+        Write-Host 'Taking hot online MySQL backup (--single-transaction) without stopping auth-api or rag-ai...'
     }
 
     $mysqlSql = Join-Path $stagingDir 'mysql.sql'
@@ -82,7 +94,7 @@ try {
     $faissTar = Join-Path $stagingDir 'faiss-index.tar.gz'
 
     Write-Host 'Dumping MySQL with a consistent transaction...'
-    & docker compose @composeArgs exec -T mysql sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysqldump -uroot --single-transaction --routines --triggers --events --hex-blob --set-gtid-purged=OFF --databases blueai_auth' > $mysqlSql
+    & docker compose @composeArgs exec -T mysql sh -c 'if [ -n "${MYSQL_ROOT_PASSWORD:-}" ]; then export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; fi; exec mysqldump -uroot --single-transaction --routines --triggers --events --hex-blob --set-gtid-purged=OFF --databases blueai_auth' > $mysqlSql
     if ($LASTEXITCODE -ne 0 -or (Get-Item $mysqlSql).Length -lt 128) { throw 'MySQL dump failed or is unexpectedly empty.' }
 
     Write-Host 'Archiving uploaded documents...'
@@ -119,14 +131,30 @@ try {
         format = 'blueai-backup-v1'
         snapshotId = $snapshotId
         createdAtUtc = [DateTime]::UtcNow.ToString('o')
-        consistency = if ($SkipQuiesce) { 'best-effort-writers-running' } else { 'quiesced-api-and-rag' }
+        consistency = if ($QuiesceWriters) { 'quiesced-api-and-rag' } else { 'online-single-transaction' }
         encryption = if ($AgeRecipient) { 'age' } else { 'plaintext-local-recovery-test-only' }
         includes = @('mysql:blueai_auth', 'uploaded-documents:/app/storage', 'faiss-index:/app/.rag-index')
         excludes = @('redis:ephemeral-widget-context-and-rate-limits')
         artifacts = $manifestArtifacts
     }
-    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $finalDir 'manifest.json') -Encoding utf8NoBOM
-    $manifestHash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $finalDir 'manifest.json')
+    if ($OffsiteRcloneDestination) {
+        $manifest['offsiteDestination'] = "$($OffsiteRcloneDestination.TrimEnd('/'))/$snapshotId"
+    }
+    $manifestPath = Join-Path $finalDir 'manifest.json'
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8NoBOM
+    $manifestHash = Get-FileHash -Algorithm SHA256 -LiteralPath $manifestPath
+    if ($OffsiteRcloneDestination) {
+        $remoteDestination = "$($OffsiteRcloneDestination.TrimEnd('/'))/$snapshotId"
+        Write-Host "Uploading encrypted backup artifacts and manifest.json to offsite destination: $remoteDestination"
+        $rcloneArgs = @('copy', $finalDir, $remoteDestination)
+        foreach ($item in $manifestArtifacts) {
+            $rcloneArgs += @('--include', "/$($item.file)")
+        }
+        $rcloneArgs += @('--include', '/manifest.json')
+        & rclone @rcloneArgs
+        if ($LASTEXITCODE -ne 0) { throw "Offsite rclone upload failed for $remoteDestination" }
+        Write-Host "Offsite upload completed: $remoteDestination"
+    }
     Write-Host "Backup completed: $finalDir"
     Write-Host "Manifest SHA256: $($manifestHash.Hash.ToLowerInvariant())"
 } finally {

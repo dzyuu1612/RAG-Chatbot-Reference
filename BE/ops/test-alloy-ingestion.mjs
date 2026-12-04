@@ -56,8 +56,8 @@ try {
     return response.status === 200;
   }), 'Loki ready');
   const records = [
-    {marker: project, log: {level: 'INFO', logger: 'qa.nested'}, password: 'QA-DO-NOT-SHIP-PASSWORD with spaces and "QA-SPACE-PASSWORD-LEAK"', authorization: 'Bearer QA-DO-NOT-SHIP-BEARER'},
-    {marker: project, 'log.level': 'WARN', 'log.logger': 'qa.flat', api_key: 'QA-DO-NOT-SHIP-KEY', refreshToken: 'QA-DO-NOT-SHIP-REFRESH'},
+    {marker: project, log: {level: 'INFO', logger: 'qa.nested'}, password: 'QA-DO-NOT-SHIP-PASSWORD with spaces and "QA-SPACE-PASSWORD-LEAK"', authorization: 'Bearer QA-DO-NOT-SHIP-BEARER', 'x-customer-api-key': 'QA-DO-NOT-SHIP-CUSTOMER-KEY', 'x-embed-viewer-token': 'QA-DO-NOT-SHIP-VIEWER-TOKEN'},
+    {marker: project, 'log.level': 'WARN', 'log.logger': 'qa.flat', api_key: 'QA-DO-NOT-SHIP-KEY', refreshToken: 'QA-DO-NOT-SHIP-REFRESH', 'x-widget-token': 'QA-DO-NOT-SHIP-WIDGET-TOKEN', 'x-worker-api-key': 'QA-DO-NOT-SHIP-WORKER-KEY'},
   ];
   const script = `const lines=${JSON.stringify(records)}; setInterval(()=>lines.forEach(line=>console.log(JSON.stringify({...line,emittedAt:Date.now()}))),1000);`;
   for (const [name, label] of [[logger, project], [outsider, `${project}-other`]]) {
@@ -79,7 +79,7 @@ try {
     return result.length >= 2 && result.every(stream => stream.stream.level && stream.stream.logger) ? result : null;
   }, 'Both nested and dotted ECS streams');
   const shipped = JSON.stringify(streams);
-  for (const secret of ['PASSWORD', 'BEARER', 'KEY', 'REFRESH']) assert(!shipped.includes('QA-DO-NOT-SHIP-' + secret));
+  for (const secret of ['PASSWORD', 'BEARER', 'KEY', 'REFRESH', 'CUSTOMER-KEY', 'VIEWER-TOKEN', 'WIDGET-TOKEN', 'WORKER-KEY']) assert(!shipped.includes('QA-DO-NOT-SHIP-' + secret));
   assert(!shipped.includes('QA-SPACE-PASSWORD-LEAK'));
   const passwordRows = streams.flatMap(stream => stream.values.map(([, line]) => JSON.parse(line))).filter(line => Object.hasOwn(line, 'password'));
   assert(passwordRows.length > 0);

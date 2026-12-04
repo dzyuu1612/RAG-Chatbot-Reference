@@ -98,6 +98,20 @@ INSERT INTO `restore_probe` VALUES (42);
         $guardPosition = $source.IndexOf('Assert-ArchivePowerShellVersion')
         if ($guardPosition -lt 0 -or $guardPosition -gt $source.IndexOf('function ')) { throw "$scriptName must enforce the archive runtime before any native work." }
     }
+    $backupScript = Join-Path $PSScriptRoot 'backup.ps1'
+    $backupSource = Get-Content -Raw -LiteralPath $backupScript
+    foreach ($expectedToken in @('[switch]$QuiesceWriters', '[switch]$SkipQuiesce', '[string]$OffsiteRcloneDestination', '--single-transaction --routines --triggers --events --hex-blob', 'rclone')) {
+        if (-not $backupSource.Contains($expectedToken)) { throw "backup.ps1 is missing required hot-backup/offsite contract token: $expectedToken" }
+    }
+    $rejectedPlaintextOffsite = $false
+    try { & $backupScript -BackupRoot $fixture -AllowPlaintextForRecoveryTesting -OffsiteRcloneDestination 's3:bucket/prefix' -EnvFile $noEnv }
+    catch { $rejectedPlaintextOffsite = $_.Exception.Message -match 'AgeRecipient' }
+    if (-not $rejectedPlaintextOffsite) { throw 'Expected backup.ps1 to refuse plaintext offsite uploads without -AgeRecipient.' }
+    $rejectedConflictingQuiesce = $false
+    try { & $backupScript -BackupRoot $fixture -AllowPlaintextForRecoveryTesting -QuiesceWriters -SkipQuiesce -EnvFile $noEnv }
+    catch { $rejectedConflictingQuiesce = $_.Exception.Message -match 'Choose -QuiesceWriters or -SkipQuiesce' }
+    if (-not $rejectedConflictingQuiesce) { throw 'Expected backup.ps1 to reject conflicting -QuiesceWriters and -SkipQuiesce switches.' }
+    Write-Host 'PASS: backup.ps1 hot-online defaults, parameter contracts and plaintext offsite rejection.'
 
     # Independent native process, not the Docker mock: include every byte value
     # (including invalid UTF-8) so text-mode redirection cannot pass by accident.

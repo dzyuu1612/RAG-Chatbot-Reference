@@ -22,6 +22,14 @@ scrape_configs:
         labels:
           component: api
 
+  - job_name: rag-ai
+    metrics_path: /metrics
+    scheme: http
+    static_configs:
+      - targets: [rag-ai:8000]
+        labels:
+          component: rag-worker
+
   - job_name: prometheus
     static_configs:
       - targets: [prometheus:9090]

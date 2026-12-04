@@ -28,7 +28,7 @@ groups:
         expr: |
           sum(rate(http_server_requests_seconds_count{
             job="auth-api",
-            uri="/api/v1/auth/login",
+            uri=~"/api/v1/auth/(browser/)?login",
             status="429"
           }[5m])) > 0.1
         for: 5m
@@ -42,7 +42,7 @@ groups:
         expr: |
           sum(rate(http_server_requests_seconds_count{
             job="auth-api",
-            uri="/api/v1/auth/login",
+            uri=~"/api/v1/auth/(browser/)?login",
             status="401"
           }[5m])) > 0.1
         for: 5m
@@ -57,19 +57,19 @@ groups:
           (
             sum(rate(http_server_requests_seconds_count{
               job="auth-api",
-              uri="/api/v1/auth/login",
+              uri=~"/api/v1/auth/(browser/)?login",
               status=~"5.."
             }[5m]))
             /
             clamp_min(sum(rate(http_server_requests_seconds_count{
               job="auth-api",
-              uri="/api/v1/auth/login"
+              uri=~"/api/v1/auth/(browser/)?login"
             }[5m])), 0.000001)
           ) > 0.05
           and
           sum(rate(http_server_requests_seconds_count{
             job="auth-api",
-            uri="/api/v1/auth/login"
+            uri=~"/api/v1/auth/(browser/)?login"
           }[5m])) > 0.01
         for: 5m
         labels:
@@ -107,3 +107,12 @@ groups:
         annotations:
           summary: Widget abuse protection is blocking a burst
           description: More than 100 rate-limit or duplicate blocks occurred in five minutes.
+
+      - alert: BlueAiHikariPoolExhaustion
+        expr: hikaricp_connections_pending > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: BlueAI HikariCP connection pool exhaustion detected
+          description: One or more threads ({{ $value }}) have been waiting for a MySQL JDBC connection from HikariCP for 2 minutes; inspect slow queries or connection leaks.
