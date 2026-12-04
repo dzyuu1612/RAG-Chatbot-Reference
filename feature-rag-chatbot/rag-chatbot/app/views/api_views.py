@@ -27,7 +27,18 @@ def format_health_response(
     min_relevance: float,
     max_chunks_per_document: int,
     candidate_multiplier: int,
+    production: bool = False,
 ) -> dict[str, object]:
+    if production:
+        return {
+            "status": "ok",
+            "indexPresent": index_present,
+            "documentWorkerConfigured": document_worker_configured,
+            "documentWorker": {
+                "configured": bool(document_worker.get("configured")),
+                "running": bool(document_worker.get("running")),
+            },
+        }
     return {
         "status": "ok",
         "provider": "gemini",

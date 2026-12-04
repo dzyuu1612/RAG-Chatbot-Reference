@@ -11,6 +11,7 @@ from app.core.config import (
     _float_env,
     _index_dir,
     _int_env,
+    _is_production_env,
 )
 from app.services.runtime import RagRuntime, runtime
 from app.views.api_views import (
@@ -40,6 +41,7 @@ def health() -> dict[str, object]:
         min_relevance=_float_env("RAG_MIN_RELEVANCE", 0.0, 0.0, 1.0),
         max_chunks_per_document=_int_env("RAG_MAX_CHUNKS_PER_DOCUMENT", 3, 1, 20),
         candidate_multiplier=_int_env("RAG_CANDIDATE_MULTIPLIER", 8, 1, 40),
+        production=_is_production_env(),
     )
 
 
