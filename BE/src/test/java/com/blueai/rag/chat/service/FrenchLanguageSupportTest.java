@@ -3,9 +3,12 @@ package com.blueai.rag.chat.service;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import jakarta.validation.Validation;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -13,6 +16,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class FrenchLanguageSupportTest {
     private static final ReplyLanguagePolicy.State FR = new ReplyLanguagePolicy.State("fr-FR", false);
 
@@ -62,6 +66,7 @@ class FrenchLanguageSupportTest {
             assertThat(ReplyLanguagePolicy.resolve("Oui", null, List.of(
                     new LlmChatMessage("user", "English please"),
                     new LlmChatMessage("user", "Répondez en français.")))).isEqualTo(english);
+            assertThat(ReplyLanguagePolicy.isFrenchLanguageOnlyRequest("Répondez en français.")).isFalse();
             assertThat(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "", "fr"))
                     .isEqualTo(BilingualReplyService.localizedError("RAG_RATE_LIMITED", "", "vi"));
         } finally {
@@ -103,5 +108,41 @@ class FrenchLanguageSupportTest {
         assertThat(reply.status()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
         assertThat(reply.text()).contains("contactez le service client");
         assertThat(BilingualReplyService.localizedError("AI_TOKEN_QUOTA_EXHAUSTED", "", "fr-FR")).contains("quota");
+    }
+
+    @Test
+    void translatesFrenchUnitsAndPreservesDistinctionBetweenMoAndMois() {
+        assertThat(ReplyLanguagePolicy.isFrenchLanguageOnlyRequest("Répondez en français, s'il vous plaît")).isTrue();
+        var completion = mock(RagCompletionClient.class);
+        var replies = new BilingualReplyService(completion, new ObjectMapper());
+        String source = "Gói có 10 GB, 500 MB, 1 TB trong 7 ngày, 24 giờ, 2 tuần và 3 tháng.";
+        String french = "Le forfait comprend 10 Go, 500 Mo, 1 To pendant 7 jours, 24 heures, 2 semaines et 3 mois.";
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + french + "\"}");
+        assertThat(replies.localize(source, FR)).isEqualTo(french);
+
+        String wrongUnits = "Le forfait comprend 10 Go, 500 Mo, 1 To pendant 7 jours, 24 heures, 2 semaines et 3 jours.";
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + wrongUnits + "\"}");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> replies.localize(source, FR))
+                .isInstanceOf(com.blueai.auth.exception.ApiException.class);
+
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"Pour un séjour de 2 à 5 jours.\"}");
+        assertThat(replies.localize("Valid for 2 to 5 days.", FR)).isEqualTo("Pour un séjour de 2 à 5 jours.");
+    }
+
+    @Test
+    void previewContextValidationAcceptsSupportedLocalesAndRejectsBareZh() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            for (String locale : List.of("vi", "en", "zh-CN", "ko", "ko-KR", "ja", "ja-JP", "fr", "fr-FR", "ru", "ru-RU", "th", "th-TH")) {
+                var ctx = new com.blueai.studio.dto.BotStudioDtos.PreviewContext(
+                        null, null, null, java.util.Map.of(), null, java.util.Map.of(), null, locale, true);
+                assertThat(validator.validate(ctx)).isEmpty();
+            }
+            for (String invalid : List.of("zh", "zh-TW", "de")) {
+                var ctx = new com.blueai.studio.dto.BotStudioDtos.PreviewContext(
+                        null, null, null, java.util.Map.of(), null, java.util.Map.of(), null, invalid, true);
+                assertThat(validator.validate(ctx)).isNotEmpty();
+            }
+        }
     }
 }

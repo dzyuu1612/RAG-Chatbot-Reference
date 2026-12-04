@@ -11,11 +11,13 @@ public final class OutputLanguageAssessment {
     public enum Result { MATCH, MISMATCH, UNCERTAIN }
 
     private static final Pattern LATIN_PROSE = Pattern.compile(
-            "[\\p{IsLatin}\\p{M}]+(?:[\\h'’\\-]+[\\p{IsLatin}\\p{M}]+)*");
+            "\\p{IsLatin}[\\p{IsLatin}\\p{M}]*(?:[\\h'’\\-]+\\p{IsLatin}[\\p{IsLatin}\\p{M}]*)*");
     private static final Pattern HAN_PROSE = Pattern.compile("\\p{IsHan}+");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
             "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
+    private static final Pattern FRENCH_DATA_UNITS = Pattern.compile(
+            "(?i)(?<=\\d)\\h*(?:go|mo|to)(?![\\p{IsLatin}\\p{N}_])");
     // These are prose cues, not language votes or a Latin/Han character quota.
     // A statistical guess about a bare brand name is not sufficient to reject an answer.
     private static final Pattern ENGLISH_PROSE = Pattern.compile(
@@ -28,6 +30,9 @@ public final class OutputLanguageAssessment {
     private static final Pattern VIETNAMESE_GUIDANCE = Pattern.compile(
             "\\b(?:khong co mang|khong co song|che do may bay|chuyen vung du lieu|cai dat|du lieu di dong|esim du lich|bat duong day nay)\\b");
     private static final Set<String> SHORT_FRENCH = Set.of("oui", "non", "merci", "bonjour", "bonsoir", "d accord");
+    private static final Set<String> FRENCH_SHORT_TOKENS = Set.of(
+            "a", "de", "du", "des", "en", "et", "ou", "par", "pour", "au", "aux", "le", "la", "les", "un", "une",
+            "go", "mo", "to", "jour", "jours", "heure", "heures", "semaine", "semaines", "mois");
     private static final Pattern FRENCH_PROSE = Pattern.compile(
             "\\b(?:veuillez|activez|ouvrez|selectionnez|verifiez|scannez|contactez|choisissez|indiquez|precisez|pouvez|souhaitez|forfait|donnees|votre|notre|vous)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
@@ -43,7 +48,8 @@ public final class OutputLanguageAssessment {
      */
     public static Result assess(String text, ReplyLanguagePolicy.State language, List<String> authorizedTerms) {
         if (text == null || text.isBlank() || language == null) return Result.UNCERTAIN;
-        String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(text, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
+        String preMasked = "fr-FR".equals(language.code()) ? FRENCH_DATA_UNITS.matcher(text).replaceAll(" ") : text;
+        String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(preMasked, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
         boolean kana = prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
             case HIRAGANA, KATAKANA -> true;
             default -> false;
@@ -52,18 +58,17 @@ public final class OutputLanguageAssessment {
 
         boolean frenchTarget = "fr-FR".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
+        boolean russianTarget = "ru-RU".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
-        if (thaiTarget && !thai || thai && ReplyLanguages.thaiEnabled() && !thaiTarget) return Result.MISMATCH;
-        if (thaiTarget && RussianLanguage.hasCyrillic(prose)) return Result.MISMATCH;
+        if (thaiTarget != thai) return Result.MISMATCH;
         boolean matched = kana || thaiTarget;
-        if (ReplyLanguages.russianEnabled() && RussianLanguage.hasCyrillic(prose)) {
-            if (RussianLanguage.isOtherCyrillicLanguage(prose)) {
-                if ("ru-RU".equals(language.code())) return Result.MISMATCH;
-            } else if (RussianLanguage.isRussian(prose) || RussianLanguage.isSlot(prose.strip().toLowerCase(Locale.ROOT))) {
-                if (!"ru-RU".equals(language.code())) return Result.MISMATCH;
+        if (RussianLanguage.hasCyrillic(prose)) {
+            if (!russianTarget || RussianLanguage.isOtherCyrillicLanguage(prose)) return Result.MISMATCH;
+            if (RussianLanguage.isRussian(prose) || RussianLanguage.isSlot(prose.strip().toLowerCase(Locale.ROOT))
+                    || RussianLanguage.isPureRussianCyrillic(prose)) {
                 matched = true;
             }
-        } else if ("ru-RU".equals(language.code())) {
+        } else if (russianTarget) {
             return Result.MISMATCH;
         }
         boolean uncertain = false;
@@ -88,7 +93,7 @@ public final class OutputLanguageAssessment {
                 String detected;
                 if (VIETNAMESE_GUIDANCE.matcher(normalized).find()) {
                     detected = "vi";
-                } else if (SHORT_FRENCH.contains(normalized)) {
+                } else if (SHORT_FRENCH.contains(normalized) || (frenchTarget && FRENCH_SHORT_TOKENS.contains(normalized))) {
                     detected = "fr-FR";
                 } else if ((frenchTarget || FRENCH_PROSE.matcher(normalized).find()) && LocalLanguageDetector.isFrench(sample)) {
                     detected = "fr-FR";

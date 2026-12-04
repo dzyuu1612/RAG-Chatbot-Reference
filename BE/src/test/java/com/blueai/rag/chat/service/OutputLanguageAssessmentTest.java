@@ -1,6 +1,8 @@
 package com.blueai.rag.chat.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -11,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class OutputLanguageAssessmentTest {
     private static final ReplyLanguagePolicy.State CHINESE = new ReplyLanguagePolicy.State("zh-CN", false);
 
@@ -130,5 +133,46 @@ class OutputLanguageAssessmentTest {
         var japanese = new ReplyLanguagePolicy.State("ja-JP", false);
         assertThat(OutputLanguageAssessment.assess("設定を確認してください。请开启数据漫游。", japanese, List.of()))
                 .isEqualTo(MISMATCH);
+    }
+
+    @Test
+    void rejectsCyrillicAndThaiUnconditionallyWhenDisabledAcrossOtherTargets() {
+        String ruFlag = "blueai.chat.russian-enabled";
+        String thFlag = "blueai.chat.thai-enabled";
+        String prevRu = System.getProperty(ruFlag);
+        String prevTh = System.getProperty(thFlag);
+        System.setProperty(ruFlag, "false");
+        System.setProperty(thFlag, "false");
+        try {
+            for (String target : List.of("vi", "en", "zh-CN", "ko-KR", "ja-JP", "fr-FR")) {
+                var state = new ReplyLanguagePolicy.State(target, false);
+                assertThat(OutputLanguageAssessment.assess("Привет, выберите тариф.", state, List.of())).isEqualTo(MISMATCH);
+                assertThat(OutputLanguageAssessment.assess("Доброго дня, як підключити eSIM?", state, List.of())).isEqualTo(MISMATCH);
+                assertThat(OutputLanguageAssessment.assess("สวัสดีค่ะ กรุณาเลือกแพ็กเกจ", state, List.of())).isEqualTo(MISMATCH);
+            }
+        } finally {
+            if (prevRu == null) System.clearProperty(ruFlag); else System.setProperty(ruFlag, prevRu);
+            if (prevTh == null) System.clearProperty(thFlag); else System.setProperty(thFlag, prevTh);
+        }
+    }
+
+    @Test
+    void acceptsShortValidRussianProseAndRejectsOtherCyrillicLanguages() {
+        String ruFlag = "blueai.chat.russian-enabled";
+        String prevRu = System.getProperty(ruFlag);
+        System.setProperty(ruFlag, "true");
+        try {
+            var ru = new ReplyLanguagePolicy.State("ru-RU", false);
+            for (String valid : List.of("Тариф подходит.", "Выберите план.", "Цена 15 USD", "Проверьте eSIM.")) {
+                assertThat(OutputLanguageAssessment.assess(valid, ru, List.of())).isEqualTo(MATCH);
+            }
+            for (String other : List.of("Доброго дня, як підключити eSIM?", "Выберите план. Please enable roaming.")) {
+                assertThat(OutputLanguageAssessment.assess(other, ru, List.of())).isEqualTo(MISMATCH);
+            }
+            assertThat(OutputLanguageAssessment.assess("Как да инсталирам eSIM на телефона си?", ru, List.of()))
+                    .isNotEqualTo(MATCH);
+        } finally {
+            if (prevRu == null) System.clearProperty(ruFlag); else System.setProperty(ruFlag, prevRu);
+        }
     }
 }

@@ -6,7 +6,8 @@ import java.util.regex.Pattern;
 final class DialogMessagePolicy {
     private static final Pattern GREETING_ONLY = Pattern.compile(
             "(?:(?:xin )?chao(?: ban|anh|chi|em|moi nguoi)?|hello|hi|hey|good morning|good afternoon|good evening)"
-                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは|bonjour|bonsoir|salut");
+                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは|bonjour|bonsoir|salut"
+                    + "|привет|здравствуйте|добрый день|добрый вечер|доброе утро|สวัสดี(?:\\s*(?:ครับ|ค่ะ|คะ|จ้า|จ๊ะ))?");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
                     + "|(?:^| )co .+ khong(?: |$)|(?:^| )duoc khong(?: |$)"
@@ -37,11 +38,18 @@ final class DialogMessagePolicy {
         boolean japaneseRequest=normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
                 ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA) && !isGreetingOnly(normalized)
                 &&Pattern.compile("どう|なぜ|何|いつ|どこ|教えて|ください|インストール|使えない|圏外|おすすめ|購入|返金").matcher(normalized).find();
+        boolean russianRequest = com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()
+                && normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.CYRILLIC)
+                && !isGreetingOnly(normalized)
+                && ((words >= 3 && message.contains("?"))
+                || Pattern.compile("(?:^| )(?:как|почему|зачем|что|где|когда|сколько|можно|нужно|хочу|подскажите|помогите|установить|активировать|настроить|подключить|работает|не работает|нет сети|нет сигнала|нет интернета|роуминг|возврат|совместим|посоветуйте|какой|какие)(?: |$)").matcher(normalized).find());
         boolean thaiRequest = com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()
                 && com.blueai.rag.chat.service.ThaiLanguage.hasScript(message)
-                && Pattern.compile("อย่างไร|ยังไง|ทำไม|เมื่อไหร่|เท่าไหร่|ติดตั้ง|เปิดใช้งาน|โรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ขอคำแนะนำ")
+                && !isGreetingOnly(normalized)
+                && Pattern.compile("อย่างไร|ยังไง|ทำไม|เมื่อไหร่|เท่าไหร่|ติดตั้ง|เปิดใช้งาน|โรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ไม่มีเน็ต|เน็ตไม่ขึ้น|เชื่อมต่อไม่ได้|รองรับไหม|ขอคำแนะนำ")
                         .matcher(com.blueai.rag.chat.service.ThaiLanguage.text(message)).find();
-        return chineseRequest || koreanRequest || japaneseRequest || thaiRequest || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
+        return chineseRequest || koreanRequest || japaneseRequest || russianRequest || thaiRequest
+                || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
                 || (words >= 4 && !hasRecognizedEntity && REQUEST_CUE.matcher(normalized).find());
     }
 }

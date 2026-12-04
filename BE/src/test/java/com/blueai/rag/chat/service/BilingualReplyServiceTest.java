@@ -4,6 +4,8 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.http.HttpStatus;
 
 import java.util.List;
@@ -22,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class BilingualReplyServiceTest {
     private final RagCompletionClient completion = mock(RagCompletionClient.class);
     private final BilingualReplyService replies = new BilingualReplyService(completion, new ObjectMapper());
@@ -377,5 +380,23 @@ class BilingualReplyServiceTest {
         var llmFailed = new ApiException(HttpStatus.BAD_GATEWAY, "LLM_REQUEST_FAILED", "Upstream failed");
         doThrow(llmFailed).when(completion).complete(anyList());
         assertThatThrownBy(() -> replies.dialogReply(waitingStep, japanese, true)).isSameAs(llmFailed);
+    }
+
+    @Test
+    void localizedErrorUsesCanonicalForEnglishAndChinese() {
+        String flag = "blueai.chat.chinese-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "false");
+        try {
+            assertThat(BilingualReplyService.localizedError("AI_TOKEN_QUOTA_EXHAUSTED", "original", "en"))
+                    .isEqualTo("Your AI usage limit has been reached. Please try again after the limit resets.");
+            assertThat(BilingualReplyService.localizedError("LLM_REQUEST_FAILED", "original", "zh-CN"))
+                    .isEqualTo(BilingualReplyService.localizedError("LLM_REQUEST_FAILED", "original", "vi"));
+        } finally {
+            if (previous == null) System.clearProperty(flag);
+            else System.setProperty(flag, previous);
+        }
+        assertThat(BilingualReplyService.localizedError("AI_TOKEN_QUOTA_EXHAUSTED", "original", "zh-CN"))
+                .contains("额度");
     }
 }

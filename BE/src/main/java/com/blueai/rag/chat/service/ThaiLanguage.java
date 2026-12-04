@@ -5,12 +5,20 @@ import java.util.regex.Pattern;
 
 /** Thai script and explicit requests, independent of the Latin word tokenizer. */
 public final class ThaiLanguage {
-    private static final Pattern COMMAND = Pattern.compile(
-            "^(?:ช่วย|กรุณา|โปรด)?\\s*(?:ตอบ|พูด|อธิบาย|เปลี่ยน)\\s*(?:เป็น|ด้วย|ใช้)?\\s*ภาษา\\s*(ไทย|อังกฤษ|เวียดนาม|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|รัสเซีย)(?:\\s*(?:ให้หน่อย|ได้ไหม))?(?:\\s*(?:ครับ|ค่ะ|คะ|นะ))?[.!?？]*$");
+    private static final String LANGUAGE_LIST = "(ไทย|อังกฤษ|เวียดนาม|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|รัสเซีย)";
+    private static final String POLITE_SUFFIX = "(?:\\s*(?:ให้หน่อย|ได้ไหม))?(?:\\s*(?:นะ(?:ครับ|ค่ะ|คะ)?|ครับ|ค่ะ|คะ))*[.!?？]*";
+    private static final Pattern COMMAND_PREFIX = Pattern.compile(
+            "^(?:ช่วย|กรุณา|โปรด)?\\s*(?:ตอบ|พูด|อธิบาย|เปลี่ยน|เขียน)\\s*(?:เป็น|ด้วย|ใช้)?\\s*ภาษา\\s*"
+                    + LANGUAGE_LIST + POLITE_SUFFIX);
+    private static final Pattern COMMAND = Pattern.compile(COMMAND_PREFIX.pattern() + "$");
     private static final Pattern LATIN_COMMAND = Pattern.compile(
-            "(?:(?:please )?(?:answer|reply|respond|speak) in thai|(?:vui long |hay )?(?:tra loi|noi) bang tieng thai|tieng thai)(?: please| nhe)?");
+            "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|speak|write|continue|switch)(?: to| in| using)? thai\\b"
+                    + "|(?:vui long |hay )?(?:tra loi|noi|viet|chuyen sang|dung|su dung)(?: bang)? tieng thai\\b"
+                    + "|(?:thai|tieng thai)(?: please| nhe)?$");
     private static final Pattern QUANTITY_SLOT = Pattern.compile(
-            "(?:[0-9๐-๙]{1,4}|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|สามสิบ(?:เอ็ด)?)\\s*(?:วัน|สัปดาห์|เดือน)?\\s*(?:ครับ|ค่ะ|คะ|นะ)?[.!?？]*");
+            "(?:[0-9๐-๙]{1,4}(?:[.,][0-9๐-๙]+)?|(?:(?:ยี่|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?สิบ)(?:เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)?|สองสาม|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)"
+                    + "\\s*(?:วัน|สัปดาห์|อาทิตย์|เดือน|GB|MB|TB|กิกะไบต์|เมกะไบต์)?(?:\\s*(?:นะ(?:ครับ|ค่ะ|คะ)?|ครับ|ค่ะ|คะ|จ้า|จ๊ะ))*[.!?？]*",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private ThaiLanguage() { }
 
@@ -19,18 +27,39 @@ public final class ThaiLanguage {
     }
 
     public static String text(String input) {
+        if (input == null) return "";
         return Normalizer.normalize(input, Normalizer.Form.NFC).replace("\u0e4d\u0e32", "ำ");
     }
 
     static boolean isQuantitySlot(String input) {
-        return QUANTITY_SLOT.matcher(text(input).strip()).matches();
+        return input != null && QUANTITY_SLOT.matcher(text(input).strip()).matches();
     }
 
     static String request(String input, String latinCommand) {
-        if (LATIN_COMMAND.matcher(latinCommand).matches() || text(input).strip().matches("ภาษาไทย(?:\\s*(?:ครับ|ค่ะ|คะ))?")) return "th-TH";
-        var match = COMMAND.matcher(text(input).strip());
-        if (!match.matches()) return null;
-        return switch (match.group(1)) {
+        String normalized = text(input).strip();
+        if (latinCommand != null && LATIN_COMMAND.matcher(latinCommand).matches()
+                || normalized.matches("ภาษาไทย(?:\\s*(?:นะ(?:ครับ|ค่ะ|คะ)?|ครับ|ค่ะ|คะ))*[.!?？]*")) {
+            return "th-TH";
+        }
+        var match = COMMAND.matcher(normalized);
+        return match.matches() ? mapLanguage(match.group(1)) : null;
+    }
+
+    static String requestedLanguage(String input, String latinCommand) {
+        String exact = request(input, latinCommand);
+        if (exact != null) return exact;
+        if (latinCommand != null && LATIN_COMMAND.matcher(latinCommand).lookingAt()
+                && !latinCommand.matches(".*(?:^| )(?:not|don t|dont|do not|never|khong|dung|pas)(?: |$).*")) {
+            return "th-TH";
+        }
+        String normalized = text(input).strip();
+        if (normalized.matches("^(?:ไม่|ไม่ต้อง|อย่า|ห้าม).*")) return null;
+        var match = COMMAND_PREFIX.matcher(normalized);
+        return match.lookingAt() ? mapLanguage(match.group(1)) : null;
+    }
+
+    private static String mapLanguage(String name) {
+        return switch (name) {
             case "ไทย" -> "th-TH";
             case "อังกฤษ" -> "en";
             case "เวียดนาม" -> "vi";

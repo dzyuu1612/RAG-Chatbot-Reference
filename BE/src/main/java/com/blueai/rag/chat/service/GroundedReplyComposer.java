@@ -44,8 +44,8 @@ public class GroundedReplyComposer {
                     + "|[a-zA-Z][\\w-]*(?:\\.[\\w-]+)+"
                     + "|(?<!" + LATIN_WORD_PART + ")[A-Z0-9]+(?:[-_][A-Z0-9]+)+(?!" + LATIN_WORD_PART + ")"
                     + "|(?<!" + LATIN_WORD_PART + ")[a-zA-Z]+\\d+[a-zA-Z0-9_-]*(?!" + LATIN_WORD_PART + ")"
-                    + "|(?<!" + LATIN_WORD_PART + ")(?:USD|EUR|VND|JPY|CNY|GBP|KRW|AUD|SGD|CAD|THB|APN|ICCID|EID|IMEI|QR|eSIM|SIM)(?!" + LATIN_WORD_PART + ")"
-                    + "|[$€£¥₩₫]|\\d+(?:[.,:/-]\\d+)*(?:[ \\t]*(?:GB|MB|TB|Mbps|kbps)(?!" + LATIN_WORD_PART + "))?");
+                    + "|(?<!" + LATIN_WORD_PART + ")(?:USD|EUR|VND|JPY|CNY|GBP|KRW|AUD|SGD|CAD|THB|RUB|APN|ICCID|EID|IMEI|QR|eSIM|SIM)(?!" + LATIN_WORD_PART + ")"
+                    + "|[$€£¥₩₫₽฿]|\\d+(?:[.,:/-]\\d+)*(?:[ \\t]*(?:GB|MB|TB|Mbps|kbps)(?!" + LATIN_WORD_PART + "))?");
     private final RagCompletionClient completion;
     private final ObjectMapper mapper;
 

@@ -123,9 +123,11 @@ public class RagChatService {
         String question = request.question().trim();
         BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
         requireActiveUser(ownerId);
-        boolean needsLocaleForQuota = ReplyLanguages.russianEnabled()
-                && RussianLanguage.isSlot(question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", ""))
-                || ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(question);
+        String normalizedSlot = question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", "").trim();
+        boolean needsLocaleForQuota = ReplyLanguages.russianEnabled() && RussianLanguage.isSlot(normalizedSlot)
+                || ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(question)
+                || (ReplyLanguages.russianEnabled() || ReplyLanguages.thaiEnabled())
+                        && normalizedSlot.matches("\\d+(?:[.,]\\d+)?\\s*(?:gb|mb|tb|days?|months?)");
         if (!needsLocaleForQuota) checkUserQuota(ownerId);
         Conversation conversation = findOwnedConversation(ownerId, conversationId);
         RagChatDialogCoordinator.ActiveConfiguration activeConfiguration = dialogCoordinator.loadActiveConfiguration();
@@ -370,8 +372,13 @@ public class RagChatService {
                                                ProductAdvisor.Grounding checkout) {
         if (!checkout.isOrderSelection()) {
             var reply = replyBuilder.productReply(checkout, language);
+            if (reply == null) reply = GroundedReplyComposer.safeFallback(language);
+            var continuation = checkout.continuation() == null ? null : checkout.continuation().withSelectedSku(null);
+            PreviewContext cleared = (original == null ? new PreviewContext(null, null, null, Map.of()) : original.languageOnly())
+                    .withLanguage(language)
+                    .withProductState(continuation);
             return new RuntimeResponse(reply.text(), result.matchedIntent(), Map.of(), result.matchedNode(),
-                    original.withLanguage(language), true, true).withAnswerStatus(reply.status());
+                    cleared, true, true).withAnswerStatus(reply.status());
         }
         var variables = checkout.selectedProductVariables(language);
         var localized = dialogCoordinator.localizeCheckoutDialog(result, language, snapshot.blueAiCoreEnabled(), variables)

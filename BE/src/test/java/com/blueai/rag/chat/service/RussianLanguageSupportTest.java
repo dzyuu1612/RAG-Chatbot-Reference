@@ -87,4 +87,48 @@ class RussianLanguageSupportTest {
         assertThat(reply.status()).isEqualTo(AnswerStatus.SAFE_FALLBACK);
         assertThat(reply.text()).contains("Попробуйте");
     }
+
+    @Test
+    void supportsImperfectiveAndLatinSwitchesWhileRejectingNegations() {
+        var en = new ReplyLanguagePolicy.State("en", true);
+        for (String command : List.of(
+                "Отвечайте по-русски.",
+                "Пишите на русском, пожалуйста.",
+                "Перейдите на русский язык.",
+                "На русском, пожалуйста.",
+                "Please write in Russian.",
+                "Répondez en russe, s'il vous plaît.")) {
+            assertThat(ReplyLanguagePolicy.resolve(command, en, List.of()))
+                    .as("switch command: %s", command)
+                    .isEqualTo(new ReplyLanguagePolicy.State("ru-RU", true));
+        }
+        for (String negated : List.of(
+                "Не пишите на русском.",
+                "Не надо по-русски.",
+                "Please don't write in Russian.",
+                "Ne répondez pas en russe.")) {
+            assertThat(ReplyLanguagePolicy.resolve(negated, en, List.of()))
+                    .as("negated command: %s", negated)
+                    .isEqualTo(en);
+        }
+        assertThat(RussianLanguage.isSlot("в японию")).isTrue();
+        assertThat(RussianLanguage.isSlot("10 гб")).isTrue();
+        assertThat(RussianLanguage.isSlot("1 месяц")).isTrue();
+        assertThat(RussianLanguage.isSlot("следующая страница")).isTrue();
+    }
+
+    @Test
+    void translatesRussianQuantitiesAndPreservesRubles() {
+        var ru = new ReplyLanguagePolicy.State("ru-RU", true);
+        var completion = mock(RagCompletionClient.class);
+        var replies = new BilingualReplyService(completion, new ObjectMapper());
+        String source = "Gói có 10 GB, 500 MB, 1 TB trong 7 ngày, 2 giờ, 3 tuần, 1 tháng, giá 1500 RUB (1500 ₽).";
+        String russian = "Тариф включает 10 ГБ, 500 МБ, 1 ТБ на 7 дней, 2 часа, 3 недели, 1 месяц, цена 1500 RUB (1500 ₽).";
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"" + russian + "\"}");
+        assertThat(replies.localize(source, ru)).isEqualTo(russian);
+
+        when(completion.complete(anyList())).thenReturn("{\"translation\":\"Тариф включает 10 ГБ, 500 МБ, 1 ТБ на 7 месяцев, 2 часа, 3 недели, 1 месяц, цена 1500 RUB (1500 ₽).\"}");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> replies.localize(source, ru))
+                .isInstanceOf(com.blueai.auth.exception.ApiException.class);
+    }
 }
