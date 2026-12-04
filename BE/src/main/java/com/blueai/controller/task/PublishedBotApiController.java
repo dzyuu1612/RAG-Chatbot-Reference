@@ -26,7 +26,7 @@ public class PublishedBotApiController {
     public ResponseEntity<?> save(@AuthenticationPrincipal Jwt jwt, @PathVariable String botId, @RequestBody JsonNode body) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.saveSettings(jwt.getSubject(),botId,body));
     }
-    @PostMapping("/api/v1/ai/tasks/chat")
+    @PostMapping({"/api/v1/ai/tasks/chat", "/api/v1/published/chat"})
     public Map<String,Object> chat(@AuthenticationPrincipal Object principal, @RequestBody JsonNode body) {
         if (!(principal instanceof PublishedApiPrincipal key)) throw new AiTaskException(
                 HttpStatus.FORBIDDEN,"PUBLISHED_BOT_KEY_REQUIRED","Use the API key copied from the bot's Custom page.");

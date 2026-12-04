@@ -1,5 +1,7 @@
 package com.blueai.service.studio;
 
+import com.blueai.service.hubcore.HubCoreRuntimeContextService;
+import com.blueai.service.hubcore.HubCoreStudioService;
 import com.blueai.service.task.PublishedBotApiService;
 import com.blueai.config.auth.ApiException;
 import com.blueai.model.auth.User;
@@ -52,6 +54,18 @@ public class BotStudioService {
     private final PublishedBotApiService publishedApi;
     private final BotStudioSnapshotMapper snapshotMapper;
     private final BotStudioConfigurationManager configurationManager;
+    private HubCoreStudioService hubCoreStudioService;
+    private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setHubCoreStudioService(HubCoreStudioService hubCoreStudioService) {
+        this.hubCoreStudioService = hubCoreStudioService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
+        this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
 
     public BotStudioService(
             UserRepository userRepository,
@@ -188,8 +202,57 @@ public class BotStudioService {
                     request.conversationId(),
                     request.history());
         }
+        HubCoreRuntimeContextService.HubCoreGrounding hubCoreGrounding =
+                (hubCoreRuntimeContextService != null
+                        && snapshot.isHubCoreEnabled()
+                        && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled()))
+                        ? hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, request.message())
+                        : HubCoreRuntimeContextService.HubCoreGrounding.disabled();
+        BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
+                ? snapshot
+                : hubCoreRuntimeContextService.enrichSnapshot(snapshot, hubCoreGrounding);
         // The first turn must use the same language, evidence and Core-off policy as later turns.
-        return ragChatService.previewWithSnapshot(ownerId, snapshot, request);
+        RuntimeResponse response = ragChatService.previewWithSnapshot(ownerId, effectiveSnapshot, request);
+        if (hubCoreRuntimeContextService != null
+                && hubCoreGrounding.hasRecords()
+                && !response.dialogHandled()
+                && (response.context() == null || response.context().pendingEntity() == null)
+                && response.fallback()) {
+            var history = request.history().stream()
+                    .map(item -> new LlmChatMessage(item.role(), item.content()))
+                    .toList();
+            var hubCoreReply = hubCoreRuntimeContextService.composeGroundedHubCoreReply(
+                    snapshot, request.message(), history, language, hubCoreGrounding);
+            if (hubCoreReply != null) {
+                var hubCoreSource = new com.blueai.view.rag.chat.RagSourceResponse(
+                        "hubcore-" + snapshot.botId(),
+                        "HubCore Governed Context",
+                        "hubcore-live-1",
+                        1.0,
+                        hubCoreGrounding.promptContextJson(),
+                        "HUBCORE_CONTEXT",
+                        "READY"
+                );
+                return new RuntimeResponse(
+                        hubCoreReply.text(),
+                        response.matchedIntent(),
+                        response.recognizedEntities(),
+                        "BlueAI Core",
+                        response.context(),
+                        hubCoreReply.fallback()
+                )
+                        .withTrace(new com.blueai.view.studio.BotStudioDtos.DialogTrace(
+                                "HUBCORE",
+                                "Đã trả lời từ dữ liệu HubCore sau khi lọc theo chính sách Data Governance.",
+                                response.trace() == null ? List.of() : response.trace().visitedNodes(),
+                                Map.of(),
+                                null
+                        ))
+                        .withEvidence(List.of(hubCoreSource), response.contextSources())
+                        .withAnswerStatus(hubCoreReply.status());
+            }
+        }
+        return response;
     }
 
     @Transactional
@@ -243,7 +306,10 @@ public class BotStudioService {
     }
 
     BotSnapshot snapshot(Bot bot) {
-        return snapshotMapper.snapshot(bot);
+        var hubCorePolicy = hubCoreStudioService == null
+                ? null
+                : hubCoreStudioService.resolveDraftPolicy(bot.getId());
+        return snapshotMapper.snapshot(bot, hubCorePolicy);
     }
 
     BotConfigurationResponse configuration(Bot bot) {

@@ -1,6 +1,7 @@
 package com.blueai.service.studio;
 
 import com.blueai.config.auth.ApiException;
+import com.blueai.service.hubcore.HubCoreRuntimeContextService;
 import com.blueai.service.product.ProductAdvisor;
 import com.blueai.service.product.ProductCatalogToolAgent;
 import com.blueai.model.product.ProductConversationState;
@@ -64,6 +65,12 @@ public class BotRuntimeService {
     private final RagChatService ragChatService;
     private final BilingualReplyService bilingualReplies;
     private final TransactionTemplate transactionTemplate;
+    private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+
+    @Autowired(required = false)
+    public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
+        this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
 
     public BotRuntimeService(
             BotRepository botRepository,
@@ -409,28 +416,48 @@ public class BotRuntimeService {
                                 Map.of(), checkout == null ? Map.of() : checkout.selectedProductVariables(language));
                         boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
                         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+                            HubCoreRuntimeContextService.HubCoreGrounding hubCoreGrounding =
+                                    hubCoreRuntimeContextService == null
+                                            ? HubCoreRuntimeContextService.HubCoreGrounding.disabled()
+                                            : hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, trimmedMessage);
+                            BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
+                                    ? snapshot
+                                    : hubCoreRuntimeContextService.enrichSnapshot(snapshot, hubCoreGrounding);
                             ProductCatalogToolAgent.Resolution tier3 = ragChatService.resolveTier3CatalogForWidgetTurn(
-                                    snapshot, trimmedMessage, state.history(), originalProductState);
+                                    effectiveSnapshot, trimmedMessage, state.history(), originalProductState);
                             if (tier3 != null && tier3.outcome() == ProductCatalogToolAgent.Outcome.ORDER_SELECTION) {
                                 result = handleWidgetOrderSelection(
-                                        snapshot, state, trimmedMessage, language, tier3.grounding());
+                                        effectiveSnapshot, state, trimmedMessage, language, tier3.grounding());
                             } else {
                                 WidgetCoreReply turn;
                                 if (tier3 == null) {
                                     turn = deferredTier1Comparison != null
                                             ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                             : ragChatService.answerForWidgetTurn(
-                                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                                    effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
                                 } else {
                                     turn = switch (tier3.outcome()) {
                                         case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
                                         case CATALOG_CONSULTATION -> ragChatService.answerWidgetProductConsultation(
-                                                snapshot, trimmedMessage, state.history(), language, tier3);
+                                                effectiveSnapshot, trimmedMessage, state.history(), language, tier3);
                                         case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
                                                 ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                                 : ragChatService.answerWidgetKbOnly(
-                                                        snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                                        effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
                                     };
+                                }
+                                if (hubCoreRuntimeContextService != null
+                                        && hubCoreGrounding.hasRecords()
+                                        && (turn == null || turn.reply() == null || turn.reply().fallback())) {
+                                    GroundedReplyComposer.Reply hubCoreReply =
+                                            hubCoreRuntimeContextService.composeGroundedHubCoreReply(
+                                                    snapshot, trimmedMessage, state.history(), language, hubCoreGrounding);
+                                    if (hubCoreReply != null) {
+                                        turn = new WidgetCoreReply(
+                                                hubCoreReply,
+                                                turn == null ? originalProductState : turn.productState()
+                                        );
+                                    }
                                 }
                                 if (turn == null) {
                                     turn = new WidgetCoreReply(

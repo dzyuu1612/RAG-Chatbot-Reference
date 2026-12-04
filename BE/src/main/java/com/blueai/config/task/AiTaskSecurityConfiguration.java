@@ -36,7 +36,7 @@ public class AiTaskSecurityConfiguration {
             AiTaskCredentialFilter credentialFilter,
             AiTaskRequestSizeFilter sizeFilter)
             throws Exception {
-        return http.securityMatcher("/api/v1/ai/tasks/**")
+        return http.securityMatcher("/api/v1/ai/tasks/**", "/api/v1/published/chat")
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(
                         session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
