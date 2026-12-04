@@ -49,6 +49,8 @@ final class UiTerminology {
         boolean localized=switch(language.code()) {
             case "ja-JP" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA);
             case "zh-CN" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN);
+            case "zh-TW" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HAN)
+                    && !TraditionalChineseLanguage.hasSimplifiedLeak(outside);
             case "ko-KR" -> outside.codePoints().anyMatch(cp->Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL);
             case "fr-FR" -> LocalLanguageDetector.isFrench(outside);
             case "ru-RU" -> RussianLanguage.isRussian(outside);

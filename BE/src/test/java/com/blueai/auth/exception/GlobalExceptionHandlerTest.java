@@ -170,6 +170,34 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void emitsContentLanguageAndLocalizedErrorsForTraditionalChineseWhenEnabled() {
+        String twFlag = "blueai.chat.traditional-chinese-enabled";
+        String prevTw = System.getProperty(twFlag);
+        System.setProperty(twFlag, "true");
+        try {
+            for (String raw : List.of("zh-TW", "zh-HK")) {
+                var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+                request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, raw);
+                var response = handler.handleApiException(
+                        new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "original", 21L), request);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo("zh-TW");
+                assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("21");
+                assertThat(response.getBody().message()).contains("過於頻繁").doesNotContain("original");
+            }
+            System.setProperty(twFlag, "false");
+            var disabledReq = new MockHttpServletRequest("POST", "/api/rag/ask");
+            disabledReq.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, "zh-TW");
+            var disabledRes = handler.handleApiException(
+                    new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "Quá nhiều yêu cầu.", 15L), disabledReq);
+            assertThat(disabledRes.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+            assertThat(disabledRes.getBody().message()).isEqualTo("Quá nhiều yêu cầu.");
+        } finally {
+            if (prevTw == null) System.clearProperty(twFlag); else System.setProperty(twFlag, prevTw);
+        }
+    }
+
+    @Test
     void preservesRateLimitContractAndExistingFallbackBehaviorForViEnZhKoJa() {
         for (String locale : List.of("vi", "en", "zh-CN", "ko-KR", "ja-JP")) {
             for (String code : List.of("RAG_RATE_LIMITED", "WIDGET_RATE_LIMITED")) {

@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 final class DialogMessagePolicy {
     private static final Pattern GREETING_ONLY = Pattern.compile(
             "(?:(?:xin )?chao(?: ban|anh|chi|em|moi nguoi)?|hello|hi|hey|good morning|good afternoon|good evening)"
-                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは|bonjour|bonsoir|salut"
+                    + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは|bonjour|bonsoir|salut"
                     + "|привет|здравствуйте|добрый день|добрый вечер|доброе утро|สวัสดี(?:\\s*(?:ครับ|ค่ะ|คะ|จ้า|จ๊ะ))?");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
@@ -24,12 +24,14 @@ final class DialogMessagePolicy {
     static boolean isIndependentRequest(String message, String normalized, boolean hasRecognizedEntity) {
         if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)) return false;
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(message)) return false;
         int words = normalized.isBlank() ? 0 : normalized.split(" ").length;
         long han = normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
         boolean chineseRequest = han >= 4 && !isGreetingOnly(normalized)
                 && (message.contains("？") || message.contains("?")
-                || normalized.matches(".*(?:如何|怎么|为什么|什么|多少|请问|无法|不能|没有网络|安装|激活|退款|我想|我需要|请帮).*"));
+                || normalized.matches(".*(?:如何|怎么|为什么|什么|多少|请问|无法|不能|没有网络|安装|激活|退款|我想|我需要|请帮"
+                + "|怎麼|為什麼|什麼|請問|無法|沒有網路|沒有訊號|安裝|啟用|開通|請幫|怎麼買|漫遊|吃到飽|設定).*"));
         // Short slot replies and ambiguous acknowledgements stay in Dialog.
         // An unmatched substantive question must not be trapped by that state.
         long hangul=normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HANGUL).count();

@@ -60,6 +60,18 @@ class CheckoutQuoteTextTest {
         var thbFact = fact("TH-500", "500", "THB");
         assertThat(CheckoutQuoteText.verified("แพ็กเกจ TH-500 ราคา ฿500ค่ะ", thbFact, "500 THB"))
                 .contains("แพ็กเกจ TH-500 ราคา 500 THBค่ะ");
+
+        var twdFact = fact("TW-1200", "1200", "TWD");
+        assertThat(CheckoutQuoteText.verified("方案 TW-1200 價格為 NT$1,200。", twdFact, "1,200 TWD"))
+                .contains("方案 TW-1200 價格為 1,200 TWD。");
+        assertThat(CheckoutQuoteText.verified("Total: 1,200 TWD", twdFact, "1,200 TWD"))
+                .contains("Total: 1,200 TWD");
+
+        var hkdFact = fact("HK-150", "150", "HKD");
+        assertThat(CheckoutQuoteText.verified("方案 HK-150 價格為 HK$ 150。", hkdFact, "150 HKD"))
+                .contains("方案 HK-150 價格為 150 HKD。");
+        assertThat(CheckoutQuoteText.verified("Total: 150 HKD", hkdFact, "150 HKD"))
+                .contains("Total: 150 HKD");
     }
 
     @Test
@@ -69,6 +81,8 @@ class CheckoutQuoteTextTest {
         assertThat(CheckoutQuoteText.verified("Total: 12,500 EUR", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 99,00 euros", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 12,50 RUB", eurFact, "12.5 EUR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: NT$150", fact("HK-150", "150", "HKD"), "150 HKD")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: HK$1,200", fact("TW-1200", "1200", "TWD"), "1,200 TWD")).isEmpty();
     }
 
     @Test
