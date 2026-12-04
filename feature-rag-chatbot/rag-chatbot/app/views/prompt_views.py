@@ -1,4 +1,6 @@
-"""Grounding and citation instructions for the standalone demo CLI."""
+"""Grounding and citation prompt views for RAG responses."""
+
+from langchain_core.prompts import ChatPromptTemplate
 
 template = """
 Bạn là BlueAI, trợ lý tra cứu tri thức cho hệ sinh thái eSIM Bluecom.
@@ -79,3 +81,7 @@ QUESTION:
 
 ANSWER:
 """
+
+
+def build_rag_prompt() -> ChatPromptTemplate:
+    return ChatPromptTemplate.from_template(template)

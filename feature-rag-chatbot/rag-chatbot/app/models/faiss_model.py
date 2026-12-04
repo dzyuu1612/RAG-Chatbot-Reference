@@ -12,16 +12,16 @@ from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
-from app.services.embedding_usage import MeteredEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from app.core.config import INDEX_METADATA_FILENAME, _embedding_model, _index_dir
-from app.repositories.knowledge_base import load_documents
+from app.models.knowledge_base_model import load_documents
+from app.services.embedding_usage import MeteredEmbeddings
 
 LOGGER = logging.getLogger("blueai.rag.index")
 
 
-class FaissRepository:
+class FaissModel:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._vectorstore: FAISS | None = None
@@ -284,3 +284,6 @@ class FaissRepository:
                 self._reload_durable_index_after_failure(index_dir)
                 raise
             return len(ids)
+
+
+FaissRepository = FaissModel

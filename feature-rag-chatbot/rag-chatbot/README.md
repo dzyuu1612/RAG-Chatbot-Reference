@@ -12,14 +12,11 @@ trả lời dựa trên các tài liệu được truy xuất.
 rag-chatbot/
 ├── app/
 │   ├── main.py               # ASGI app, đăng ký router, vòng đời worker
-│   ├── controllers/          # HTTP: health, retrieval, completion, documents
-│   ├── services/             # Retrieval, Gemini completion, đọc tài liệu, runtime
-│   ├── repositories/         # FAISS persistence và đọc knowledge base CSV
-│   ├── models/               # Pydantic request/response, giữ contract với Java
-│   ├── core/                 # Cấu hình .env và xác thực worker API key
-│   ├── workers/              # Claim → ingest → report kết quả về Java
-│   ├── prompts/              # Prompt cho CLI demo
-│   └── cli/                  # Chatbot chạy trong terminal
+│   ├── models/               # Pydantic schemas, FAISS store model, KB CSV model
+│   ├── views/                # API presenters, prompt templates, CLI terminal view
+│   ├── controllers/          # HTTP routes, CLI controller, ingestion worker controller
+│   ├── services/             # Retrieval, completion, parser, ingestion, runtime, usage
+│   └── core/                 # Cấu hình .env và xác thực worker API key
 ├── tests/
 ├── scripts/
 ├── Papers/
@@ -66,7 +63,7 @@ Hoặc khởi động trực tiếp từ thư mục `rag-chatbot` (đọc cấu 
 ```
 
 Lệnh cũ `uvicorn api:app` vẫn dùng được. CLI chạy bằng `python chatbot.py`
-hoặc `python -m app.cli.chatbot`.
+hoặc `python -m app.controllers.cli_controller`.
 
 Service cung cấp `GET /health`, `GET /ready`, `POST /v1/retrieval/search` và endpoint tương thích
 OpenAI `POST /v1/chat/completions`. Java BE gọi hai API nội bộ với header

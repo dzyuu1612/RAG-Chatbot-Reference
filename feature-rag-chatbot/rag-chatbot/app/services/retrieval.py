@@ -5,7 +5,7 @@ import re
 
 from app.core.config import _float_env, _int_env
 from app.models.schemas import RetrievalMatch
-from app.repositories.faiss_repository import FaissRepository
+from app.models.faiss_model import FaissModel
 
 WHITESPACE = re.compile(r"\s+")
 
@@ -106,7 +106,7 @@ def _collect_visible_matches(
 
 
 class RetrievalService:
-    def __init__(self, repository: FaissRepository) -> None:
+    def __init__(self, repository: FaissModel) -> None:
         self.repository = repository
 
     def search(

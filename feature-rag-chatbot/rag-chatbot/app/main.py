@@ -5,8 +5,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.controllers import completion, documents, health, retrieval
+from app.controllers.ingestion_controller import start_worker
 from app.services.runtime import runtime
-from app.workers.ingestion import start_worker
 
 
 @asynccontextmanager

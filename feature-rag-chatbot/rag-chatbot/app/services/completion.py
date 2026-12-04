@@ -10,10 +10,9 @@ from app.core.config import _chat_models, _completion_timeout_seconds
 from app.models.schemas import (
     ChatCompletionRequest,
     ChatCompletionResponse,
-    ChatMessage,
-    CompletionChoice,
     CompletionUsage,
 )
+from app.views.api_views import build_chat_completion_response
 
 LOGGER = logging.getLogger("blueai.rag.completion")
 
@@ -113,16 +112,10 @@ class CompletionService:
                         completion_tokens=metadata["output_tokens"],
                         total_tokens=metadata["total_tokens"],
                     )
-                return ChatCompletionResponse(
-                    id=f"chatcmpl-{uuid.uuid4()}",
+                return build_chat_completion_response(
+                    completion_id=f"chatcmpl-{uuid.uuid4()}",
                     model=model_name,
-                    choices=[
-                        CompletionChoice(
-                            message=ChatMessage(
-                                role="assistant", content=content.strip()
-                            )
-                        )
-                    ],
+                    content=content.strip(),
                     usage=usage,
                 )
             except Exception as error:
