@@ -1,0 +1,544 @@
+package com.blueai.service.product;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.blueai.BlueAiAuthApplication;
+import com.blueai.config.auth.ApiException;
+import com.blueai.model.rag.chat.LlmChatMessage;
+import com.blueai.service.rag.chat.RagCompletionClient;
+import com.blueai.service.rag.chat.ReplyLanguagePolicy;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import jakarta.validation.Validation;
+import jakarta.validation.Validator;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import com.blueai.config.product.ProductProperties;
+import com.blueai.model.product.Product;
+import com.blueai.model.product.ProductConversationState;
+import com.blueai.model.product.ProductFacts;
+import com.blueai.model.product.ProductSalesRequirements;
+import com.blueai.repository.product.ProductRepository;
+
+class ProductCatalogToolAgentTest {
+
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
+
+    private ProductCatalogService catalog;
+    private RagCompletionClient completionClient;
+    private ProductCatalogToolAgent agent;
+
+    private static ProductFacts fact(String sku, Set<String> countries, int days, BigDecimal mb,
+                                     boolean unlimited, String price, String currency, String env) {
+        return new ProductFacts(
+                sku,
+                "Travel eSIM " + sku,
+                countries,
+                days,
+                new ProductFacts.DataAllowance(mb, "MB", ProductFacts.DataAllowance.Period.TOTAL, unlimited),
+                new BigDecimal(price),
+                currency,
+                new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1", env,
+                        "snap-1", Instant.parse("2026-12-01T00:00:00Z")),
+                new ProductFacts.Conditions(Set.of("4G", "5G"), true)
+        );
+    }
+
+    @BeforeEach
+    void setUp() {
+        catalog = mock(ProductCatalogService.class);
+        completionClient = mock(RagCompletionClient.class);
+        agent = new ProductCatalogToolAgent(catalog, completionClient, mapper);
+
+        when(catalog.llmCatalogFallbackEnabled()).thenReturn(true);
+        when(catalog.integrationConfigured()).thenReturn(true);
+        when(catalog.publicAdviceEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void gatesPassToKbWithoutInvokingLlm() {
+        when(catalog.llmCatalogFallbackEnabled()).thenReturn(false);
+        assertThat(agent.resolve("Find me a Japan eSIM", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        when(catalog.llmCatalogFallbackEnabled()).thenReturn(true);
+        when(catalog.integrationConfigured()).thenReturn(false);
+        assertThat(agent.resolve("Find me a Japan eSIM", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        when(catalog.integrationConfigured()).thenReturn(true);
+        when(catalog.publicAdviceEnabled()).thenReturn(false);
+        assertThat(agent.resolve("Find me a Japan eSIM", List.of(), true, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        when(catalog.publicAdviceEnabled()).thenReturn(true);
+        assertThat(agent.resolve("   ", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        assertThat(agent.resolve("hello", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        assertThat(agent.resolve("Xin chào", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        assertThat(agent.resolve("Please answer in English", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        verifyNoInteractions(completionClient);
+    }
+
+    @Test
+    void rejectsLowConfidenceTrailingTokensDuplicateKeysAndLogsNoRawCustomerText() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ProductCatalogToolAgent.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                    {"action":"SEARCH_CATALOG","confidence":0.69,"countries":["JP"]}
+                    """);
+            assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_1", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+            when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                    {"action":"KB_ONLY","confidence":0.95,"needs_kb_context":true}
+                    """);
+            assertThat(agent.resolve("How do I scan the QR code?", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+            when(completionClient.completeJson(anyList(), eq(512))).thenReturn(
+                    "{\"action\":\"SEARCH_CATALOG\",\"confidence\":0.95}{\"extra\":1}");
+            assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_2", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+            when(completionClient.completeJson(anyList(), eq(512))).thenReturn(
+                    "{\"action\":\"SEARCH_CATALOG\",\"action\":\"KB_ONLY\",\"confidence\":0.95}");
+            assertThat(agent.resolve("SECRET_CUSTOMER_TOKEN_3", List.of(), false, null).outcome())
+                    .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+            assertThat(appender.list)
+                    .noneMatch(event -> event.getFormattedMessage().contains("SECRET_CUSTOMER_TOKEN"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void rethrowsRateLimitAndAiApiExceptionsAndFallsBackOnOtherErrors() {
+        when(completionClient.completeJson(anyList(), eq(512)))
+                .thenThrow(new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT", "limit"));
+        assertThatThrownBy(() -> agent.resolve("Japan eSIM", List.of(), false, null))
+                .isInstanceOf(ApiException.class);
+
+        when(completionClient.completeJson(anyList(), eq(512)))
+                .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "AI_QUOTA_EXCEEDED", "quota"));
+        assertThatThrownBy(() -> agent.resolve("Japan eSIM", List.of(), false, null))
+                .isInstanceOf(ApiException.class);
+
+        when(completionClient.completeJson(anyList(), eq(512)))
+                .thenThrow(new ApiException(HttpStatus.BAD_GATEWAY, "LLM_REQUEST_FAILED", "down"));
+        assertThat(agent.resolve("Japan eSIM", List.of(), false, null).outcome())
+                .isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+    }
+
+    @Test
+    void searchCatalogReturnsGroundingWithProductSourcesAndValidatedContinuation() {
+        var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(10240), false, "150000", "VND", "SANDBOX");
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                ```json
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.92,
+                  "needs_kb_context": true,
+                  "countries": ["JP"],
+                  "region": null,
+                  "bundle_query": null,
+                  "min_days": 7,
+                  "max_budget_amount": 200000,
+                  "max_budget_currency": "VND",
+                  "data_gb": 10,
+                  "data_period": "TOTAL",
+                  "networks": ["5G"],
+                  "top_up_required": true,
+                  "sort_order": "DATA_DESC",
+                  "limit": 4
+                }
+                ```
+                """);
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(),
+                eq(ProductCatalogService.SortOrder.DATA_DESC), eq(4)))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jp1)));
+
+        var original = new ProductConversationState(1, Set.of(), List.of(), false, false, false, false,
+                null, null, "200000", "VND", false, null, false, null, false, List.of());
+
+        var resolution = agent.resolve("Tokyo 7 days 10GB under 200k VND and how to install?", List.of(), false, original);
+
+        assertThat(resolution.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(resolution.needsKbContext()).isTrue();
+        assertThat(resolution.grounding().status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+        assertThat(resolution.grounding().facts()).containsExactly(jp1);
+        assertThat(resolution.grounding().sources()).singleElement().satisfies(src -> {
+            assertThat(src.sourceType()).isEqualTo("PRODUCT_CATALOG");
+            assertThat(src.chunkId()).isEqualTo("BLU-ESIM-JP-7D");
+        });
+        ProductConversationState cont = resolution.grounding().continuation();
+        assertThat(cont.displayedSkus()).containsExactly("BLU-ESIM-JP-7D");
+        assertThat(cont.displayedQuoteSignatures()).containsEntry("BLU-ESIM-JP-7D", ProductSelection.quoteSignature(jp1));
+        assertThat(cont.countries()).containsExactly("JP");
+        assertThat(cont.durations()).containsExactly(7);
+        assertThat(validator.validate(cont)).isEmpty();
+    }
+
+    @Test
+    void searchCatalogClearsRegionAndBundleWhenCountriesArePresent() {
+        var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "86000", "VND", "SANDBOX");
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.94,
+                  "needs_kb_context": false,
+                  "countries": ["JP"],
+                  "region": "Asia",
+                  "bundle_query": "Asia bundle",
+                  "min_days": 7,
+                  "sort_order": "PRICE_SPREAD",
+                  "limit": 6
+                }
+                """);
+        when(catalog.searchForLlmTool(
+                eq(Set.of("JP")),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                eq(7),
+                org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull(),
+                any(),
+                eq(ProductCatalogService.SortOrder.PRICE_SPREAD),
+                eq(6)))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jp1)));
+
+        var originalWithRegion = new ProductConversationState(1, Set.of(), List.of(), false, false, false, false,
+                null, null, null, null, false, null, false, null, false, List.of(),
+                ProductSalesRequirements.empty(), null, "Asia", "Asia bundle");
+        var resolution = agent.resolve("So sánh gói Nhật 7 ngày", List.of(), false, originalWithRegion);
+
+        assertThat(resolution.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(resolution.grounding().continuation().countries()).containsExactly("JP");
+        assertThat(resolution.grounding().continuation().region()).isNull();
+        assertThat(resolution.grounding().continuation().bundleQuery()).isNull();
+    }
+
+    @Test
+    void searchCatalogEmptyOrStaleOrUnavailableReturnsDeterministic() {
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.90,"countries":["JP"],"min_days":7}
+                """);
+
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of()));
+        var noMatch = agent.resolve("Japan 7 days", List.of(), false, null);
+        assertThat(noMatch.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.DETERMINISTIC);
+        assertThat(noMatch.grounding().status()).isEqualTo(ProductAdvisor.Status.NO_MATCHES);
+
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.STALE, List.of()));
+        var stale = agent.resolve("Japan 7 days", List.of(), false, null);
+        assertThat(stale.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.DETERMINISTIC);
+        assertThat(stale.grounding().status()).isEqualTo(ProductAdvisor.Status.STALE);
+
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.UNAVAILABLE, List.of()));
+        var unavailable = agent.resolve("Japan 7 days", List.of(), false, null);
+        assertThat(unavailable.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.DETERMINISTIC);
+        assertThat(unavailable.grounding().status()).isEqualTo(ProductAdvisor.Status.UNAVAILABLE);
+    }
+
+    @Test
+    void inspectDisplayedUsesSnapshotBySkusAndRefreshesSignatures() {
+        var jp1 = fact("JP-1", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "100000", "VND", "SANDBOX");
+        var jp2 = fact("JP-2", Set.of("JP"), 7, BigDecimal.valueOf(10240), false, "180000", "VND", "SANDBOX");
+        var state = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false, List.of("JP-1", "JP-2"));
+
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"INSPECT_DISPLAYED","confidence":0.89,"needs_kb_context":false}
+                """);
+        when(catalog.snapshotBySkus(List.of("JP-1", "JP-2")))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jp1, jp2)));
+
+        var resolution = agent.resolve("Tell me more about those two plans", List.of(), false, state);
+        assertThat(resolution.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(resolution.grounding().facts()).containsExactly(jp1, jp2);
+        assertThat(resolution.grounding().continuation().displayedQuoteSignatures())
+                .containsKeys("JP-1", "JP-2");
+    }
+
+    @Test
+    void selectForCheckoutResolvesBySkuOptionIndexAndPreferenceAndGuardsPriceChangeTiesAndMultiCurrency() {
+        var jpCheap = fact("JP-CHEAP", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "100000", "VND", "PRODUCTION");
+        var jpExp = fact("JP-EXP", Set.of("JP"), 7, BigDecimal.valueOf(20480), false, "300000", "VND", "PRODUCTION");
+        Map<String, String> sigs = Map.of(
+                "JP-CHEAP", ProductSelection.quoteSignature(jpCheap),
+                "JP-EXP", ProductSelection.quoteSignature(jpExp));
+        var state = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false,
+                List.of("JP-CHEAP", "JP-EXP"), null, null, null, null, sigs);
+
+        when(catalog.snapshotBySkus(List.of("JP-CHEAP", "JP-EXP")))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jpCheap, jpExp)));
+
+        // 1. Select by option_index = 2
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"option_index":2}
+                """);
+        var byIndex = agent.resolve("I'll take option 2", List.of(), false, state);
+        assertThat(byIndex.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.ORDER_SELECTION);
+        assertThat(byIndex.grounding().isOrderSelection()).isTrue();
+        assertThat(byIndex.grounding().selectedProduct()).contains(jpExp);
+        assertThat(byIndex.grounding().continuation().selectedSku()).isEqualTo("JP-EXP");
+        assertThat(byIndex.grounding().continuation().displayedQuoteSignatures())
+                .containsEntry("JP-EXP", ProductSelection.quoteSignature(jpExp));
+
+        // 2. Select by CHEAPEST preference
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"CHEAPEST"}
+                """);
+        var byCheapest = agent.resolve("Buy the cheapest one", List.of(), false, state);
+        assertThat(byCheapest.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.ORDER_SELECTION);
+        assertThat(byCheapest.grounding().selectedProduct()).contains(jpCheap);
+
+        // 3. quoteSignature mismatch -> must NOT auto-checkout, returns CATALOG_CONSULTATION with refreshed facts
+        var jpCheapRepriced = fact("JP-CHEAP", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "120000", "VND", "PRODUCTION");
+        when(catalog.snapshotBySkus(List.of("JP-CHEAP", "JP-EXP")))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jpCheapRepriced, jpExp)));
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"selected_sku":"JP-CHEAP"}
+                """);
+        var repriced = agent.resolve("Buy JP-CHEAP", List.of(), false, state);
+        assertThat(repriced.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(repriced.grounding().isOrderSelection()).isFalse();
+        assertThat(repriced.grounding().facts()).containsExactly(jpCheapRepriced, jpExp);
+        assertThat(repriced.grounding().continuation().displayedQuoteSignatures())
+                .containsEntry("JP-CHEAP", ProductSelection.quoteSignature(jpCheapRepriced));
+
+        // 4. Tied CHEAPEST -> must NOT auto-checkout
+        var tieA = fact("JP-A", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "100000", "VND", "PRODUCTION");
+        var tieB = fact("JP-B", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "100000", "VND", "PRODUCTION");
+        var tieState = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false,
+                List.of("JP-A", "JP-B"), null, null, null, null,
+                Map.of("JP-A", ProductSelection.quoteSignature(tieA), "JP-B", ProductSelection.quoteSignature(tieB)));
+        when(catalog.snapshotBySkus(List.of("JP-A", "JP-B")))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(tieA, tieB)));
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"CHEAPEST"}
+                """);
+        var tied = agent.resolve("Buy cheapest", List.of(), false, tieState);
+        assertThat(tied.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(tied.grounding().isOrderSelection()).isFalse();
+
+        // 5. Multi-currency CHEAPEST / HIGHEST_PRICE -> must NOT auto-checkout
+        var vndPlan = fact("JP-VND", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "100000", "VND", "PRODUCTION");
+        var usdPlan = fact("JP-USD", Set.of("JP"), 7, BigDecimal.valueOf(3072), false, "5", "USD", "PRODUCTION");
+        var multiCurrencyState = new ProductConversationState(1, Set.of("JP"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false,
+                List.of("JP-VND", "JP-USD"), null, null, null, null,
+                Map.of("JP-VND", ProductSelection.quoteSignature(vndPlan), "JP-USD", ProductSelection.quoteSignature(usdPlan)));
+        when(catalog.snapshotBySkus(List.of("JP-VND", "JP-USD")))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(vndPlan, usdPlan)));
+        when(completionClient.completeJson(anyList(), eq(512))).thenReturn("""
+                {"action":"SELECT_FOR_CHECKOUT","confidence":0.95,"preference":"HIGHEST_PRICE"}
+                """);
+        var multiCurrency = agent.resolve("Buy highest price", List.of(), false, multiCurrencyState);
+        assertThat(multiCurrency.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(multiCurrency.grounding().isOrderSelection()).isFalse();
+    }
+
+    @Test
+    void sandboxNoticeIsLocalized() {
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("en", true)))
+                .contains("SANDBOX");
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("vi", true)))
+                .contains("SANDBOX");
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("ja-JP", true)))
+                .contains("SANDBOX");
+    }
+
+    @Nested
+    @SpringBootTest(classes = BlueAiAuthApplication.class,
+            properties = {"app.products.api-key=synthetic-key", "app.products.auto-sync-enabled=false"})
+    @ActiveProfiles("test")
+    @Transactional
+    class CatalogServiceToolMethodsIntegrationTest {
+        @Autowired ProductCatalogService realCatalog;
+        @Autowired ProductRepository products;
+        @Autowired ProductProperties properties;
+        @MockitoBean BluecomProductClient client;
+
+        @BeforeEach
+        void setupCatalog() {
+            properties.setBaseUrl("https://api.sandbox.bluesim.com.vn/api/open/v1");
+            properties.setSourceEnvironment("AUTO");
+            properties.setApiKey("synthetic-key");
+            properties.setProductionApproved(false);
+            properties.setMaxAge(Duration.ofMinutes(30));
+            properties.setSellingPriceCurrencyConfirmed(true);
+            properties.setLlmCatalogFallbackEnabled(true);
+            products.deleteAll();
+        }
+
+        @AfterEach
+        void resetCatalog() {
+            properties.setSellingPriceCurrencyConfirmed(false);
+            properties.setLlmCatalogFallbackEnabled(false);
+        }
+
+        private ObjectNode plan(String sku, String countries, String regional, int days, String volume,
+                                int dataType, String sellingPrice, String currency) {
+            var item = mapper.createObjectNode()
+                    .put("sku", sku)
+                    .put("name", "Plan " + sku)
+                    .put("regional", regional)
+                    .put("sellingPrice", new BigDecimal(sellingPrice))
+                    .put("currencyCode", currency)
+                    .put("price", 999999);
+            item.putObject("extraData")
+                    .put("location", countries)
+                    .put("duration", days)
+                    .put("volume", volume)
+                    .put("dataType", dataType);
+            return item;
+        }
+
+        private void syncPlans(JsonNode... items) {
+            when(client.fetchAll()).thenReturn(List.of(items));
+            realCatalog.sync();
+        }
+
+        @Test
+        void snapshotBySkusSupportsSingleAndMultiplePreservingOrderAndExcludesWholesalePrice() {
+            syncPlans(
+                    plan("SKU-A", "JP", "Asia", 7, "1024", 1, "100", "USD"),
+                    plan("SKU-B", "JP", "Asia", 15, "5120", 1, "200", "USD"),
+                    plan("TEST-DEMO", "JP", "Asia", 7, "1024", 1, "10", "USD")
+            );
+
+            assertThat(realCatalog.snapshotBySkus(List.of()).availability())
+                    .isEqualTo(ProductCatalogService.Availability.UNAVAILABLE);
+            assertThat(realCatalog.snapshotBySkus(List.of("1", "2", "3", "4", "5", "6", "7")).availability())
+                    .isEqualTo(ProductCatalogService.Availability.UNAVAILABLE);
+
+            var single = realCatalog.snapshotBySkus(List.of("sku-b"));
+            assertThat(single.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+            assertThat(single.facts()).extracting(ProductFacts::sku).containsExactly("SKU-B");
+            assertThat(mapper.valueToTree(single.facts().getFirst()).toString()).doesNotContain("999999");
+
+            var ordered = realCatalog.snapshotBySkus(List.of("SKU-B", "SKU-A", "TEST-DEMO"));
+            assertThat(ordered.facts()).extracting(ProductFacts::sku).containsExactly("SKU-B", "SKU-A");
+
+            Product staleA = products.findById("SKU-A").orElseThrow();
+            Product staleB = products.findById("SKU-B").orElseThrow();
+            Product staleDemo = products.findById("TEST-DEMO").orElseThrow();
+            Instant old = Instant.now().minus(Duration.ofHours(2));
+            ReflectionTestUtils.setField(staleA, "syncedAt", old);
+            ReflectionTestUtils.setField(staleB, "syncedAt", old);
+            ReflectionTestUtils.setField(staleDemo, "syncedAt", old);
+            products.saveAllAndFlush(List.of(staleA, staleB, staleDemo));
+            assertThat(realCatalog.snapshotBySkus(List.of("SKU-A")).availability())
+                    .isEqualTo(ProductCatalogService.Availability.STALE);
+        }
+
+        @Test
+        void searchForLlmToolFiltersAndSortsByAllSortOrders() {
+            syncPlans(
+                    plan("JP-7-SMALL", "JP", "Asia", 7, "3072", 1, "10", "USD"),
+                    plan("JP-15-MID", "JP", "Asia", 15, "10240", 1, "25", "USD"),
+                    plan("JP-30-UNL", "JP", "Asia", 30, "unlimited", 1, "40", "USD"),
+                    plan("APAC-A1", "JP,KR", "Asia", 10, "5120", 1, "18", "USD"),
+                    plan("KR-5-ONLY", "KR", "Asia", 5, "2048", 1, "8", "USD")
+            );
+
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 3).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-7-SMALL", "APAC-A1", "JP-15-MID");
+
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.PRICE_DESC, 3).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-30-UNL", "JP-15-MID", "APAC-A1");
+
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.VALIDITY_ASC, 4).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-7-SMALL", "APAC-A1", "JP-15-MID", "JP-30-UNL");
+
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.DATA_DESC, 4).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-30-UNL", "JP-15-MID", "APAC-A1", "JP-7-SMALL");
+
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null, null, null, null,
+                    ProductCatalogService.SortOrder.PRICE_SPREAD, 4).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("JP-7-SMALL", "APAC-A1", "JP-30-UNL", "JP-15-MID");
+
+            assertThat(realCatalog.searchForLlmTool(null, "asia", "apac-a1", 10,
+                    new ProductCatalogService.Budget(new BigDecimal("20"), "USD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 6).facts())
+                    .extracting(ProductFacts::sku)
+                    .containsExactly("APAC-A1");
+
+            properties.setSellingPriceCurrencyConfirmed(false);
+            assertThat(realCatalog.searchForLlmTool(Set.of("JP"), null, null, null,
+                    new ProductCatalogService.Budget(new BigDecimal("20"), "USD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 6).availability())
+                    .isEqualTo(ProductCatalogService.Availability.UNAVAILABLE);
+        }
+
+        @Test
+        void searchForLlmToolAcceptsThbAndRubBudgets() {
+            syncPlans(
+                    plan("TH-1", "TH", "Asia", 7, "3072", 1, "350", "THB"),
+                    plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB")
+            );
+            assertThat(realCatalog.searchForLlmTool(Set.of("TH"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("400"), "THB"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("TH-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("RU"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("1000"), "RUB"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("RU-1");
+        }
+    }
+}

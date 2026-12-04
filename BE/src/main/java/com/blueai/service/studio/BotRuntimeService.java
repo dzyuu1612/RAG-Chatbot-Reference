@@ -1,0 +1,584 @@
+package com.blueai.service.studio;
+
+import com.blueai.config.auth.ApiException;
+import com.blueai.service.product.ProductAdvisor;
+import com.blueai.service.product.ProductCatalogToolAgent;
+import com.blueai.model.product.ProductConversationState;
+import com.blueai.service.rag.chat.GroundedReplyComposer;
+import com.blueai.service.rag.chat.RagChatService;
+import com.blueai.service.rag.chat.RagChatService.WidgetCoreReply;
+import com.blueai.model.rag.chat.LlmChatMessage;
+import com.blueai.service.rag.chat.ReplyLanguagePolicy;
+import com.blueai.service.rag.chat.BilingualReplyService;
+import com.blueai.config.studio.WidgetProtectionProperties;
+import com.blueai.view.studio.BotStudioDtos.CreateWidgetSessionResponse;
+import com.blueai.view.studio.BotStudioDtos.PreviewContext;
+import com.blueai.view.studio.BotStudioDtos.PublicRuntimeOutput;
+import com.blueai.view.studio.BotStudioDtos.RuntimeMessageRequest;
+import com.blueai.view.studio.BotStudioDtos.RuntimeMessageResponse;
+import com.blueai.view.studio.BotStudioDtos.RuntimeResponse;
+import com.blueai.model.studio.Bot;
+import com.blueai.model.studio.BotRelease;
+import com.blueai.model.studio.BotSession;
+import com.blueai.model.studio.BotStatus;
+import com.blueai.model.studio.BotTurn;
+import com.blueai.repository.studio.BotReleaseRepository;
+import com.blueai.repository.studio.BotRepository;
+import com.blueai.repository.studio.BotSessionRepository;
+import com.blueai.repository.studio.BotTurnRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.UUID;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.function.Supplier;
+import com.blueai.model.studio.BotSnapshot;
+
+@Service
+public class BotRuntimeService {
+
+    private final BotRepository botRepository;
+    private final BotReleaseRepository releaseRepository;
+    private final BotSessionRepository sessionRepository;
+    private final BotTurnRepository turnRepository;
+    private final DialogRuntimeService dialogRuntimeService;
+    private final WidgetRateLimiter rateLimiter;
+    private final WidgetConversationContextStore contextStore;
+    private final WidgetSessionRequestCoordinator requestCoordinator;
+    private final WidgetProtectionProperties protectionProperties;
+    private final WidgetProtectionMetrics protectionMetrics;
+    private final ObjectMapper objectMapper;
+    private final RagChatService ragChatService;
+    private final BilingualReplyService bilingualReplies;
+    private final TransactionTemplate transactionTemplate;
+
+    public BotRuntimeService(
+            BotRepository botRepository,
+            BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository,
+            BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService,
+            WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore,
+            WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties,
+            WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper,
+            RagChatService ragChatService,
+            BilingualReplyService bilingualReplies
+    ) {
+        this(
+                botRepository,
+                releaseRepository,
+                sessionRepository,
+                turnRepository,
+                dialogRuntimeService,
+                rateLimiter,
+                contextStore,
+                requestCoordinator,
+                protectionProperties,
+                protectionMetrics,
+                objectMapper,
+                ragChatService,
+                bilingualReplies,
+                null
+        );
+    }
+
+    @Autowired
+    public BotRuntimeService(
+            BotRepository botRepository,
+            BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository,
+            BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService,
+            WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore,
+            WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties,
+            WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper,
+            RagChatService ragChatService,
+            BilingualReplyService bilingualReplies,
+            PlatformTransactionManager transactionManager
+    ) {
+        this.botRepository = botRepository;
+        this.releaseRepository = releaseRepository;
+        this.sessionRepository = sessionRepository;
+        this.turnRepository = turnRepository;
+        this.dialogRuntimeService = dialogRuntimeService;
+        this.rateLimiter = rateLimiter;
+        this.contextStore = contextStore;
+        this.requestCoordinator = requestCoordinator;
+        this.protectionProperties = protectionProperties;
+        this.protectionMetrics = protectionMetrics;
+        this.objectMapper = objectMapper;
+        this.ragChatService = ragChatService;
+        this.bilingualReplies = bilingualReplies;
+        this.transactionTemplate = transactionManager == null ? null : new TransactionTemplate(transactionManager);
+    }
+
+    @Transactional
+    public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress) {
+        return createSessionInternal(publicKey, clientAddress, true);
+    }
+
+    @Transactional
+    public CreateWidgetSessionResponse createIntegrationSession(String publicKey) {
+        return createSessionInternal(publicKey, "integration", false);
+    }
+
+    private CreateWidgetSessionResponse createSessionInternal(String publicKey, String clientAddress, boolean widget) {
+        if (widget) rateLimiter.check(
+                "session:" + rateLimiter.clientKey(clientAddress),
+                protectionProperties.getMaxSessionCreationsPerWindow(),
+                protectionProperties.getRateLimitWindow(),
+                "Quá nhiều phiên widget được tạo từ địa chỉ này. Hãy thử lại sau."
+        );
+        Bot bot = botRepository.findByPublicKey(publicKey)
+                .filter(item -> item.getStatus() == BotStatus.PUBLISHED && item.getPublishedReleaseId() != null)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOT_UNAVAILABLE", "Chatbot chưa được xuất bản."));
+        BotRelease release = requireRelease(bot, bot.getPublishedReleaseId());
+        BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
+        String accessToken = UUID.randomUUID() + "." + UUID.randomUUID();
+        Instant expiresAt = Instant.now().plus(protectionProperties.getSessionTtl());
+        RuntimeResponse welcome = dialogRuntimeService.welcome(snapshot);
+        BotSession session = sessionRepository.saveAndFlush(new BotSession(
+                bot,
+                release.getId(),
+                sha256(accessToken),
+                writeJson(welcome.context()),
+                expiresAt
+        ));
+        return new CreateWidgetSessionResponse(
+                session.getId(),
+                accessToken,
+                release.getId(),
+                release.getRevision(),
+                PublicRuntimeOutput.from(welcome),
+                expiresAt
+        );
+    }
+
+    public RuntimeMessageResponse message(
+            String sessionId,
+            String accessToken,
+            RuntimeMessageRequest request,
+            String clientAddress
+    ) {
+        return messageInternal(sessionId, accessToken, request, clientAddress, true);
+    }
+
+    public RuntimeMessageResponse integrationMessage(String sessionId, String accessToken, RuntimeMessageRequest request) {
+        return messageInternal(sessionId, accessToken, request, "integration", false);
+    }
+
+    private RuntimeMessageResponse messageInternal(String sessionId, String accessToken,
+            RuntimeMessageRequest request, String clientAddress, boolean widget) {
+        BotSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+        requireValidToken(session, accessToken);
+        if (session.getExpiresAt().isBefore(Instant.now())) {
+            throw new ApiException(HttpStatus.GONE, "SESSION_EXPIRED", "Phiên chatbot đã hết hạn. Hãy bắt đầu phiên mới.");
+        }
+
+        String trimmedMessage = request.message().trim();
+        WidgetState currentState = readWidgetState(session.getStateJson());
+        BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(trimmedMessage,
+                currentState.dialogContext() == null ? null : currentState.dialogContext().languageState(), currentState.history()));
+        String digest = sha256(trimmedMessage);
+        // A network retry must not consume a new rate-limit token or invoke the
+        // LLM again. requestId is the widget's idempotency key.
+        BotTurn existingTurn = turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId()).orElse(null);
+        if (existingTurn != null) {
+            if (!MessageDigest.isEqual(
+                    existingTurn.getRequestDigest().getBytes(StandardCharsets.US_ASCII),
+                    digest.getBytes(StandardCharsets.US_ASCII)
+            )) {
+                protectionMetrics.record(
+                        WidgetProtectionMetrics.Event.IDEMPOTENCY_CONFLICT,
+                        WidgetProtectionMetrics.Scope.MESSAGE
+                );
+                throw new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
+                        "requestId has already been used with different content.");
+            }
+            protectionMetrics.record(
+                    WidgetProtectionMetrics.Event.IDEMPOTENCY_REPLAY,
+                    WidgetProtectionMetrics.Scope.MESSAGE
+            );
+            return readJson(existingTurn.getResponseJson(), RuntimeMessageResponse.class);
+        }
+
+        if (widget) rateLimiter.check(
+                "message-client:" + rateLimiter.clientKey(clientAddress),
+                protectionProperties.getMaxMessagesPerWindowPerClient(),
+                protectionProperties.getRateLimitWindow(),
+                "Quá nhiều tin nhắn widget từ địa chỉ này. Hãy thử lại sau."
+        );
+        if (widget) rateLimiter.check(
+                "message-session:" + sessionId,
+                protectionProperties.getMaxMessagesPerWindowPerSession(),
+                protectionProperties.getRateLimitWindow(),
+                "Phiên chatbot đang gửi tin nhắn quá nhanh. Hãy thử lại sau."
+        );
+
+        // Catch a request that completed in another instance between the first
+        // idempotency lookup and the shared rate-limit check.
+        BotTurn raceCompleted = turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId()).orElse(null);
+        if (raceCompleted != null) {
+            if (!MessageDigest.isEqual(
+                    raceCompleted.getRequestDigest().getBytes(StandardCharsets.US_ASCII),
+                    digest.getBytes(StandardCharsets.US_ASCII)
+            )) {
+                protectionMetrics.record(
+                        WidgetProtectionMetrics.Event.IDEMPOTENCY_CONFLICT,
+                        WidgetProtectionMetrics.Scope.MESSAGE
+                );
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "IDEMPOTENCY_CONFLICT",
+                        "requestId đã được dùng với một nội dung khác."
+                );
+            }
+            protectionMetrics.record(
+                    WidgetProtectionMetrics.Event.IDEMPOTENCY_REPLAY,
+                    WidgetProtectionMetrics.Scope.MESSAGE
+            );
+            return readJson(raceCompleted.getResponseJson(), RuntimeMessageResponse.class);
+        }
+        if (widget) {
+        WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
+        if (duplicate.isDuplicate()) {
+            if (duplicate.repeatCount() > protectionProperties.getDuplicateReplayLimit()) {
+                protectionMetrics.record(
+                        WidgetProtectionMetrics.Event.DUPLICATE_BLOCKED,
+                        WidgetProtectionMetrics.Scope.MESSAGE
+                );
+                throw new ApiException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "WIDGET_DUPLICATE_MESSAGE",
+                        "The same message was submitted repeatedly. Please wait or rephrase your question.",
+                        protectionProperties.getDuplicateWindow().toSeconds()
+                );
+            }
+            RuntimeMessageResponse replayed = replayResponse(
+                    request.requestId(),
+                    readJson(duplicate.responseJson(), RuntimeMessageResponse.class)
+            );
+            protectionMetrics.record(
+                    WidgetProtectionMetrics.Event.DUPLICATE_REPLAY,
+                    WidgetProtectionMetrics.Scope.MESSAGE
+            );
+            // Persist the fresh requestId too. Redis is deliberately ephemeral;
+            // this keeps an uncertain network retry idempotent after its cache
+            // entry has expired without treating the replay as a new AI turn.
+            String replayedJson = writeJson(replayed);
+            inWriteTransaction(() -> {
+                BotSession managedSession = sessionRepository.findById(sessionId)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+                turnRepository.saveAndFlush(new BotTurn(managedSession, request.requestId(), digest, replayedJson));
+                return replayed;
+            });
+            return replayed;
+        }
+        }
+
+        if (session.getTurnCount() >= protectionProperties.getMaxMessagesPerSession()) {
+            protectionMetrics.record(
+                    WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
+                    WidgetProtectionMetrics.Scope.MESSAGE
+            );
+            throw new ApiException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "SESSION_TURN_LIMIT",
+                    "Phiên chatbot đã đạt giới hạn lượt hội thoại. Hãy bắt đầu phiên mới."
+            );
+        }
+
+        try (WidgetSessionRequestCoordinator.LockHandle lock = requestCoordinator.tryAcquire(sessionId)) {
+            if (!lock.acquired()) {
+                BotTurn completedTurn = turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId()).orElse(null);
+                if (completedTurn != null && MessageDigest.isEqual(
+                        completedTurn.getRequestDigest().getBytes(StandardCharsets.US_ASCII),
+                        digest.getBytes(StandardCharsets.US_ASCII)
+                )) {
+                    protectionMetrics.record(
+                            WidgetProtectionMetrics.Event.IDEMPOTENCY_REPLAY,
+                            WidgetProtectionMetrics.Scope.MESSAGE
+                    );
+                    return readJson(completedTurn.getResponseJson(), RuntimeMessageResponse.class);
+                }
+                protectionMetrics.record(
+                        WidgetProtectionMetrics.Event.REQUEST_IN_PROGRESS,
+                        WidgetProtectionMetrics.Scope.MESSAGE
+                );
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "WIDGET_REQUEST_IN_PROGRESS",
+                        "Another message for this chat session is still being processed. Retry with the same requestId."
+                );
+            }
+
+            TurnOutcome outcome = inWriteTransaction(() -> {
+                BotTurn lockedTurn = turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId()).orElse(null);
+                if (lockedTurn != null) {
+                    if (!MessageDigest.isEqual(
+                            lockedTurn.getRequestDigest().getBytes(StandardCharsets.US_ASCII),
+                            digest.getBytes(StandardCharsets.US_ASCII)
+                    )) {
+                        protectionMetrics.record(
+                                WidgetProtectionMetrics.Event.IDEMPOTENCY_CONFLICT,
+                                WidgetProtectionMetrics.Scope.MESSAGE
+                        );
+                        throw new ApiException(
+                                HttpStatus.CONFLICT,
+                                "IDEMPOTENCY_CONFLICT",
+                                "requestId has already been used with different content."
+                        );
+                    }
+                    protectionMetrics.record(
+                            WidgetProtectionMetrics.Event.IDEMPOTENCY_REPLAY,
+                            WidgetProtectionMetrics.Scope.MESSAGE
+                    );
+                    return new TurnOutcome(readJson(lockedTurn.getResponseJson(), RuntimeMessageResponse.class), null, false);
+                }
+
+                BotSession managedSession = sessionRepository.findById(sessionId)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+                if (managedSession.getTurnCount() >= protectionProperties.getMaxMessagesPerSession()) {
+                    protectionMetrics.record(
+                            WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
+                            WidgetProtectionMetrics.Scope.MESSAGE
+                    );
+                    throw new ApiException(
+                            HttpStatus.TOO_MANY_REQUESTS,
+                            "SESSION_TURN_LIMIT",
+                            "Phiên chatbot đã đạt giới hạn lượt hội thoại. Hãy bắt đầu phiên mới."
+                    );
+                }
+
+                BotRelease release = requireRelease(managedSession.getBot(), managedSession.getReleaseId());
+                BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
+                WidgetState state = readWidgetState(managedSession.getStateJson());
+                ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(trimmedMessage,
+                        state.dialogContext() == null ? null : state.dialogContext().languageState(), state.history());
+                ProductConversationState originalProductState = state.dialogContext() == null
+                        ? null
+                        : state.dialogContext().productState();
+                ProductAdvisor.Grounding product = !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
+                        ? ragChatService.resolveProductForWidgetTurn(
+                                snapshot, trimmedMessage, state.history(), originalProductState)
+                        : null;
+                ProductAdvisor.Grounding deferredTier1Comparison = null;
+                RuntimeResponse result;
+                if (product != null && product.isOrderSelection()) {
+                    result = handleWidgetOrderSelection(snapshot, state, trimmedMessage, language, product);
+                } else {
+                    var productReply = product == null ? null : ragChatService.widgetProductReply(product, language);
+                    if (productReply != null && RagChatService.isOpenComparisonEligibleForTier3(
+                            product, trimmedMessage, originalProductState)) {
+                        deferredTier1Comparison = product;
+                        productReply = null;
+                    }
+                    if (productReply != null) {
+                        var reply = productReply.reply();
+                        result = new RuntimeResponse(
+                                reply.text(), null, Map.of(), "BlueAI Core",
+                                new PreviewContext(null, null, null, Map.of())
+                                        .withLanguage(language)
+                                        .withProductState(productReply.productState()),
+                                reply.fallback())
+                                .withAnswerStatus(reply.status());
+                    } else {
+                        var checkout = ragChatService.pendingCheckoutProduct(snapshot, state.dialogContext(), true);
+                        result = dialogRuntimeService.evaluate(
+                                bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage,
+                                Map.of(), checkout == null ? Map.of() : checkout.selectedProductVariables(language));
+                        boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
+                        if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+                            ProductCatalogToolAgent.Resolution tier3 = ragChatService.resolveTier3CatalogForWidgetTurn(
+                                    snapshot, trimmedMessage, state.history(), originalProductState);
+                            if (tier3 != null && tier3.outcome() == ProductCatalogToolAgent.Outcome.ORDER_SELECTION) {
+                                result = handleWidgetOrderSelection(
+                                        snapshot, state, trimmedMessage, language, tier3.grounding());
+                            } else {
+                                WidgetCoreReply turn;
+                                if (tier3 == null) {
+                                    turn = deferredTier1Comparison != null
+                                            ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
+                                            : ragChatService.answerForWidgetTurn(
+                                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                } else {
+                                    turn = switch (tier3.outcome()) {
+                                        case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
+                                        case CATALOG_CONSULTATION -> ragChatService.answerWidgetProductConsultation(
+                                                snapshot, trimmedMessage, state.history(), language, tier3);
+                                        case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
+                                                ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
+                                                : ragChatService.answerWidgetKbOnly(
+                                                        snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                    };
+                                }
+                                if (turn == null) {
+                                    turn = new WidgetCoreReply(
+                                            GroundedReplyComposer.safeFallback(language), originalProductState);
+                                }
+                                var reply = turn.reply();
+                                result = new RuntimeResponse(
+                                        reply.text(), null, Map.of(), "BlueAI Core",
+                                        result.context().withLanguage(language).withProductState(turn.productState()),
+                                        reply.fallback())
+                                        .withAnswerStatus(reply.status());
+                            }
+                        } else if (checkout != null && dialogRuntimeService.isOrderCheckoutResponse(snapshot, result)) {
+                            result = ragChatService.checkoutDialogReply(result, state.dialogContext(), language, snapshot, checkout);
+                        } else {
+                            result = bilingualReplies.dialogReply(result, language, snapshot.blueAiCoreEnabled()).withProductState(null);
+                        }
+                    }
+                }
+                RuntimeMessageResponse response = new RuntimeMessageResponse(
+                        request.requestId(),
+                        managedSession.getId(),
+                        release.getId(),
+                        release.getRevision(),
+                        PublicRuntimeOutput.from(result)
+                );
+
+                String responseJson = writeJson(response);
+                List<LlmChatMessage> updatedHistory = new ArrayList<>(state.history());
+                updatedHistory.add(new LlmChatMessage("user", trimmedMessage));
+                updatedHistory.add(new LlmChatMessage("assistant", result.message()));
+                List<LlmChatMessage> boundedHistory = updatedHistory.subList(Math.max(0, updatedHistory.size() - 12), updatedHistory.size());
+                managedSession.updateState(writeJson(new WidgetState(result.context(), boundedHistory)));
+                managedSession.incrementTurnCount();
+                sessionRepository.saveAndFlush(managedSession);
+                turnRepository.saveAndFlush(new BotTurn(managedSession, request.requestId(), digest, responseJson));
+                return new TurnOutcome(response, responseJson, true);
+            });
+
+            if (outcome.recordContext()) {
+                contextStore.recordResponse(sessionId, digest, outcome.responseJson(), trimmedMessage);
+            }
+            return outcome.response();
+        }
+    }
+
+    private RuntimeResponse handleWidgetOrderSelection(
+            BotSnapshot snapshot,
+            WidgetState state,
+            String trimmedMessage,
+            ReplyLanguagePolicy.State language,
+            ProductAdvisor.Grounding product) {
+        RuntimeResponse dialogResult = snapshot.isDialogEnabled()
+                ? dialogRuntimeService.evaluate(
+                        bilingualReplies.dialogSnapshot(snapshot, language),
+                        state.dialogContext(),
+                        trimmedMessage,
+                        Map.of(),
+                        product.selectedProductVariables(language))
+                : null;
+        if (dialogResult != null && dialogRuntimeService.isOrderCheckoutResponse(snapshot, dialogResult)) {
+            return ragChatService.checkoutDialogReply(dialogResult, state.dialogContext(), language, snapshot, product);
+        }
+        var turn = ragChatService.answerWidgetOrderSelection(
+                snapshot, trimmedMessage, state.history(), language, product);
+        var reply = turn.reply();
+        return new RuntimeResponse(
+                reply.text(), null, Map.of(), "BlueAI Core",
+                new PreviewContext(null, null, null, Map.of())
+                        .withLanguage(language)
+                        .withProductState(turn.productState()),
+                reply.fallback())
+                .withAnswerStatus(reply.status());
+    }
+
+    private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
+
+    private <T> T inWriteTransaction(Supplier<T> action) {
+        if (transactionTemplate == null) {
+            return action.get();
+        }
+        return transactionTemplate.execute(status -> action.get());
+    }
+
+    private record WidgetState(PreviewContext dialogContext, List<LlmChatMessage> history) {
+        private WidgetState {
+            history = history == null ? List.of() : List.copyOf(history);
+        }
+    }
+
+    private WidgetState readWidgetState(String json) {
+        try {
+            if (objectMapper.readTree(json).has("dialogContext")) return readJson(json, WidgetState.class);
+            // Sessions created by the earlier Dialog-only runtime remain readable.
+            return new WidgetState(readJson(json, PreviewContext.class), List.of());
+        } catch (JsonProcessingException exception) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "WIDGET_STATE_INVALID", "Không thể đọc trạng thái widget.");
+        }
+    }
+
+    private void requireValidToken(BotSession session, String accessToken) {
+        if (accessToken == null || accessToken.isBlank()) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "WIDGET_TOKEN_REQUIRED", "Thiếu widget session token.");
+        }
+        byte[] expected = session.getAccessTokenHash().getBytes(StandardCharsets.US_ASCII);
+        byte[] actual = sha256(accessToken).getBytes(StandardCharsets.US_ASCII);
+        if (!MessageDigest.isEqual(expected, actual)) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "WIDGET_TOKEN_INVALID", "Widget session token không hợp lệ.");
+        }
+    }
+
+    private BotRelease requireRelease(Bot bot, String releaseId) {
+        return releaseRepository.findByIdAndBot_Id(releaseId, bot.getId())
+                .orElseThrow(() -> new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "RELEASE_UNAVAILABLE", "Bản phát hành chatbot không khả dụng."));
+    }
+
+    private String sha256(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable.", exception);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException exception) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "RUNTIME_SERIALIZATION_FAILED", "Không thể lưu trạng thái chatbot.");
+        }
+    }
+
+    private <T> T readJson(String value, Class<T> type) {
+        try {
+            return objectMapper.readValue(value, type);
+        } catch (JsonProcessingException exception) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "RUNTIME_CONFIGURATION_INVALID", "Cấu hình chatbot đã lưu không hợp lệ.");
+        }
+    }
+
+    private RuntimeMessageResponse replayResponse(String requestId, RuntimeMessageResponse original) {
+        return new RuntimeMessageResponse(
+                requestId,
+                original.sessionId(),
+                original.releaseId(),
+                original.revision(),
+                original.result()
+        );
+    }
+}
