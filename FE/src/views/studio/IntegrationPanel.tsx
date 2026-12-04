@@ -1,13 +1,36 @@
 import React from 'react';
 import { CheckCircle2, Code2, Copy, Rocket, Sparkles } from 'lucide-react';
 import type { StudioBotConfiguration } from '../../models/api/blueAiApi';
+import type { HubCoreApi } from '../../models/hubcore/hubCoreApi';
+import { HubCoreConnectorView } from '../hubcore/HubCoreConnectorView';
 
-/** Displays widget embed readiness, release metadata, and copyable script snippet. */
-export function IntegrationPanel({ configuration }: { configuration: StudioBotConfiguration }) {
+/** Displays widget embed readiness, release metadata, copyable script snippet, and HubCore data governance. */
+export function IntegrationPanel({
+  configuration,
+  hubCoreApi,
+}: {
+  configuration: StudioBotConfiguration;
+  hubCoreApi?: HubCoreApi;
+}) {
   const isPublished = configuration.bot.status === 'PUBLISHED' && Boolean(configuration.bot.publishedReleaseId);
   const origin = typeof window === 'undefined' ? 'https://your-blueai-host.example' : window.location.origin;
-  const snippet = `<script src="${origin}/widget.js" data-bot-key="${configuration.bot.publicKey}" data-primary-color="#1e4fd8" defer></script>`;
-  const copy = async () => { await navigator.clipboard.writeText(snippet); };
+  const [includeCustomerAttrs, setIncludeCustomerAttrs] = React.useState(false);
+
+  const baseSnippet = `<script src="${origin}/widget.js" data-bot-key="${configuration.bot.publicKey}" data-primary-color="#1e4fd8" defer></script>`;
+  const customerContextSnippet = [
+    `<script src="${origin}/widget.js"`,
+    `  data-bot-key="${configuration.bot.publicKey}"`,
+    `  data-primary-color="#1e4fd8"`,
+    `  data-customer-external-id="CUST-001"`,
+    `  data-customer-name="Nguyễn Văn A"`,
+    `  data-customer-email="khachhang@congty.vn"`,
+    `  data-customer-phone="0901234567"`,
+    `  data-customer-company="Công ty ABC"`,
+    `  defer></script>`,
+  ].join('\n');
+
+  const activeSnippet = includeCustomerAttrs ? customerContextSnippet : baseSnippet;
+  const copy = async () => { await navigator.clipboard.writeText(activeSnippet); };
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -37,16 +60,28 @@ export function IntegrationPanel({ configuration }: { configuration: StudioBotCo
           <InfoCard label="Locale" value={configuration.bot.locale} />
         </div>
       </div>
+
       <div className={`rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-[#0B1324] sm:p-8 ${!isPublished ? 'opacity-60' : ''}`}>
-        <div className="flex items-center gap-2">
-          <Code2 className="h-5 w-5 text-cobalt-600" />
-          <h2 className="text-base font-black">Mã nhúng website</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Code2 className="h-5 w-5 text-cobalt-600" />
+            <h2 className="text-base font-black">Mã nhúng website</h2>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+            <input
+              type="checkbox"
+              checked={includeCustomerAttrs}
+              onChange={event => setIncludeCustomerAttrs(event.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300 text-cobalt-600"
+            />
+            Kèm thuộc tính định danh khách hàng (tuỳ chọn)
+          </label>
         </div>
         <p className="mt-2 text-sm text-slate-500">
-          Dán một dòng này trước thẻ đóng <code>&lt;/body&gt;</code>. Widget dùng Shadow DOM nên không xung đột CSS của trang chủ.
+          Dán đoạn mã này trước thẻ đóng <code>&lt;/body&gt;</code>. Widget dùng Shadow DOM nên không xung đột CSS của trang chủ và tự động gửi kèm <code>sourceUrl</code> của trang đang xem.
         </p>
         <div className="relative mt-4 rounded-2xl bg-slate-950 p-4 pr-12 font-mono text-xs leading-6 text-cyan-200">
-          <code className="break-all">{snippet}</code>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-all"><code>{activeSnippet}</code></pre>
           <button
             type="button"
             onClick={() => void copy()}
@@ -59,9 +94,20 @@ export function IntegrationPanel({ configuration }: { configuration: StudioBotCo
         </div>
         <div className="mt-5 flex items-start gap-3 rounded-2xl bg-cobalt-50 p-4 text-sm text-cobalt-900 dark:bg-cobalt-950/50 dark:text-cobalt-100">
           <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>Có thể tuỳ chỉnh màu bằng <code>data-primary-color</code>. Token phiên được cấp ở runtime và không xuất hiện trong mã nguồn trang.</p>
+          <p>
+            Có thể tuỳ chỉnh màu bằng <code>data-primary-color</code> và truyền ngữ cảnh khách hàng qua <code>data-customer-*</code>.
+            Token phiên được cấp ở runtime; URL và API Key của HubCore được bảo mật tuyệt đối trên máy chủ BlueAI, không xuất hiện trong mã nguồn trang.
+          </p>
         </div>
       </div>
+
+      <HubCoreConnectorView
+        key={configuration.bot.id}
+        botId={configuration.bot.id}
+        botName={configuration.bot.name}
+        isPublished={isPublished}
+        api={hubCoreApi}
+      />
     </div>
   );
 }

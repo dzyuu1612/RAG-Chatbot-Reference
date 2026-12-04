@@ -9,9 +9,28 @@
     return;
   }
 
-  const apiBase = (script.dataset.apiBase || new URL(script.src, window.location.href).origin).replace(/\/$/, '');
+  const apiBase = (script.dataset.apiBase || new URL(script.src || window.location.href, window.location.href).origin).replace(/\/$/, '');
   const primaryColor = script.dataset.primaryColor || '#1e4fd8';
   const title = script.dataset.title || 'Trợ lý BlueAI';
+  const sanitizeText = (value, maxLen = 160) => (typeof value === 'string' ? value.trim().slice(0, maxLen) : '');
+  const initialCustomerAttrs = {
+    externalId: sanitizeText(script.dataset.customerExternalId, 120),
+    fullName: sanitizeText(script.dataset.customerName, 120),
+    email: sanitizeText(script.dataset.customerEmail, 160),
+    phone: sanitizeText(script.dataset.customerPhone, 40),
+    company: sanitizeText(script.dataset.customerCompany, 160),
+    country: sanitizeText(script.dataset.customerCountry, 80),
+  };
+  const resolveSourceUrl = () => {
+    try {
+      const currentUrl = new URL(window.location.href);
+      currentUrl.username = '';
+      currentUrl.password = '';
+      return currentUrl.toString().slice(0, 2000);
+    } catch {
+      return typeof window.location?.href === 'string' ? window.location.href.slice(0, 2000) : '';
+    }
+  };
   const mount = document.createElement('div');
   mount.setAttribute('data-blueai-widget', botKey);
   document.body.appendChild(mount);
@@ -28,26 +47,34 @@
     .panel { position: fixed; right: 22px; bottom: 92px; z-index: 2147483000; width: min(390px, calc(100vw - 24px)); height: min(620px, calc(100vh - 118px)); overflow: hidden; border: 1px solid #dbe4f0; border-radius: 24px; background: white; box-shadow: 0 24px 70px rgba(15, 23, 42, .25); display: none; flex-direction: column; }
     .panel.open { display: flex; animation: blueai-in .18s ease-out; }
     @keyframes blueai-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
-    .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; color: white; background: linear-gradient(135deg, var(--blueai-primary), #0891b2); }
+    .header { order: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; color: white; background: linear-gradient(135deg, var(--blueai-primary), #0891b2); }
+    .header-actions { display: flex; align-items: center; gap: 4px; }
     .identity { display: flex; align-items: center; gap: 11px; min-width: 0; }
     .avatar { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 14px; background: rgba(255,255,255,.18); display: grid; place-items: center; font-weight: 900; }
     .name { margin: 0; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .status { margin: 2px 0 0; font-size: 11px; opacity: .8; }
+    .contact-toggle { border: 0; border-radius: 10px; background: rgba(255,255,255,.14); color: white; height: 32px; padding: 0 9px; cursor: pointer; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; }
+    .contact-toggle:hover { background: rgba(255,255,255,.24); }
+    .contact-toggle svg { width: 14px; height: 14px; }
     .close { border: 0; border-radius: 10px; background: transparent; color: white; width: 34px; height: 34px; cursor: pointer; font-size: 24px; line-height: 1; }
     .close:hover { background: rgba(255,255,255,.14); }
-    .messages { flex: 1; overflow: auto; padding: 18px 14px; background: #f8fafc; }
+    .messages { order: 2; flex: 1; overflow: auto; padding: 18px 14px; background: #f8fafc; }
     .row { display: flex; margin: 0 0 12px; }
     .row.user { justify-content: flex-end; }
     .bubble { max-width: 84%; padding: 10px 13px; border-radius: 16px; background: white; border: 1px solid #e2e8f0; box-shadow: 0 3px 12px rgba(15,23,42,.04); font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
     .row.user .bubble { color: white; border-color: transparent; background: var(--blueai-primary); border-bottom-right-radius: 5px; }
     .row.assistant .bubble { border-bottom-left-radius: 5px; }
-    .composer { display: flex; align-items: end; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; background: white; }
+    .contact-drawer { order: 4; display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 12px; border-top: 1px solid #e2e8f0; background: #f1f5f9; }
+    .contact-drawer.open { display: grid; }
+    .contact-field { width: 100%; min-width: 0; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; font-size: 12px; color: #0f172a; background: white; outline: none; }
+    .contact-field:focus { border-color: var(--blueai-primary); }
+    .composer { order: 5; display: flex; align-items: end; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; background: white; }
     .input { flex: 1; min-width: 0; border: 1px solid #cbd5e1; border-radius: 14px; padding: 10px 12px; color: #0f172a; background: white; outline: none; }
     .input:focus { border-color: var(--blueai-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blueai-primary) 16%, transparent); }
     .send { width: 41px; height: 41px; flex: 0 0 auto; border: 0; border-radius: 13px; color: white; background: var(--blueai-primary); cursor: pointer; display: grid; place-items: center; }
     .send:disabled { opacity: .45; cursor: wait; }
     .send svg { width: 18px; height: 18px; }
-    .notice { padding: 8px 12px; background: #fff7ed; color: #9a3412; border-top: 1px solid #fed7aa; font-size: 11px; display: none; }
+    .notice { order: 3; padding: 8px 12px; background: #fff7ed; color: #9a3412; border-top: 1px solid #fed7aa; font-size: 11px; display: none; }
     .notice.visible { display: block; }
     @media (max-width: 520px) { .panel { right: 12px; bottom: 82px; height: calc(100vh - 96px); } .launcher { right: 14px; bottom: 14px; } }
     @media (prefers-reduced-motion: reduce) { .panel.open { animation: none; } .launcher { transition: none; } }
@@ -97,12 +124,24 @@
   status.textContent = 'Sẵn sàng hỗ trợ';
   identityText.append(name, status);
   identity.append(avatar, identityText);
+  const headerActions = document.createElement('div');
+  headerActions.className = 'header-actions';
+  const contactToggle = document.createElement('button');
+  contactToggle.type = 'button';
+  contactToggle.className = 'contact-toggle';
+  contactToggle.setAttribute('aria-label', 'Thông tin liên hệ');
+  contactToggle.setAttribute('aria-expanded', 'false');
+  contactToggle.appendChild(icon('M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'));
+  const contactToggleLabel = document.createElement('span');
+  contactToggleLabel.textContent = 'Liên hệ';
+  contactToggle.appendChild(contactToggleLabel);
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'close';
   close.setAttribute('aria-label', 'Đóng trợ lý');
   close.textContent = '×';
-  header.append(identity, close);
+  headerActions.append(contactToggle, close);
+  header.append(identity, headerActions);
   panel.appendChild(header);
 
   const messages = document.createElement('div');
@@ -129,6 +168,67 @@
   send.appendChild(icon('m22 2-7 20-4-9-9-4Z M22 2 11 13'));
   form.append(input, send);
   panel.appendChild(form);
+
+  // Append optional inline contact fields AFTER form so `shadow.querySelector('input')`
+  // always resolves to the primary chat composer input for backward compatibility.
+  const contactDrawer = document.createElement('div');
+  contactDrawer.className = 'contact-drawer';
+  contactDrawer.setAttribute('aria-label', 'Thông tin liên hệ của bạn');
+  const createContactField = (fieldKey, placeholder, label, initialValue, type = 'text', maxLen = 160) => {
+    const field = document.createElement('input');
+    field.type = type;
+    field.className = 'contact-field';
+    field.dataset.contactField = fieldKey;
+    field.maxLength = maxLen;
+    field.placeholder = placeholder;
+    field.setAttribute('aria-label', label);
+    field.value = initialValue;
+    return field;
+  };
+  const contactNameInput = createContactField('fullName', 'Họ và tên', 'Họ và tên', initialCustomerAttrs.fullName, 'text', 120);
+  const contactEmailInput = createContactField('email', 'Email liên hệ', 'Email liên hệ', initialCustomerAttrs.email, 'email', 160);
+  const contactPhoneInput = createContactField('phone', 'Số điện thoại', 'Số điện thoại', initialCustomerAttrs.phone, 'tel', 40);
+  const contactCompanyInput = createContactField('company', 'Công ty / Tổ chức', 'Công ty', initialCustomerAttrs.company, 'text', 160);
+  contactDrawer.append(contactNameInput, contactEmailInput, contactPhoneInput, contactCompanyInput);
+  if (script.dataset.collectContact === 'true') {
+    contactDrawer.classList.add('open');
+    contactToggle.setAttribute('aria-expanded', 'true');
+  }
+  contactToggle.addEventListener('click', () => {
+    const isOpen = contactDrawer.classList.toggle('open');
+    contactToggle.setAttribute('aria-expanded', String(isOpen));
+  });
+  panel.appendChild(contactDrawer);
+
+  const buildCustomerContext = () => {
+    const externalId = initialCustomerAttrs.externalId;
+    const fullName = sanitizeText(contactNameInput.value, 120) || initialCustomerAttrs.fullName;
+    const email = sanitizeText(contactEmailInput.value, 160) || initialCustomerAttrs.email;
+    const phone = sanitizeText(contactPhoneInput.value, 40) || initialCustomerAttrs.phone;
+    const company = sanitizeText(contactCompanyInput.value, 160) || initialCustomerAttrs.company;
+    const country = initialCustomerAttrs.country;
+
+    const context = {};
+    if (externalId) context.externalId = externalId;
+    if (fullName) {
+      context.fullName = fullName;
+      context.name = fullName;
+    }
+    if (email) context.email = email;
+    if (phone) context.phone = phone;
+    if (company) context.company = company;
+    if (country) context.country = country;
+    return Object.keys(context).length > 0 ? context : undefined;
+  };
+
+  const buildWidgetMetadata = () => {
+    const metadata = {};
+    const sourceUrl = resolveSourceUrl();
+    if (sourceUrl) metadata.sourceUrl = sourceUrl;
+    const customerContext = buildCustomerContext();
+    if (customerContext) metadata.customerContext = customerContext;
+    return metadata;
+  };
 
   const COMPOSITION_END_GUARD_MS = 50;
   let initialized = false;
@@ -210,7 +310,12 @@
   const openSession = async (announceWelcome = true) => {
     status.textContent = 'Đang kết nối…';
     notice.classList.remove('visible');
-    const response = await fetch(`${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions`, { method: 'POST' });
+    const sessionMetadata = buildWidgetMetadata();
+    const response = await fetch(`${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sessionMetadata),
+    });
     const sessionLanguage = response.headers.get('Content-Language');
     if (response.status === 429) {
       const seconds = readRetryAfterSeconds(response);
@@ -272,10 +377,11 @@
   // return its idempotent result instead of spending another LLM call.
   const sendRuntimeMessage = async (requestId, message) => {
     const url = `${apiBase}/api/v1/runtime/sessions/${encodeURIComponent(sessionId)}/messages`;
+    const metadata = buildWidgetMetadata();
     const options = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Widget-Token': accessToken },
-      body: JSON.stringify({ requestId, message }),
+      body: JSON.stringify({ requestId, message, ...metadata }),
     };
     try {
       return await fetch(url, options);
