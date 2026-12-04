@@ -20,7 +20,21 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
   const metadata = chatErrorMetadata(code, status);
   const seconds = typeof details?.retryAfterSeconds === 'number' && Number.isFinite(details.retryAfterSeconds)
     && details.retryAfterSeconds > 0 ? Math.ceil(details.retryAfterSeconds) : undefined;
-  const messages: Record<ChatError['category'], string> = details?.contentLanguage === 'ru-RU' ? {
+  const messages: Record<ChatError['category'], string> = details?.contentLanguage === 'th-TH' ? {
+    language: 'ยังไม่สามารถตอบเป็นภาษาไทยได้ กรุณาลองใหม่หรือติดต่อฝ่ายบริการลูกค้า',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'ข้อความยาวเกินไป กรุณาย่อข้อความหรือเริ่มแชตใหม่'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'แชตนี้มีข้อความครบตามจำนวนสูงสุด กรุณาเริ่มแชตใหม่'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'ใช้โควตา AI ครบแล้ว กรุณารอให้โควตาเริ่มรอบใหม่'
+      : seconds
+      ? `ถึงขีดจำกัดการส่งข้อความ กรุณาลองอีกครั้งใน ${seconds} วินาที`
+      : 'ถึงขีดจำกัดการส่งข้อความ กรุณารอสักครู่แล้วลองใหม่',
+    network: 'เชื่อมต่อไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่',
+    access: 'เปิดแชตไม่ได้ กรุณาเข้าสู่ระบบอีกครั้งหรือติดต่อฝ่ายบริการลูกค้า',
+    service: 'บริการขัดข้องชั่วคราว กรุณาลองใหม่ในภายหลังหรือติดต่อฝ่ายบริการลูกค้า',
+  } : details?.contentLanguage === 'ru-RU' ? {
     language: 'Не удалось подготовить ответ на нужном языке. Попробуйте позже или обратитесь в службу поддержки.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
       ? 'Запрос слишком длинный. Сократите его или начните новый чат.'

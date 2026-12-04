@@ -267,13 +267,15 @@
     status.textContent = 'Đang trả lời…';
     try {
       let response = await sendRuntimeMessage(createRequestId(), message);
+      const thaiInput = /[\u0E01-\u0E3A]/u.test(message);
       if (response.status === 401 || response.status === 410) {
         resetSession();
         try {
           await openSession(false);
         } catch (reconnectError) {
           throw new Error(
-            reconnectError instanceof Error && reconnectError.message
+            thaiInput ? 'เซสชันแชตหมดอายุ กรุณาส่งข้อความอีกครั้งเพื่อเริ่มแชตใหม่'
+              : reconnectError instanceof Error && reconnectError.message
               ? `Phiên chat đã hết hạn. ${reconnectError.message}`
               : 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.',
           );
@@ -283,6 +285,9 @@
       }
       if (!response.ok && response.status === 429) {
         const seconds = readRetryAfterSeconds(response);
+        if (response.headers.get('Content-Language') === 'th-TH') {
+          throw new Error(`ถึงขีดจำกัดการส่งข้อความ กรุณาลองอีกครั้งใน ${seconds} วินาที`);
+        }
         if (response.headers.get('Content-Language') === 'ru-RU') {
           throw new Error(`Достигнут лимит запросов. Повторите попытку через ${seconds} сек.`);
         }
@@ -290,9 +295,14 @@
       }
       if (response.status === 401 || response.status === 410) {
         resetSession();
-        throw new Error('Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.');
+        throw new Error(thaiInput
+          ? 'เซสชันแชตหมดอายุ กรุณาส่งข้อความอีกครั้งเพื่อเริ่มแชตใหม่'
+          : 'Phiên chat đã hết hạn. Vui lòng gửi lại tin nhắn để bắt đầu phiên mới.');
       }
       if (!response.ok) {
+        if (response.headers.get('Content-Language') === 'th-TH') {
+          throw new Error('ส่งข้อความไม่ได้ กรุณาลองอีกครั้งในภายหลัง');
+        }
         throw new Error(response.headers.get('Content-Language') === 'ru-RU'
           ? 'Не удалось отправить сообщение. Попробуйте позже.'
           : 'Không thể gửi tin nhắn.');

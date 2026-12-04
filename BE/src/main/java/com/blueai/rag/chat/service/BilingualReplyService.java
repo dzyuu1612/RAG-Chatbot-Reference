@@ -141,6 +141,7 @@ public class BilingualReplyService {
             "Không có nhánh hội thoại phù hợp để tiếp tục.", "details",
             "Mình chưa tìm thấy đủ thông tin trong kho tri thức để trả lời chắc chắn.", "insufficient");
 
+    private static final Locale THAI = Locale.forLanguageTag("th-TH");
     private static final Locale RUSSIAN = Locale.forLanguageTag("ru-RU");
 
     private static String japanese(String key) {
@@ -213,6 +214,7 @@ public class BilingualReplyService {
     public static String localizedError(String code, String original, String languageCode) {
         String canonical = ReplyLanguages.canonical(languageCode);
         if ("fr-FR".equals(canonical)) return localizedMessage(Locale.FRENCH, localizedErrorKey(code));
+        if ("th-TH".equals(canonical)) return localizedMessage(THAI, localizedErrorKey(code));
         if ("ru-RU".equals(canonical)) return localizedMessage(RUSSIAN, localizedErrorKey(code));
         if ("ja-JP".equals(canonical)) return japanese(localizedErrorKey(code));
         if ("en".equals(languageCode)) return englishError(code, original);
@@ -241,10 +243,12 @@ public class BilingualReplyService {
         boolean japanese = "ja-JP".equals(language.code());
         boolean french = "fr-FR".equals(language.code());
         boolean russian = "ru-RU".equals(language.code());
+        boolean thai = "th-TH".equals(language.code());
+        if (thai && BUILTIN_KEYS.containsKey(text)) return localizedMessage(THAI, BUILTIN_KEYS.get(text));
         if (russian && BUILTIN_KEYS.containsKey(text)) return localizedMessage(RUSSIAN, BUILTIN_KEYS.get(text));
         if (french && BUILTIN_KEYS.containsKey(text)) return localizedMessage(Locale.FRENCH, BUILTIN_KEYS.get(text));
         String sourceProse = withoutEntityValues(text, variables);
-        if (korean || japanese || french || russian) {
+        if (korean || japanese || french || russian || thai) {
             if (OutputLanguageAssessment.assess(sourceProse, language, languageTerms(sourceProse)) == OutputLanguageAssessment.Result.MATCH
                     || !PROTECTED.matcher(sourceProse).replaceAll(" ").matches("(?s).*\\p{L}.*")) return text;
         } else if (chinese) {
@@ -261,6 +265,7 @@ public class BilingualReplyService {
             case "ja-JP" -> japanese("handoff");
             case "fr-FR" -> localizedMessage(Locale.FRENCH, "handoff");
             case "ru-RU" -> localizedMessage(RUSSIAN, "handoff");
+            case "th-TH" -> localizedMessage(THAI, "handoff");
             default -> "Yêu cầu này cần nhân viên hỗ trợ. Bạn vui lòng liên hệ hỗ trợ để tiếp tục bằng tiếng Việt.";
         };
         try {
@@ -401,6 +406,7 @@ public class BilingualReplyService {
             case "ja-JP" -> japanese("translationFailed");
             case "fr-FR" -> localizedMessage(Locale.FRENCH, "translationFailed");
             case "ru-RU" -> localizedMessage(RUSSIAN, "translationFailed");
+            case "th-TH" -> localizedMessage(THAI, "translationFailed");
             default -> "Mình chưa thể dịch chính xác câu trả lời này. Bạn vui lòng thử lại hoặc liên hệ hỗ trợ.";
         });
     }

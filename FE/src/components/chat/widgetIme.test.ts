@@ -41,6 +41,7 @@ describe('standalone widget IME submission', () => {
   it.each([
     ['Chinese', '你', '你好，请问价格？'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
+    ['Thai', 'ช่วย', 'ติดตั้ง eSIM บน iPhone ยังไง'],
   ])('confirms %s composition without sending, guards Safari compositionend timing, then sends on the next Enter', async (_language, partial, complete) => {
     vi.useFakeTimers();
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
@@ -95,6 +96,28 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('через 17 сек.'));
     expect(input.value).toBe('на 7 дней');
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it('shows a Thai retry time and preserves the original draft on HTTP 429', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'th-TH', 'Retry-After': '17' },
+    }));
+    input.value = '๗ วันค่ะ';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('17 วินาที'));
+    expect(input.value).toBe('๗ วันค่ะ');
+    expect(submitted()).toHaveLength(1);
+  });
+
+  it('keeps a Thai draft and explains a session that could not be renewed', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    input.value = 'ขอสั่งซื้อแพ็กเกจแรกค่ะ';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('เซสชันแชตหมดอายุ'));
+    expect(input.value).toBe('ขอสั่งซื้อแพ็กเกจแรกค่ะ');
     expect(submitted()).toHaveLength(1);
   });
 

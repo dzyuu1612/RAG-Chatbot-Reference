@@ -58,7 +58,7 @@ final class ProductCountryMatcher {
 
     static CountryInput countryInput(String text, boolean shorthandAllowed, boolean countrySlot) {
         String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        String base = Normalizer.normalize(RussianSalesInput.destination(JapaneseSalesInput.destinationText(nfkc)), Normalizer.Form.NFC);
+        String base = Normalizer.normalize(RussianSalesInput.destination(JapaneseSalesInput.destinationText(ThaiSalesInput.destinations(nfkc))), Normalizer.Form.NFC);
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
         List<Integer> endMap = new ArrayList<>(base.length() + 8);

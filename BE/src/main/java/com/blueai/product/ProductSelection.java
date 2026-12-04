@@ -100,7 +100,7 @@ final class ProductSelection {
 
     static boolean isBareOrderClose(String text) {
         if (text == null || text.isBlank()) return false;
-        return BARE_ORDER_CLOSE.matcher(ProductCatalogService.normalize(text)).matches();
+        return ThaiSalesInput.bareOrder(text) || BARE_ORDER_CLOSE.matcher(ProductCatalogService.normalize(text)).matches();
     }
 
     static Preference preference(String text) {
@@ -117,6 +117,7 @@ final class ProductSelection {
     }
 
     static PriceChoice priceChoice(String text) {
+        if (ThaiSalesInput.enabled(text)) return ThaiSalesInput.priceChoice(text);
         String normalized = ProductCatalogService.normalize(text);
         if (!RussianSalesInput.enabled(normalized) || !RUSSIAN_CHOICE.matcher(normalized).find()
                 || RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()) return null;
@@ -144,13 +145,18 @@ final class ProductSelection {
     static boolean isDeicticThisPlan(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
-        return DEICTIC_THIS_PLAN.matcher(normalized).find()
+        return ThaiSalesInput.thisPlan(text) || DEICTIC_THIS_PLAN.matcher(normalized).find()
                 || RussianSalesInput.enabled(normalized) && normalized.matches(".*(?<!\\p{L})(?:этот|тот) (?:пакет|тариф|вариант)(?!\\p{L}).*");
     }
 
     static boolean isOrderSelection(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
+        if (ThaiSalesInput.enabled(normalized)) {
+            return ThaiSalesInput.confirmedChoice(text) && !ProductQueryParser.isSupportQuery(normalized)
+                    && (ThaiSalesInput.bareOrder(text) || ThaiSalesInput.thisPlan(text) || ThaiSalesInput.ordinal(text) != null
+                        || ThaiSalesInput.priceChoice(text) != null || SKU_CODE.matcher(text).find());
+        }
         if (FRENCH_REFUSAL.matcher(normalized).find()) return false;
         if (RussianSalesInput.enabled(normalized)) {
             if (RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()
@@ -170,6 +176,7 @@ final class ProductSelection {
     }
 
     static Integer ordinal(String text) {
+        if (ThaiSalesInput.enabled(text)) return ThaiSalesInput.ordinal(text);
         String normalized=ProductCatalogService.normalize(text);
         if(PLURAL_CHOICE.matcher(normalized).find())return null;
         if (RussianSalesInput.enabled(normalized)) {
@@ -219,13 +226,15 @@ final class ProductSelection {
                 || normalized.contains("동기화된 상품 목록")
                 || normalized.contains("同期済みの商品一覧")
                 || normalized.contains("forfaits du catalogue synchronise")
-                || normalized.contains("пакеты из синхронизированного каталога");
+                || normalized.contains("пакеты из синхронизированного каталога")
+                || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("แพ็กเกจจากแค็ตตาล็อกที่ซิงค์แล้ว");
         boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
                 || normalized.contains("ban da chon goi esim sau tu ban danh muc da dong bo")
                 || content.contains("已同步目录中的eSIM套餐")
                 || normalized.contains("동기화된 상품 목록에서 다음 esim 요금제를 선택하셨습니다")
                 || normalized.contains("同期済みの商品一覧から以下のesimプランを選択しました")
-                || normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога");
+                || normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога")
+                || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("คุณเลือกแพ็กเกจ esim ต่อไปนี้");
         if (!listHeader && !orderHeader) return List.of();
         var rows=LIST_ITEM.matcher(content);List<String> skus=new ArrayList<>();
         while(rows.find()&&skus.size()<6)skus.add(rows.group(1));

@@ -51,7 +51,11 @@ public final class OutputLanguageAssessment {
         if (kana && !"ja-JP".equals(language.code())) return Result.MISMATCH;
 
         boolean frenchTarget = "fr-FR".equals(language.code());
-        boolean matched = kana;
+        boolean thaiTarget = "th-TH".equals(language.code());
+        boolean thai = ThaiLanguage.hasScript(prose);
+        if (thaiTarget && !thai || thai && ReplyLanguages.thaiEnabled() && !thaiTarget) return Result.MISMATCH;
+        if (thaiTarget && RussianLanguage.hasCyrillic(prose)) return Result.MISMATCH;
+        boolean matched = kana || thaiTarget;
         if (ReplyLanguages.russianEnabled() && RussianLanguage.hasCyrillic(prose)) {
             if (RussianLanguage.isOtherCyrillicLanguage(prose)) {
                 if ("ru-RU".equals(language.code())) return Result.MISMATCH;
