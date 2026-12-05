@@ -115,6 +115,9 @@ describe('Dialog language dictionaries', () => {
     ['es-ES', 'es', 'Hola'],
     ['pt-PT', 'pt', 'Olá'],
     ['pt-PT', 'pt-BR', 'Olá'],
+    ['de-DE', 'de', 'Hallo'],
+    ['de-DE', 'de-AT', 'Servus'],
+    ['de-DE', 'de-CH', 'Grüezi'],
     ['th-TH', 'th', 'สวัสดี'],
     ['ko-KR', 'ko', '안녕하세요'],
   ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
@@ -253,6 +256,83 @@ describe('Dialog language dictionaries', () => {
     const canonicalEdit = patchDialogReply(allThree, 'pt-PT', { responseText: 'Atualizado' });
     expect(canonicalEdit.translations).toEqual({
       'pt-PT': { responseText: 'Atualizado', missingEntityPrompt: 'Dispositivo?' },
+      fr: { responseText: 'fr-legacy' },
+    });
+  });
+
+  it('prefers de-DE over de over de-AT over de-CH on read and deletes all three legacy German aliases on patch', () => {
+    const deChOnly = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'de-CH': { responseText: 'Grüezi {{location}}', missingEntityPrompt: 'Welches Gerät?' },
+        'es-ES': { responseText: 'Hola' },
+      },
+    };
+    expect(dialogReply(deChOnly, 'de-DE')).toEqual({
+      responseText: 'Grüezi {{location}}',
+      missingEntityPrompt: 'Welches Gerät?',
+    });
+    const deChEdit = patchDialogReply(deChOnly, 'de-DE', { responseText: 'Hallo {{location}}' });
+    expect(deChEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'de-DE': { responseText: 'Hallo {{location}}', missingEntityPrompt: 'Welches Gerät?' },
+      'es-ES': { responseText: 'Hola' },
+    });
+
+    const atAndCh = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'de-AT': { responseText: 'Servus {{location}}', missingEntityPrompt: 'Gerät (AT)?' },
+        'de-CH': { responseText: 'Grüezi {{location}}', missingEntityPrompt: 'Gerät (CH)?' },
+      },
+    };
+    expect(dialogReply(atAndCh, 'de-DE')).toEqual({
+      responseText: 'Servus {{location}}',
+      missingEntityPrompt: 'Gerät (AT)?',
+    });
+    const atEdit = patchDialogReply(atAndCh, 'de-DE', { responseText: 'Guten Tag {{location}}' });
+    expect(atEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'de-DE': { responseText: 'Guten Tag {{location}}', missingEntityPrompt: 'Gerät (AT)?' },
+    });
+
+    const allLegacy = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        de: { responseText: 'Hallo {{location}}', missingEntityPrompt: 'Welches Gerät nutzen Sie?' },
+        'de-AT': { responseText: 'Servus {{location}}', missingEntityPrompt: 'Gerät (AT)?' },
+        'de-CH': { responseText: 'Grüezi {{location}}', missingEntityPrompt: 'Gerät (CH)?' },
+        es: { responseText: 'es-legacy' },
+      },
+    };
+    expect(dialogReply(allLegacy, 'de-DE')).toEqual({
+      responseText: 'Hallo {{location}}',
+      missingEntityPrompt: 'Welches Gerät nutzen Sie?',
+    });
+    const deEdit = patchDialogReply(allLegacy, 'de-DE', { responseText: 'Willkommen in {{location}}' });
+    expect(deEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'de-DE': { responseText: 'Willkommen in {{location}}', missingEntityPrompt: 'Welches Gerät nutzen Sie?' },
+      es: { responseText: 'es-legacy' },
+    });
+
+    const allFour = {
+      ...node,
+      translations: {
+        'de-DE': { responseText: 'Kanonisch', missingEntityPrompt: 'Gerät?' },
+        de: { responseText: 'de-legacy' },
+        'de-AT': { responseText: 'de-AT-legacy' },
+        'de-CH': { responseText: 'de-CH-legacy' },
+        fr: { responseText: 'fr-legacy' },
+      },
+    };
+    expect(dialogReply(allFour, 'de-DE')).toEqual({ responseText: 'Kanonisch', missingEntityPrompt: 'Gerät?' });
+    const canonicalEdit = patchDialogReply(allFour, 'de-DE', { responseText: 'Aktualisiert' });
+    expect(canonicalEdit.translations).toEqual({
+      'de-DE': { responseText: 'Aktualisiert', missingEntityPrompt: 'Gerät?' },
       fr: { responseText: 'fr-legacy' },
     });
   });

@@ -207,6 +207,12 @@
       }
       return 'A sessão de chat expirou. Reenvie a sua mensagem para iniciar uma nova sessão.';
     }
+    if (contentLanguage === 'de-DE') {
+      if (reconnectError instanceof Error && reconnectError.message && reconnectError.contentLanguage === 'de-DE') {
+        return `Die Chat-Sitzung ist abgelaufen. ${reconnectError.message}`;
+      }
+      return 'Die Chat-Sitzung ist abgelaufen. Bitte senden Sie Ihre Nachricht erneut, um eine neue Sitzung zu starten.';
+    }
     if (contentLanguage === 'fr-FR') {
       if (reconnectError instanceof Error && reconnectError.message && reconnectError.contentLanguage === 'fr-FR') {
         return `La session de chat a expiré. ${reconnectError.message}`;
@@ -238,6 +244,8 @@
         ? `Demasiadas solicitudes. Inténtalo de nuevo en ${seconds} segundo${seconds > 1 ? 's' : ''}.`
         : sessionLanguage === 'pt-PT'
         ? `Demasiados pedidos. Tente novamente dentro de ${seconds} segundo${seconds > 1 ? 's' : ''}.`
+        : sessionLanguage === 'de-DE'
+        ? `Zu viele Anfragen. Bitte versuchen Sie es in ${seconds} Sekunde${seconds > 1 ? 'n' : ''} erneut.`
         : sessionLanguage === 'fr-FR'
         ? `Trop de requêtes. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`
         : sessionLanguage === 'ru-RU' ? `Слишком много запросов. Повторите попытку через ${seconds} сек.`
@@ -252,6 +260,8 @@
         ? 'El chatbot aún no está publicado o no está disponible temporalmente.'
         : sessionLanguage === 'pt-PT'
         ? 'O chatbot ainda não foi publicado ou está temporariamente indisponível.'
+        : sessionLanguage === 'de-DE'
+        ? 'Der Chatbot ist noch nicht veröffentlicht oder vorübergehend nicht verfügbar.'
         : sessionLanguage === 'fr-FR'
         ? 'Le chatbot n’est pas encore publié ou est temporairement indisponible.'
         : sessionLanguage === 'ru-RU' ? 'Чат-бот ещё не опубликован или временно недоступен.'
@@ -369,6 +379,9 @@
         if (contentLanguage === 'pt-PT') {
           throw new Error(`Limite de envios atingido. Tente novamente dentro de ${seconds} segundo${seconds > 1 ? 's' : ''}.`);
         }
+        if (contentLanguage === 'de-DE') {
+          throw new Error(`Das Sendelimit wurde erreicht. Bitte versuchen Sie es in ${seconds} Sekunde${seconds > 1 ? 'n' : ''} erneut.`);
+        }
         if (contentLanguage === 'fr-FR') {
           throw new Error(`Limite d’envoi atteinte. Veuillez réessayer dans ${seconds} seconde${seconds > 1 ? 's' : ''}.`);
         }
@@ -395,6 +408,9 @@
         }
         if (contentLanguage === 'pt-PT') {
           throw new Error('Não foi possível enviar a mensagem. Tente novamente mais tarde.');
+        }
+        if (contentLanguage === 'de-DE') {
+          throw new Error('Die Nachricht konnte nicht gesendet werden. Bitte versuchen Sie es später erneut.');
         }
         if (contentLanguage === 'fr-FR') {
           throw new Error('Impossible d’envoyer le message. Veuillez réessayer plus tard.');
