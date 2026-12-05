@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const source = readFileSync(resolve('public/widget.js'), 'utf8');
 let mount: HTMLElement;
 let shadow: ShadowRoot;
-let input: HTMLInputElement;
+let input: HTMLTextAreaElement;
 let fetchMock: ReturnType<typeof vi.fn>;
 const submitted = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/messages'));
 const enter = (options: KeyboardEventInit = {}) => {
@@ -16,23 +16,26 @@ const enter = (options: KeyboardEventInit = {}) => {
 };
 
 beforeEach(async () => {
+  window.sessionStorage.clear();
   const script = document.createElement('script');
   script.dataset.botKey = 'ime-widget';
   script.dataset.apiBase = 'https://example.test';
+  script.dataset.lang = 'vi';
   vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script);
-  fetchMock = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(url.endsWith('/sessions')
+  fetchMock = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify(/\/sessions(\?|$)/.test(url)
     ? { sessionId: 'ime-session', accessToken: 'test-token' }
     : { result: { message: '收到' } }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   new Function(source)();
   mount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget"]')!;
   shadow = mount.shadowRoot!;
-  input = shadow.querySelector('input')!;
+  input = shadow.querySelector('textarea')!;
   shadow.querySelector<HTMLButtonElement>('.launcher')!.click();
   await vi.waitFor(() => expect(shadow.querySelector('.status')!.textContent).toBe('Sẵn sàng hỗ trợ'));
 });
 afterEach(() => {
   mount?.remove();
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -513,11 +516,11 @@ describe('standalone widget IME submission', () => {
     ['km-KH', 'WIDGET_RATE_LIMITED', '27', '27 វិនាទី'],
     ['ar-SA', 'WIDGET_RATE_LIMITED', '27', '27 ثانية'],
     ['vi', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
-    ['en', 'RAG_RATE_LIMITED', '27', '27 giây'],
-    ['zh-CN', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
-    ['ko-KR', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
-    ['ja-JP', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
-  ] as const)('displays expected 429 Retry-After message for %s (%s) while keeping fallback for non-FR/RU/TH locales', async (contentLanguage, code, retryAfter, expectedText) => {
+    ['en', 'RAG_RATE_LIMITED', '27', '27 seconds'],
+    ['zh-CN', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
+    ['ko-KR', 'WIDGET_RATE_LIMITED', '27', '27초'],
+    ['ja-JP', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
+  ] as const)('displays expected 429 Retry-After message for %s (%s)', async (contentLanguage, code, retryAfter, expectedText) => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code }), {
       status: 429,
       headers: { 'Content-Language': contentLanguage, 'Retry-After': retryAfter },
@@ -528,22 +531,28 @@ describe('standalone widget IME submission', () => {
     expect(input.value).toBe('Check 429 parity');
   });
 
-  it.each(['vi', 'en', 'zh-CN', 'ko-KR', 'ja-JP'] as const)('preserves existing !response.ok fallback in widget for %s', async (contentLanguage) => {
+  it.each([
+    ['vi', 'Không thể gửi tin nhắn.'],
+    ['en', 'Unable to send message. Please try again later.'],
+    ['zh-CN', '无法发送消息，请稍后再试。'],
+    ['ko-KR', '메시지를 전송할 수 없습니다. 잠시 후 다시 시도해 주세요.'],
+    ['ja-JP', 'メッセージを送信できませんでした。しばらくしてからもう一度お試しください。'],
+  ] as const)('displays localized !response.ok error in widget for %s', async (contentLanguage, expectedText) => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'LLM_REQUEST_FAILED' }), {
       status: 502,
       headers: { 'Content-Language': contentLanguage },
     }));
-    input.value = 'Check 502 fallback';
+    input.value = 'Check 502 error';
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
-    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('Không thể gửi tin nhắn.'));
-    expect(input.value).toBe('Check 502 fallback');
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe(expectedText));
+    expect(input.value).toBe('Check 502 error');
   });
 
   it('auto-reinitializes on HTTP 410 SESSION_EXPIRED without page reload and preserves draft on failure', async () => {
     let sessionSeq = 1;
     let firstMessage = true;
-    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/sessions')) {
+    fetchMock.mockImplementation(async (url: string, _init?: RequestInit) => {
+      if (/\/sessions(\?|$)/.test(url)) {
         sessionSeq += 1;
         return new Response(JSON.stringify({ sessionId: `session-${sessionSeq}`, accessToken: `token-${sessionSeq}` }), { status: 201 });
       }
@@ -563,7 +572,7 @@ describe('standalone widget IME submission', () => {
 
     // Now test 410 followed by failed session creation: draft must be preserved and no reload prompt shown.
     fetchMock.mockImplementation(async (url: string) => {
-      if (url.endsWith('/sessions')) {
+      if (/\/sessions(\?|$)/.test(url)) {
         return new Response(JSON.stringify({ code: 'SERVICE_UNAVAILABLE' }), { status: 503 });
       }
       return new Response(JSON.stringify({ code: 'SESSION_EXPIRED' }), { status: 410 });
