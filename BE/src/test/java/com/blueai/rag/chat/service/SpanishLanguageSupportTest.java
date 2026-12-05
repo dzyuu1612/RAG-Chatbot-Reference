@@ -426,6 +426,22 @@ class SpanishLanguageSupportTest {
         }
     }
 
+    @Test
+    void spanishSwitchToGermanRespectsGermanFeatureFlag() {
+        String deFlag = "blueai.chat.german-enabled";
+        String prevDe = System.getProperty(deFlag);
+        System.clearProperty(deFlag);
+        try {
+            assertThat(ReplyLanguagePolicy.resolve("Responde en alemán", new ReplyLanguagePolicy.State("es-ES", true), List.of()).code())
+                    .isEqualTo("es-ES");
+            System.setProperty(deFlag, "true");
+            assertThat(ReplyLanguagePolicy.resolve("Responde en alemán", new ReplyLanguagePolicy.State("es-ES", true), List.of()).code())
+                    .isEqualTo("de-DE");
+        } finally {
+            if (prevDe == null) System.clearProperty(deFlag); else System.setProperty(deFlag, prevDe);
+        }
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = SpanishLanguageSupportTest.class.getResourceAsStream(path)) {

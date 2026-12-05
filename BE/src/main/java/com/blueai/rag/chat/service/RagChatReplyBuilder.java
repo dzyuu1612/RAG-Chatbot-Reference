@@ -645,6 +645,7 @@ final class RagChatReplyBuilder {
             case "fr-FR" -> "conseil vente procédure de commande paiement compatibilité eSIM EID *#06#";
             case "es-ES" -> "compra pedido pago compatibilidad eSIM EID *#06#";
             case "pt-PT" -> "compra pedido pagamento compatibilidade eSIM EID *#06#";
+            case "de-DE" -> "Kauf Bestellung Zahlung Kompatibilität eSIM EID *#06#";
             case "th-TH" -> "ซื้อ eSIM สั่งซื้อ ชำระเงิน ตรวจสอบโทรศัพท์ที่รองรับ EID *#06#";
             case "ru-RU" -> "покупка eSIM оформление заказа оплата совместимость телефона EID *#06#";
             case "zh-CN" -> "购买下单流程 付款方式 eSIM 手机兼容性 EID *#06#";

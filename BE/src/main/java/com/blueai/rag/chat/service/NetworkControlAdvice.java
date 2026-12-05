@@ -21,7 +21,8 @@ final class NetworkControlAdvice {
             new Terms("数据漫游|數據漫遊", "(?:允许|允許)?(?:切换|切換)(?:蜂窝|蜂窩|移动|行動|流動)(?:数据|數據)|(?:蜂窝|蜂窩|移动|行動|流動)(?:数据|數據)(?:切换|切換)", "或者|或是|或", "开启|開啟|打开|打開|允许|允許|啟用|启用", "不是|不同|不能替代|不应|不應|不能互相替代|別的設定|不同的設定"),
             new Terms("데이터\\s*로밍", "(?:셀룰러|모바일)\\s*데이터\\s*전환", "또는|혹은", "켜|활성|허용", "다른|별개|않|아닙|마세요"),
             new Terms("itinerancia de datos|roaming de datos", "(?:permitir )?(?:el )?cambio de datos m[oó]viles", "\\bo\\b", "\\b(?:activar|activa|active|habilitar|habilita|habilite|permitir|permite|permita|encender|enciende)\\b", "\\bno\\b|diferente|distint[oa]|separad[oa]|no son intercambiables|no activar|no son lo mismo"),
-            new Terms("roaming de dados", "(?:permitir )?(?:a )?(?:altern[aâ]ncia|comuta[cç][aã]o|troca) de dados m[oó]veis", "\\bou\\b", "\\b(?:ativar|ativa|ative|habilitar|habilita|habilite|permitir|permite|permita|ligar|liga|ligue)\\b", "\\bn[aã]o\\b|diferente|distint[oa]|separad[oa]|n[aã]o s[aã]o intercambi[aá]veis|n[aã]o ativar|n[aã]o s[aã]o o mesmo"));
+            new Terms("roaming de dados", "(?:permitir )?(?:a )?(?:altern[aâ]ncia|comuta[cç][aã]o|troca) de dados m[oó]veis", "\\bou\\b", "\\b(?:ativar|ativa|ative|habilitar|habilita|habilite|permitir|permite|permita|ligar|liga|ligue)\\b", "\\bn[aã]o\\b|diferente|distint[oa]|separad[oa]|n[aã]o s[aã]o intercambi[aá]veis|n[aã]o ativar|n[aã]o s[aã]o o mesmo"),
+            new Terms("datenroaming", "(?:wechseln mobiler daten(?: erlauben)?|mobile daten(?: wechseln)?)", "\\boder\\b|\\bbeziehungsweise\\b|\\bbzw\\b", "\\b(?:aktivieren|aktiviere|einschalten|schalten|erlauben|erlaube|zulassen)\\b", "\\bnicht\\b|anders|unterschied|unterscheid|verschieden|getrennt|separat|eigenst[aä]ndig|andere einstellung|kein ersatz|nicht austauschbar"));
 
     static boolean conflatesControls(String text) {
         String value=Normalizer.normalize(text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)

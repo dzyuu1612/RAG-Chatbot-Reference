@@ -70,7 +70,7 @@ public final class PortugueseLanguage {
     );
 
     private static final String TARGET_LANGUAGES =
-            "(portugues|ingles|vietnamita|chines simplificado|chines tradicional|chines|coreano|japones|frances|russo|tailandes|espanhol|castelhano)";
+            "(portugues|ingles|vietnamita|chines simplificado|chines tradicional|chines|coreano|japones|frances|russo|tailandes|espanhol|castelhano|alemao)";
 
     private static final String PORTUGUESE_VERBS =
             "(?:(?:por favor )?(?:podes |podias |pode |poderia )?)?"
@@ -192,6 +192,7 @@ public final class PortugueseLanguage {
             case "russo" -> "ru-RU";
             case "tailandes" -> "th-TH";
             case "espanhol", "castelhano" -> "es-ES";
+            case "alemao" -> "de-DE";
             default -> null;
         };
     }
