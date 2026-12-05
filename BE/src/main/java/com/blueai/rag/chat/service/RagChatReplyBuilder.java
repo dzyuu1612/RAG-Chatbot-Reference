@@ -648,6 +648,10 @@ final class RagChatReplyBuilder {
             case "de-DE" -> "Kauf Bestellung Zahlung Kompatibilität eSIM EID *#06#";
             case "it-IT" -> "acquisto ordine pagamento compatibilità eSIM EID *#06#";
             case "th-TH" -> "ซื้อ eSIM สั่งซื้อ ชำระเงิน ตรวจสอบโทรศัพท์ที่รองรับ EID *#06#";
+            case "hi-IN" -> "eSIM खरीदना ऑर्डर भुगतान फ़ोन संगतता EID *#06#";
+            case "lo-LA" -> "ຊື້ eSIM ສັ່ງຊື້ ຊຳລະເງິນ ກວດສອບໂທລະສັບທີ່ຮອງຮັບ EID *#06#";
+            case "km-KH" -> "ទិញ eSIM កម្ម៉ង់ ទូទាត់ប្រាក់ ពិនិត្យភាពឆបគ្នាទូរសព្ទ EID *#06#";
+            case "ar-SA" -> "شراء eSIM الطلب الدفع التحقق من توافق الهاتف EID *#06#";
             case "ru-RU" -> "покупка eSIM оформление заказа оплата совместимость телефона EID *#06#";
             case "zh-CN" -> "购买下单流程 付款方式 eSIM 手机兼容性 EID *#06#";
             case "zh-TW" -> "購買下單流程 付款方式 eSIM 手機相容性 EID *#06#";

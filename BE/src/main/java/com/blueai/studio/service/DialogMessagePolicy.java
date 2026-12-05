@@ -11,7 +11,11 @@ final class DialogMessagePolicy {
                     + "|hola|buenos dias|buenas tardes|buenas noches|que tal|buenas"
                     + "|ola|oi|bom dia|boa tarde|boa noite|tudo bem"
                     + "|hallo|guten morgen|guten tag|guten abend|servus|gruss gott|gruess gott|gruezi|grueezi"
-                    + "|ciao|buongiorno|buonasera|salve");
+                    + "|ciao|buongiorno|buonasera|salve"
+                    + "|नमस्ते(?:\\s*जी)?|नमस्कार(?:\\s*जी)?|सुप्रभात|शुभ\\s*संध्या|प्रणाम(?:\\s*जी)?"
+                    + "|ສະບາຍດີ(?:\\s*(?:ຕອນເຊົ້າ|ຕອນສວາຍ|ຕອນແລງ|ທ່ານ))?(?:\\s*(?:ເຈົ້າ|ໂດຍ))?"
+                    + "|សួស(?:្ត|្ដ)ី(?:\\s*(?:ពេលព្រឹក|ពេលរសៀល|ពេលល្ងាច|លោកអ្នក))?(?:\\s*(?:បាទ|ចាស|ចា៎))?|ជម្រាបសួរ(?:\\s*លោកអ្នក)?(?:\\s*(?:បាទ|ចាស|ចា៎))?"
+                    + "|مرحبا(?:\\s+بكم)?|اهلا(?:\\s+بك|\\s+وسهلا)?|السلام\\s+عليكم(?:\\s+ورحمة\\s+الله)?|وعليكم\\s+السلام|صباح\\s+الخير|مساء\\s+الخير");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
                     + "|(?:^| )co .+ khong(?: |$)|(?:^| )duoc khong(?: |$)"
@@ -41,6 +45,10 @@ final class DialogMessagePolicy {
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(message)) return false;
         int words = normalized.isBlank() ? 0 : normalized.split(" ").length;
         long han = normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
@@ -66,8 +74,36 @@ final class DialogMessagePolicy {
                 && !isGreetingOnly(normalized)
                 && Pattern.compile("อย่างไร|ยังไง|ทำไม|เมื่อไหร่|เท่าไหร่|ติดตั้ง|เปิดใช้งาน|โรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ไม่มีเน็ต|เน็ตไม่ขึ้น|เชื่อมต่อไม่ได้|รองรับไหม|ขอคำแนะนำ")
                         .matcher(com.blueai.rag.chat.service.ThaiLanguage.text(message)).find();
+        boolean hasQuestionMark = message != null && (message.contains("?") || message.contains("？") || message.contains("؟"));
+        boolean hindiRequest = com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled()
+                && com.blueai.rag.chat.service.HindiLanguage.hasScript(message)
+                && !com.blueai.rag.chat.service.HindiLanguage.isOtherDevanagariLanguage(message)
+                && !isGreetingOnly(normalized)
+                && ((words >= 3 && hasQuestionMark)
+                || Pattern.compile("(?<![\\p{L}\\p{M}])(?:कैसे|क्यों|क्या|कहाँ|कहां|कब|कितना|कितने|कितनी|कौन|चाहिए|बताइए|बताएं|समझाइए|मदद|इंस्टॉल|ऐक्टिवेट|एक्टिवेट|रोमिंग|सिग्नल|नेटवर्क|इंटरनेट|रीफंड|रिफंड|कंपैटिबल|संगत|काम\\s+नहीं|नहीं\\s+चल)(?![\\p{L}\\p{M}])")
+                        .matcher(normalized).find());
+        boolean laoRequest = com.blueai.rag.chat.service.ReplyLanguages.laoEnabled()
+                && com.blueai.rag.chat.service.LaoLanguage.hasScript(message)
+                && !isGreetingOnly(normalized)
+                && (hasQuestionMark
+                || Pattern.compile("ແນວໃດ|ເປັນຫຍັງ|ເທົ່າໃດ|ເມື່ອໃດ|ຢູ່ໃສ|ຕິດຕັ້ງ|ເປີດໃຊ້|ໂຣມມິງ|ໃຊ້ບໍ່ໄດ້|ບໍ່ມີສັນຍານ|ບໍ່ມີເນັດ|ເຊື່ອມຕໍ່ບໍ່ໄດ້|ຮອງຮັບບໍ່|ຮອງຮັບບໍ|ແນະນຳ|ຂໍຄຳແນະນຳ|ຄືນເງິນ")
+                        .matcher(com.blueai.rag.chat.service.LaoLanguage.text(message)).find());
+        boolean khmerRequest = com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled()
+                && com.blueai.rag.chat.service.KhmerLanguage.hasScript(message)
+                && !isGreetingOnly(normalized)
+                && (hasQuestionMark
+                || Pattern.compile("ដូចម្តេច|ម៉េច|ហេតុអ្វី|ប៉ុន្មាន|ពេលណា|នៅឯណា|ដំឡើង|បើកដំណើរការ|រ៉ូមីង|ប្រើមិនបាន|គ្មានសេវា|គ្មានអ៊ីនធឺណិត|ភ្ជាប់មិនបាន|គាំទ្រទេ|ណែនាំ|សងប្រាក់")
+                        .matcher(com.blueai.rag.chat.service.KhmerLanguage.text(message)).find());
+        boolean arabicRequest = com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled()
+                && com.blueai.rag.chat.service.ArabicLanguage.hasScript(message)
+                && !com.blueai.rag.chat.service.ArabicLanguage.isOtherArabicScriptLanguage(message)
+                && !isGreetingOnly(normalized)
+                && ((words >= 3 && hasQuestionMark)
+                || Pattern.compile("(?<![\\p{L}\\p{M}])(?:كيف|لماذا|ما|ماذا|متى|اين|كم|هل|اريد|احتاج|ساعدني|مساعده|مساعدة|تثبيت|تفعيل|تجوال|لا\\s+يعمل|لا\\s+تعمل|بدون\\s+انترنت|لا\\s+يوجد\\s+انترنت|لا\\s+توجد\\s+اشاره|لا\\s+توجد\\s+اشارة|متوافق|استرداد|اقترح|انصحني)(?![\\p{L}\\p{M}])")
+                        .matcher(normalized).find());
         return chineseRequest || koreanRequest || japaneseRequest || russianRequest || thaiRequest
-                || (words >= 4 && (message.contains("?") || QUESTION_CUE.matcher(normalized).find()))
+                || hindiRequest || laoRequest || khmerRequest || arabicRequest
+                || (words >= 4 && (hasQuestionMark || QUESTION_CUE.matcher(normalized).find()))
                 || (words >= 4 && !hasRecognizedEntity && REQUEST_CUE.matcher(normalized).find());
     }
 }

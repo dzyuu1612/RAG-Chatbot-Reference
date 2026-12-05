@@ -78,12 +78,12 @@ public final class GermanLanguage {
     private static final String TARGET_LANGUAGES =
             "(deutsch|englisch|vietnamesisch|vereinfachtes chinesisch|traditionelles chinesisch|chinesisch"
                     + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch|italienisch"
-                    + "|russisch|thailandisch|thailaendisch)";
+                    + "|russisch|thailandisch|thailaendisch|hindi|laotisch|khmer|kambodschanisch|arabisch)";
 
     private static final String TARGET_LANGUAGES_WITH_THAI =
             "(deutsch|englisch|vietnamesisch|vereinfachtes chinesisch|traditionelles chinesisch|chinesisch"
                     + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch|italienisch"
-                    + "|russisch|thailandisch|thailaendisch|thai)";
+                    + "|russisch|thailandisch|thailaendisch|thai|hindi|laotisch|khmer|kambodschanisch|arabisch)";
 
     private static final String MODAL_PREFIX =
             "(?:(?:bitte )?(?:(?:kannst|konntest|koenntest|willst|mochtest|moechtest) du "
@@ -231,6 +231,10 @@ public final class GermanLanguage {
             case "italienisch" -> "it-IT";
             case "russisch" -> "ru-RU";
             case "thailandisch", "thailaendisch", "thai" -> "th-TH";
+            case "hindi" -> "hi-IN";
+            case "laotisch" -> "lo-LA";
+            case "khmer", "kambodschanisch" -> "km-KH";
+            case "arabisch" -> "ar-SA";
             default -> null;
         };
     }

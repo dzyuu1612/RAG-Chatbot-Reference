@@ -114,6 +114,51 @@ class CheckoutQuoteTextTest {
                 .contains("La tariffa US-1 costa 1 USD.");
         assertThat(CheckoutQuoteText.verified("Il pacchetto EU-7D-10G costa 12,50 euro.", eurFact, "12,5 EUR"))
                 .contains("Il pacchetto EU-7D-10G costa 12,5 EUR.");
+
+        var inrFact = fact("IN-1L", "100000", "INR");
+        assertThat(CheckoutQuoteText.verified("प्लान IN-1L की कीमत ₹ 1,00,000 है।", inrFact, "1,00,000 INR"))
+                .contains("प्लान IN-1L की कीमत 1,00,000 INR है।");
+        assertThat(CheckoutQuoteText.verified("Total: 1,00,000 रुपये", inrFact, "1,00,000 INR"))
+                .contains("Total: 1,00,000 INR");
+        var croreFact = fact("IN-1C", "12500000.50", "INR");
+        assertThat(CheckoutQuoteText.verified("Total: ₹1,25,00,000.50", croreFact, "1,25,00,000.50 INR"))
+                .contains("Total: 1,25,00,000.50 INR");
+
+        var lakFact = fact("LA-50K", "50000", "LAK");
+        assertThat(CheckoutQuoteText.verified("ລາຄາ ₭50.000 ຫຼື 50.000 ກີບ", lakFact, "50,000 LAK"))
+                .contains("ລາຄາ 50,000 LAK ຫຼື 50,000 LAK");
+
+        var khrFact = fact("KH-40K", "40000", "KHR");
+        assertThat(CheckoutQuoteText.verified("តម្លៃ ៛40,000 និង 40,000 រៀល", khrFact, "40,000 KHR"))
+                .contains("តម្លៃ 40,000 KHR និង 40,000 KHR");
+
+        var sarFact = fact("SA-50", "50", "SAR");
+        assertThat(CheckoutQuoteText.verified("السعر 50 ر.س و 50 ريال سعودي", sarFact, "50 SAR"))
+                .contains("السعر 50 SAR و 50 SAR");
+        assertThat(CheckoutQuoteText.verified("السعر 50 ر.س.", sarFact, "50 SAR"))
+                .contains("السعر 50 SAR.");
+        assertThat(CheckoutQuoteText.verified("السعر 50 درهم إماراتي", fact("AE-50", "50", "AED"), "50 AED"))
+                .contains("السعر 50 AED");
+        assertThat(CheckoutQuoteText.verified("السعر 50 د.إ", fact("AE-50", "50", "AED"), "50 AED"))
+                .contains("السعر 50 AED");
+        assertThat(CheckoutQuoteText.verified("السعر 50 ر.ق", fact("QA-50", "50", "QAR"), "50 QAR"))
+                .contains("السعر 50 QAR");
+        assertThat(CheckoutQuoteText.verified("السعر 50 ريال قطري", fact("QA-50", "50", "QAR"), "50 QAR"))
+                .contains("السعر 50 QAR");
+        assertThat(CheckoutQuoteText.verified("السعر 0.500 د.ك", fact("KW-5", "0.500", "KWD"), "0.500 KWD"))
+                .contains("السعر 0.500 KWD");
+        assertThat(CheckoutQuoteText.verified("السعر 1,250.500 د.ك", fact("KW-1250", "1250.500", "KWD"), "1,250.500 KWD"))
+                .contains("السعر 1,250.500 KWD");
+        assertThat(CheckoutQuoteText.verified("السعر 5 دينار كويتي", fact("KW-5D", "5", "KWD"), "5 KWD"))
+                .contains("السعر 5 KWD");
+        assertThat(CheckoutQuoteText.verified("السعر 500 ج.م", fact("EG-500", "500", "EGP"), "500 EGP"))
+                .contains("السعر 500 EGP");
+        assertThat(CheckoutQuoteText.verified("السعر 500 جنيه مصري", fact("EG-500", "500", "EGP"), "500 EGP"))
+                .contains("السعر 500 EGP");
+        assertThat(CheckoutQuoteText.verified("السعر 100 د.م", fact("MA-100", "100", "MAD"), "100 MAD"))
+                .contains("السعر 100 MAD");
+        assertThat(CheckoutQuoteText.verified("السعر 100 درهم مغربي", fact("MA-100", "100", "MAD"), "100 MAD"))
+                .contains("السعر 100 MAD");
     }
 
     @Test
@@ -130,6 +175,9 @@ class CheckoutQuoteTextTest {
         assertThat(CheckoutQuoteText.verified("Total: 25.50 Franken", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 25.50 franchi", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 99,00 CHF", fact("CH-50", "25.50", "CHF"), "25,5 CHF")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 1.00.000 INR", fact("IN-1L", "100000", "INR"), "1,00,000 INR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: ₹500", fact("SA-500", "500", "SAR"), "500 SAR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 50 ر.ق", fact("SA-50", "50", "SAR"), "50 SAR")).isEmpty();
     }
 
     @Test

@@ -94,11 +94,11 @@ public final class ItalianLanguage {
 
     private static final String TARGET_LANGUAGES =
             "(italiano|lingua italiana|inglese|vietnamita|cinese semplificato|cinese tradizionale|cinese"
-                    + "|coreano|giapponese|francese|spagnolo|castigliano|portoghese|tedesco|russo|tailandese|thailandese)";
+                    + "|coreano|giapponese|francese|spagnolo|castigliano|portoghese|tedesco|russo|tailandese|thailandese|hindi|lao|laotiano|khmer|cambogiano|arabo)";
 
     private static final String TARGET_LANGUAGES_WITH_THAI =
             "(italiano|lingua italiana|inglese|vietnamita|cinese semplificato|cinese tradizionale|cinese"
-                    + "|coreano|giapponese|francese|spagnolo|castigliano|portoghese|tedesco|russo|tailandese|thailandese|thai)";
+                    + "|coreano|giapponese|francese|spagnolo|castigliano|portoghese|tedesco|russo|tailandese|thailandese|thai|hindi|lao|laotiano|khmer|cambogiano|arabo)";
 
     private static final String ITALIAN_VERBS =
             "(?:(?:per favore |per cortesia )?(?:puoi |potresti |puo |potrebbe |potete |vuoi |vuole )?(?:(?:mi |ci )?)?)?"
@@ -243,6 +243,10 @@ public final class ItalianLanguage {
             case "tedesco" -> "de-DE";
             case "russo" -> "ru-RU";
             case "tailandese", "thailandese", "thai" -> "th-TH";
+            case "hindi" -> "hi-IN";
+            case "lao", "laotiano" -> "lo-LA";
+            case "khmer", "cambogiano" -> "km-KH";
+            case "arabo" -> "ar-SA";
             default -> null;
         };
     }

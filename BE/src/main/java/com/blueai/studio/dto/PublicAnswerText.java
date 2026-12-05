@@ -55,7 +55,7 @@ public final class PublicAnswerText {
                 .replaceAll("~~([^~\\n]+)~~", "$1")
                 .replaceAll("(?m)^(\\h*)[*+]\\h+", "$1- ")
                 .replace('\u00a0', ' ')
-                .replaceAll("[ \\t]+([,.;:!?])", "$1")
+                .replaceAll("[ \\t]+([,.;:!?،؛؟])", "$1")
                 .replaceAll("(?m)[ \\t]+$", "")
                 .replaceAll("\\n{3,}", "\n\n").strip();
     }
@@ -157,7 +157,7 @@ public final class PublicAnswerText {
         String value = stripSourceAppendix(text);
         if (!SOURCES.matcher(value).find()) return value;
         return SOURCES.matcher(value).replaceAll("")
-                .replaceAll("[ \\t]+([,.;:!?])", "$1")
+                .replaceAll("[ \\t]+([,.;:!?،؛؟])", "$1")
                 .replaceAll("(?m)[ \\t]+$", "").strip();
     }
 }

@@ -329,4 +329,62 @@ class GlobalExceptionHandlerTest {
             }
         }
     }
+
+    @Test
+    void emitsContentLanguageAndLocalizedErrorsForHindiLaoKhmerAndArabicWhenEnabled() {
+        String hiFlag = "blueai.chat.hindi-enabled";
+        String loFlag = "blueai.chat.lao-enabled";
+        String kmFlag = "blueai.chat.khmer-enabled";
+        String arFlag = "blueai.chat.arabic-enabled";
+        String prevHi = System.getProperty(hiFlag);
+        String prevLo = System.getProperty(loFlag);
+        String prevKm = System.getProperty(kmFlag);
+        String prevAr = System.getProperty(arFlag);
+        System.setProperty(hiFlag, "true");
+        System.setProperty(loFlag, "true");
+        System.setProperty(kmFlag, "true");
+        System.setProperty(arFlag, "true");
+        try {
+            record LocaleCase(String raw, String canonical, String expectedSnippet) {}
+            for (LocaleCase testCase : List.of(
+                    new LocaleCase("hi", "hi-IN", "तेज़ी से"),
+                    new LocaleCase("hi-IN", "hi-IN", "तेज़ी से"),
+                    new LocaleCase("lo", "lo-LA", "ສົ່ງຂໍ້ຄວາມ"),
+                    new LocaleCase("lo-LA", "lo-LA", "ສົ່ງຂໍ້ຄວາມ"),
+                    new LocaleCase("km", "km-KH", "ផ្ញើសារ"),
+                    new LocaleCase("km-KH", "km-KH", "ផ្ញើសារ"),
+                    new LocaleCase("ar", "ar-SA", "بسرعة"),
+                    new LocaleCase("ar-SA", "ar-SA", "بسرعة"),
+                    new LocaleCase("ar-AE", "ar-SA", "بسرعة"),
+                    new LocaleCase("ar-EG", "ar-SA", "بسرعة"),
+                    new LocaleCase("ar-001", "ar-SA", "بسرعة"))) {
+                var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+                request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, testCase.raw());
+                var response = handler.handleApiException(
+                        new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "original", 21L), request);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo(testCase.canonical());
+                assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("21");
+                assertThat(response.getBody().message()).contains(testCase.expectedSnippet()).doesNotContain("original");
+            }
+
+            System.setProperty(hiFlag, "false");
+            System.setProperty(loFlag, "false");
+            System.setProperty(kmFlag, "false");
+            System.setProperty(arFlag, "false");
+            for (String disabled : List.of("hi-IN", "lo-LA", "km-KH", "ar-SA")) {
+                var req = new MockHttpServletRequest("POST", "/api/rag/ask");
+                req.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, disabled);
+                var res = handler.handleApiException(
+                        new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "Quá nhiều yêu cầu.", 15L), req);
+                assertThat(res.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+                assertThat(res.getBody().message()).isEqualTo("Quá nhiều yêu cầu.");
+            }
+        } finally {
+            if (prevHi == null) System.clearProperty(hiFlag); else System.setProperty(hiFlag, prevHi);
+            if (prevLo == null) System.clearProperty(loFlag); else System.setProperty(loFlag, prevLo);
+            if (prevKm == null) System.clearProperty(kmFlag); else System.setProperty(kmFlag, prevKm);
+            if (prevAr == null) System.clearProperty(arFlag); else System.setProperty(arFlag, prevAr);
+        }
+    }
 }
