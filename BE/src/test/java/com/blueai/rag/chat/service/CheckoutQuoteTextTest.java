@@ -72,6 +72,12 @@ class CheckoutQuoteTextTest {
                 .contains("方案 HK-150 價格為 150 HKD。");
         assertThat(CheckoutQuoteText.verified("Total: 150 HKD", hkdFact, "150 HKD"))
                 .contains("Total: 150 HKD");
+
+        var mxnFact = fact("MX-450", "450", "MXN");
+        assertThat(CheckoutQuoteText.verified("El paquete MX-450 cuesta 450 MXN.", mxnFact, "450 MXN"))
+                .contains("El paquete MX-450 cuesta 450 MXN.");
+        assertThat(CheckoutQuoteText.verified("El plan US-7D cuesta 19.95 dólares.", usdFact, "19.95 USD"))
+                .contains("El plan US-7D cuesta 19.95 USD.");
     }
 
     @Test

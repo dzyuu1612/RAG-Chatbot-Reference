@@ -4,9 +4,12 @@ import java.util.Map;
 
 /** Registry shared by detection and output. Stored locale strings remain backward compatible. */
 public final class ReplyLanguages {
-    private static final Map<String, String> NAMES = Map.of(
-            "vi", "Vietnamese", "en", "English", "zh-CN", "Simplified Chinese", "zh-TW", "Traditional Chinese",
-            "ko-KR", "Korean", "ja-JP", "Japanese", "fr-FR", "French", "ru-RU", "Russian", "th-TH", "Thai");
+    private static final Map<String, String> NAMES = Map.ofEntries(
+            Map.entry("vi", "Vietnamese"), Map.entry("en", "English"),
+            Map.entry("zh-CN", "Simplified Chinese"), Map.entry("zh-TW", "Traditional Chinese"),
+            Map.entry("ko-KR", "Korean"), Map.entry("ja-JP", "Japanese"),
+            Map.entry("fr-FR", "French"), Map.entry("es-ES", "Spanish"),
+            Map.entry("ru-RU", "Russian"), Map.entry("th-TH", "Thai"));
     private ReplyLanguages() { }
 
     public static boolean chineseEnabled() {
@@ -18,12 +21,14 @@ public final class ReplyLanguages {
         if ("ko".equals(code)) code = "ko-KR";
         if ("ja".equals(code)) code = "ja-JP";
         if ("fr".equals(code)) code = "fr-FR";
+        if ("es".equals(code) || "es-419".equals(code) || "es-MX".equals(code)) code = "es-ES";
         if ("ru".equals(code)) code = "ru-RU";
         if ("th".equals(code)) code = "th-TH";
         if ("zh-HK".equals(code)) code = "zh-TW";
         if ("zh-TW".equals(code) && !traditionalChineseEnabled()) return "vi";
         if ("th-TH".equals(code) && !thaiEnabled()) return "vi";
         if ("ru-RU".equals(code) && !russianEnabled()) return "vi";
+        if ("es-ES".equals(code) && !spanishEnabled()) return "vi";
         if ("fr-FR".equals(code) && !frenchEnabled()) return "vi";
         if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
         if ("ko-KR".equals(code) && !koreanEnabled()) return "vi";
@@ -56,6 +61,11 @@ public final class ReplyLanguages {
     public static boolean frenchEnabled() {
         return !"false".equalsIgnoreCase(System.getProperty("blueai.chat.french-enabled",
                 System.getenv().getOrDefault("APP_CHAT_FRENCH_ENABLED", "true")));
+    }
+
+    public static boolean spanishEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.spanish-enabled",
+                System.getenv().getOrDefault("APP_CHAT_SPANISH_ENABLED", "false")));
     }
 
     public static boolean traditionalChineseEnabled() {
