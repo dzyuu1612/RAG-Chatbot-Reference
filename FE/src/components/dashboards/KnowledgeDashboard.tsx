@@ -1,11 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BookOpen, RefreshCw, Search, Trash2, UploadCloud } from 'lucide-react';
+import { BookOpen, RefreshCw, RotateCcw, Search, Trash2, UploadCloud } from 'lucide-react';
 import { blueAiApi, BlueAiApiError, type DocumentResponse } from '../../api/blueAiApi';
 import { useAppStore } from '../../store/useAppStore';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
+
+const RATE_LIMIT_FAILURE_MESSAGE = 'Vượt giới hạn tốc độ Gemini Embedding — vui lòng bấm Thử lại hoặc tách nhỏ tệp.';
+
+function formatFailureReason(failureReason: string): string {
+  return /rate limit/i.test(failureReason) ? RATE_LIMIT_FAILURE_MESSAGE : failureReason;
+}
 
 export const KnowledgeDashboard: React.FC = () => {
   const { showToast } = useAppStore();
@@ -15,18 +21,20 @@ export const KnowledgeDashboard: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<DocumentResponse | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const deletingRequest = useRef(false);
+  const retryingRequest = useRef(false);
   const listRequest = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const loadDocuments = useCallback(async () => {
+  const loadDocuments = useCallback(async (silent = false) => {
     const request = ++listRequest.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await blueAiApi.listDocuments();
       if (request === listRequest.current) setDocuments(result);
     } catch (error) {
-      if (request === listRequest.current) {
+      if (request === listRequest.current && !silent) {
         showToast(error instanceof Error ? error.message : 'Không thể tải danh sách tài liệu.', 'warning');
       }
     } finally {
@@ -38,6 +46,18 @@ export const KnowledgeDashboard: React.FC = () => {
     void loadDocuments();
     return () => { listRequest.current++; };
   }, [loadDocuments]);
+
+  const hasActiveDocuments = documents.some(
+    document => document.status === 'PENDING_CHUNKING' || document.status === 'PROCESSING',
+  );
+
+  useEffect(() => {
+    if (!hasActiveDocuments || deleting) return;
+    const intervalId = setInterval(() => {
+      void loadDocuments(true);
+    }, 5000);
+    return () => clearInterval(intervalId);
+  }, [hasActiveDocuments, deleting, loadDocuments]);
 
   const deleteDocument = async () => {
     if (!deleteTarget || deletingRequest.current) return;
@@ -62,6 +82,22 @@ export const KnowledgeDashboard: React.FC = () => {
     } finally {
       deletingRequest.current = false;
       setDeleting(false);
+    }
+  };
+
+  const retryDocument = async (document: DocumentResponse) => {
+    if (retryingRequest.current || deletingRequest.current) return;
+    retryingRequest.current = true;
+    setRetryingId(document.id);
+    try {
+      await blueAiApi.retryDocument(document.id);
+      showToast('Đã đưa tài liệu vào hàng đợi xử lý lại.', 'success');
+      await loadDocuments(true);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Không thể thử lại tài liệu. Vui lòng thử lại.', 'warning');
+    } finally {
+      retryingRequest.current = false;
+      setRetryingId(null);
     }
   };
 
@@ -119,14 +155,31 @@ export const KnowledgeDashboard: React.FC = () => {
                   <td className="p-4">{document.contentType}</td>
                   <td className="p-4">{(document.sizeBytes / 1024).toFixed(1)} KB</td>
                   <td className="p-4">{document.producedChunkCount ?? '—'}</td>
-                  <td className="p-4"><Badge variant={document.status === 'READY' ? 'confirmed' : document.status === 'FAILED' ? 'danger' : 'inferred'} size="sm">{document.status}</Badge></td>
                   <td className="p-4">
-                    <Button variant="outline" size="sm" disabled={loading || deleting}
-                      aria-label={`Xóa tài liệu ${document.originalFilename}`}
-                      className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
-                      onClick={() => { setDeleteError(''); setDeleteTarget(document); }}>
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />Xóa
-                    </Button>
+                    <Badge variant={document.status === 'READY' ? 'confirmed' : document.status === 'FAILED' ? 'danger' : 'inferred'} size="sm">{document.status}</Badge>
+                    {document.status === 'FAILED' && document.failureReason && (
+                      <p className="text-xs text-rose-600 dark:text-rose-400 mt-1 max-w-xs" title={document.failureReason}>
+                        {formatFailureReason(document.failureReason)}
+                      </p>
+                    )}
+                  </td>
+                  <td className="p-4">
+                    <div className="flex items-center gap-2">
+                      {document.status === 'FAILED' && (
+                        <Button variant="outline" size="sm" loading={retryingId === document.id}
+                          disabled={loading || deleting || retryingId !== null}
+                          aria-label={`Thử lại tài liệu ${document.originalFilename}`}
+                          onClick={() => void retryDocument(document)}>
+                          <RotateCcw className="h-4 w-4" aria-hidden="true" />Thử lại
+                        </Button>
+                      )}
+                      <Button variant="outline" size="sm" disabled={loading || deleting || retryingId === document.id}
+                        aria-label={`Xóa tài liệu ${document.originalFilename}`}
+                        className="text-rose-600 hover:text-rose-700 dark:text-rose-400"
+                        onClick={() => { setDeleteError(''); setDeleteTarget(document); }}>
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />Xóa
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
