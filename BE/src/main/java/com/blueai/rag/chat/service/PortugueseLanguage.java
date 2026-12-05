@@ -24,7 +24,7 @@ public final class PortugueseLanguage {
             "duracao", "validade", "restante", "partilhar", "compartilhar", "recarregar",
             "nao", "sao", "voce", "voces", "com", "sem", "tambem", "entao",
             "um", "uma", "uns", "umas", "meu", "minha", "seu", "sua", "nosso", "nossa",
-            "estou", "estamos", "tudo", "bem", "aqui", "isso", "este", "esta", "sim", "correto", "certo",
+            "estou", "estamos", "tudo", "bem", "aqui", "isso", "sim", "correto", "certo",
             "vietna", "vietname", "japao", "coreia", "tailandia", "alemanha", "franca", "espanha", "suica"
     );
 

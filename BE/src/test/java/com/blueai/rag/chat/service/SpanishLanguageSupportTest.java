@@ -411,6 +411,10 @@ class SpanishLanguageSupportTest {
             assertThat(SpanishLanguage.countDistinctCues(java.util.Set.of("dias", "para", "viajar", "comprar", "funciona"))).isZero();
             assertThat(OutputLanguageAssessment.assess("Por favor, abre Ajustes.", es(), List.of()))
                     .isEqualTo(OutputLanguageAssessment.Result.MATCH);
+            assertThat(OutputLanguageAssessment.assess(
+                    "Ha llegado al final de esta lista. Indique un destino, una duración o un presupuesto para filtrar.",
+                    es(), List.of()))
+                    .isEqualTo(OutputLanguageAssessment.Result.MATCH);
             assertThat(OutputLanguageAssessment.assess("Por favor, abra as Definições.", new ReplyLanguagePolicy.State("pt-PT", false), List.of()))
                     .isEqualTo(OutputLanguageAssessment.Result.MATCH);
             assertThat(ReplyLanguagePolicy.detect("Quero comprar um plano barato para viajar")).isEqualTo("pt-PT");

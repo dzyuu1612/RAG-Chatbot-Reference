@@ -247,9 +247,18 @@ class PortugueseLanguageSupportTest {
                     "Quiero comprar una tarifa barata para viajar",
                     "¿Cómo puedo instalar mi eSIM en iPhone?",
                     "Necesito cobertura para viajar dos semanas",
-                    "¿Cuánto cuesta un paquete de datos para Japón?")) {
+                    "¿Cuánto cuesta un paquete de datos para Japón?",
+                    "Ha llegado al final de esta lista. Indique un destino, una duración o un presupuesto para filtrar.")) {
                 assertThat(ReplyLanguagePolicy.detect(esText)).as("ES: %s", esText).isEqualTo("es-ES");
             }
+            assertThat(OutputLanguageAssessment.assess(
+                    "Ha llegado al final de esta lista. Indique un destino, una duración o un presupuesto para filtrar.",
+                    new ReplyLanguagePolicy.State("es-ES", false), List.of()))
+                    .isEqualTo(OutputLanguageAssessment.Result.MATCH);
+            assertThat(OutputLanguageAssessment.assess(
+                    "Ha llegado al final de esta lista. Indique un destino, una duración o un presupuesto para filtrar.",
+                    pt(), List.of()))
+                    .isEqualTo(OutputLanguageAssessment.Result.MISMATCH);
         } finally {
             if (prevEs == null) System.clearProperty(esFlag); else System.setProperty(esFlag, prevEs);
         }

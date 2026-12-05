@@ -136,6 +136,21 @@ public final class OutputLanguageAssessment {
                     detected = (portugueseTarget || spanishTarget || frenchTarget)
                             ? LocalLanguageDetector.detectLatinUnfiltered(sample)
                             : LocalLanguageDetector.detectLatin(sample);
+                    if ((spanishTarget && "pt-PT".equals(detected)) || (portugueseTarget && "es-ES".equals(detected))) {
+                        Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
+                        long esDistinct = SpanishLanguage.countDistinctCues(tokens);
+                        long ptCues = PortugueseLanguage.countCues(tokens);
+                        boolean esOrtho = SpanishLanguage.hasOrthographicCue(sample);
+                        boolean ptOrtho = PortugueseLanguage.hasPortugueseOrthographicCue(sample);
+                        if (spanishTarget && (esOrtho && !ptOrtho || (!ptOrtho && esDistinct > ptCues))) {
+                            detected = "es-ES";
+                        } else if (portugueseTarget && (ptOrtho && !esOrtho || (!esOrtho && ptCues > esDistinct))) {
+                            detected = "pt-PT";
+                        } else if (esDistinct == 0 && ptCues == 0 && !esOrtho && !ptOrtho) {
+                            String confirmed = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
+                            if (confirmed != null) detected = confirmed;
+                        }
+                    }
                     if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
                             || (!frenchTarget && !spanishTarget && !portugueseTarget && isUncapitalizedPhrase(sample)))) {
                         detected = LocalLanguageDetector.detect(sample);
@@ -154,12 +169,17 @@ public final class OutputLanguageAssessment {
                             && !VIETNAMESE_PROSE.matcher(normalized).find()
                             && !FRENCH_PROSE.matcher(normalized).find()) {
                         Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
-                        long esDistinct = SpanishLanguage.countDistinctCues(tokens);
-                        long ptCues = PortugueseLanguage.countCues(tokens);
-                        if (portugueseTarget && ptCues > 0 && esDistinct == 0 && !SpanishLanguage.hasOrthographicCue(sample)) {
-                            detected = "pt-PT";
-                        } else if (spanishTarget && esDistinct > 0 && ptCues == 0 && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
-                            detected = "es-ES";
+                        long esScore = LocalLanguageDetector.iberianSpanishScore(sample, tokens);
+                        long ptScore = LocalLanguageDetector.iberianPortugueseScore(sample, tokens);
+                        boolean iberianOrTargetProse = LocalLanguageDetector.hasIberianCandidate(sample)
+                                || (spanishTarget && SPANISH_PROSE.matcher(normalized).find())
+                                || (portugueseTarget && PORTUGUESE_PROSE.matcher(normalized).find());
+                        if (iberianOrTargetProse) {
+                            if (portugueseTarget && ptScore > esScore && !SpanishLanguage.hasOrthographicCue(sample)) {
+                                detected = "pt-PT";
+                            } else if (spanishTarget && esScore > ptScore && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
+                                detected = "es-ES";
+                            }
                         }
                     }
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
