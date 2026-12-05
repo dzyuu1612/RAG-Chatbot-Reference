@@ -14,14 +14,31 @@ final class LocalLanguageDetector {
                 .withMinimumRelativeDistance(0.15).build();
     }
 
-    private static final class FrenchHolder {
+    private static final class LatinHolder {
         private static final LanguageDetector DETECTOR = LanguageDetectorBuilder.fromLanguages(
-                Language.FRENCH, Language.VIETNAMESE, Language.ENGLISH).withMinimumRelativeDistance(0.2).build();
+                Language.VIETNAMESE, Language.ENGLISH, Language.FRENCH, Language.SPANISH)
+                .withMinimumRelativeDistance(0.18).build();
+    }
+
+    static String detectLatin(String text) {
+        if (text == null || text.isBlank()) return null;
+        String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
+        Language language = LatinHolder.DETECTOR.detectLanguageOf(sample);
+        return switch (language) {
+            case VIETNAMESE -> "vi";
+            case ENGLISH -> "en";
+            case FRENCH -> ReplyLanguages.frenchEnabled() ? "fr-FR" : null;
+            case SPANISH -> ReplyLanguages.spanishEnabled() ? "es-ES" : null;
+            default -> null;
+        };
     }
 
     static boolean isFrench(String text) {
-        String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
-        return FrenchHolder.DETECTOR.detectLanguageOf(sample) == Language.FRENCH;
+        return ReplyLanguages.frenchEnabled() && "fr-FR".equals(detectLatin(text));
+    }
+
+    static boolean isSpanish(String text) {
+        return ReplyLanguages.spanishEnabled() && "es-ES".equals(detectLatin(text));
     }
 
     static String detect(String text) {

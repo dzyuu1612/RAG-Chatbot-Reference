@@ -35,6 +35,16 @@ public final class OutputLanguageAssessment {
             "go", "mo", "to", "jour", "jours", "heure", "heures", "semaine", "semaines", "mois");
     private static final Pattern FRENCH_PROSE = Pattern.compile(
             "\\b(?:veuillez|activez|ouvrez|selectionnez|verifiez|scannez|contactez|choisissez|indiquez|precisez|pouvez|souhaitez|forfait|donnees|votre|notre|vous)\\b");
+    private static final Set<String> SHORT_SPANISH = Set.of(
+            "hola", "gracias", "muchas gracias", "por favor", "lo siento",
+            "buenos dias", "buenas tardes", "buenas noches", "de acuerdo");
+    private static final Set<String> SPANISH_SHORT_TOKENS = Set.of(
+            "si", "no", "vale", "a", "al", "de", "del", "en", "el", "la", "las", "lo", "los",
+            "un", "una", "unos", "unas", "y", "o", "u", "por", "para", "con", "sin",
+            "su", "sus", "mi", "mis", "tu", "tus", "dia", "dias", "hora", "horas",
+            "semana", "semanas", "mes", "meses", "giga", "gigas", "mega", "megas");
+    private static final Pattern SPANISH_PROSE = Pattern.compile(
+            "\\b(?:por favor|activa|activar|abra|abre|seleccione|selecciona|verifique|verifica|compruebe|comprueba|escanee|escanea|contacte|contacta|elija|elige|indique|indica|necesita|necesito|puede|puedes|paquete|datos|ajustes|configuracion|itinerancia|nuestro|nuestra|usted|ustedes|desactiva|desactivar|anade|anada|anadir|reinicie|reinicia|reiniciar|conecte|conecta|conectar|ingrese|ingresa|ingresar|moviles|linea|avion|senal)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
             "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消",
             "確認", "取消", "不客氣", "了解", "早安", "晚安");
@@ -58,6 +68,7 @@ public final class OutputLanguageAssessment {
         if (kana && !"ja-JP".equals(language.code())) return Result.MISMATCH;
 
         boolean frenchTarget = "fr-FR".equals(language.code());
+        boolean spanishTarget = "es-ES".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
         boolean russianTarget = "ru-RU".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
@@ -96,10 +107,18 @@ public final class OutputLanguageAssessment {
                     detected = "vi";
                 } else if (SHORT_FRENCH.contains(normalized) || (frenchTarget && FRENCH_SHORT_TOKENS.contains(normalized))) {
                     detected = "fr-FR";
-                } else if ((frenchTarget || FRENCH_PROSE.matcher(normalized).find()) && LocalLanguageDetector.isFrench(sample)) {
-                    detected = "fr-FR";
+                } else if (SHORT_SPANISH.contains(normalized) || (spanishTarget && SPANISH_SHORT_TOKENS.contains(normalized))) {
+                    detected = "es-ES";
+                } else if (spanishTarget || frenchTarget || FRENCH_PROSE.matcher(normalized).find() || SPANISH_PROSE.matcher(normalized).find()) {
+                    detected = LocalLanguageDetector.detectLatin(sample);
+                    if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find())) {
+                        detected = LocalLanguageDetector.detect(sample);
+                    }
+                    if (detected == null && spanishTarget && SpanishLanguage.hasOrthographicCue(sample)) {
+                        detected = "es-ES";
+                    }
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                        || !frenchTarget && isUncapitalizedPhrase(sample)) {
+                        || !frenchTarget && !spanishTarget && isUncapitalizedPhrase(sample)) {
                     detected = LocalLanguageDetector.detect(sample);
                 } else {
                     detected = null;

@@ -100,7 +100,7 @@ class GlobalExceptionHandlerTest {
         var exception = new ApiException(HttpStatus.TOO_MANY_REQUESTS, "AI_TOKEN_QUOTA_EXHAUSTED", "Đã hết hạn mức AI.", 73L);
         var request = new MockHttpServletRequest();
         assertThat(handler.handleApiException(exception, request).getBody().message()).isEqualTo(exception.getMessage());
-        for (Object language : List.of("vi", "es", 123)) {
+        for (Object language : List.of("vi", "de", 123)) {
             request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, language);
             assertThat(handler.handleApiException(exception, request).getBody().message()).isEqualTo(exception.getMessage());
         }
@@ -194,6 +194,34 @@ class GlobalExceptionHandlerTest {
             assertThat(disabledRes.getBody().message()).isEqualTo("Quá nhiều yêu cầu.");
         } finally {
             if (prevTw == null) System.clearProperty(twFlag); else System.setProperty(twFlag, prevTw);
+        }
+    }
+
+    @Test
+    void emitsContentLanguageAndLocalizedErrorsForSpanishWhenEnabled() {
+        String esFlag = "blueai.chat.spanish-enabled";
+        String prevEs = System.getProperty(esFlag);
+        System.setProperty(esFlag, "true");
+        try {
+            for (String raw : List.of("es", "es-419", "es-MX", "es-ES")) {
+                var request = new MockHttpServletRequest("POST", "/api/rag/ask");
+                request.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, raw);
+                var response = handler.handleApiException(
+                        new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "original", 21L), request);
+                assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo("es-ES");
+                assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("21");
+                assertThat(response.getBody().message()).contains("demasiado rápido").doesNotContain("original");
+            }
+            System.setProperty(esFlag, "false");
+            var disabledReq = new MockHttpServletRequest("POST", "/api/rag/ask");
+            disabledReq.setAttribute(BilingualReplyService.LANGUAGE_ATTRIBUTE, "es-ES");
+            var disabledRes = handler.handleApiException(
+                    new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RAG_RATE_LIMITED", "Quá nhiều yêu cầu.", 15L), disabledReq);
+            assertThat(disabledRes.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+            assertThat(disabledRes.getBody().message()).isEqualTo("Quá nhiều yêu cầu.");
+        } finally {
+            if (prevEs == null) System.clearProperty(esFlag); else System.setProperty(esFlag, prevEs);
         }
     }
 
