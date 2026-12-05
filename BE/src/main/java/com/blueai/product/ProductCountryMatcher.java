@@ -36,7 +36,7 @@ final class ProductCountryMatcher {
     private static final Pattern US_VIETNAMESE = Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})");
     private static final Pattern ISO_TWO_LETTER = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])");
     private static final Pattern NEGATIVE_CLAUSE_SPLIT = Pattern.compile(
-            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement|pero|sino|solo|solamente|unicamente|mas|apenas|somente|aber|sondern|nur|soltanto)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到|只要去");
+            "[,;.!?،؛؟।॥។៕，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement|pero|sino|solo|solamente|unicamente|mas|apenas|somente|aber|sondern|nur|soltanto)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<![\\p{L}\\p{M}])(?:लेकिन|पर|मगर|सिर्फ\u093C?|केवल|لكن|ولكن|بل|فقط)(?![\\p{L}\\p{M}])|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|ແຕ່|ພຽງແຕ່|ប៉ុន្តែ|តែប៉ុណ្ណោះ|而是|但是|只去|只到|只要去");
     private static final Pattern NEGATIVE_PREFIX = Pattern.compile(
             "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non(?!\\s+(?:solo|soltanto))|sans|sauf|hors|excepte|sin|excepto|exceto|salvo|excluyendo|excluindo|excluida|excluido|sem|nicht(?!\\s+nur)|ohne|ausser|statt|anstatt|ausgenommen|senza|tranne|eccetto|esclus[oaie])\\b"
                     + "|instead of|rather than|au lieu (?:de|du|des|d['’])|en (?:lugar|vez) de|em vez d[eao]s?|no lugar d[eao]s?|invece\\s+di|al\\s+posto\\s+di|thay vi|不去|不去往|不要去|不是|而不是|除了|不包括|不含"
@@ -50,6 +50,16 @@ final class ProductCountryMatcher {
             "^\\s*(?:에는|에서는|은|는|이|가|을|를|에|으로|로)?\\s*(?:말고|제외|아니라|아니고|빼고|대신|안\\s*(?:가|갈)|가지\\s*않)");
     private static final Pattern NEGATIVE_JAPANESE_SUFFIX = Pattern.compile(
             "^\\s*(?:には|へは|に|へ|は)?\\s*(?:行かない|行きません|ではなく|じゃなく|ではない|ではありません|以外|を除)");
+    private static final Pattern NEGATIVE_HINDI_PREFIX = Pattern.compile(
+            "(?<![\\p{L}\\p{M}])(?:बिना|के\\s+बजाय|के\\s+अलावा|नहीं\\s+जाना)(?:\\s+(?:के|को))?\\s*$");
+    private static final Pattern NEGATIVE_HINDI_SUFFIX = Pattern.compile(
+            "^\\s*(?:के\\s+(?:बजाय|अलावा)|छोड\u093Cकर|सिवाय|नहीं(?:\\s+जा\\s+रहा|\\s+जाना)?)(?![\\p{L}\\p{M}\\p{N}])");
+    private static final Pattern NEGATIVE_LAO_PREFIX = Pattern.compile(
+            "(?:ບໍ່ໄດ້ໄປ|ບໍ່ເອົາ|ບໍ່ແມ່ນ|ບໍ່ລວມ|ບໍ່ໄປ|ຍົກເວັ້ນ)\\s*$");
+    private static final Pattern NEGATIVE_KHMER_PREFIX = Pattern.compile(
+            "(?:មិនបានទៅ|មិនយក|មិនមែន|មិនរួមបញ្ចូល|មិនទៅ|លើកលែងតែ)\\s*$");
+    private static final Pattern NEGATIVE_ARABIC_PREFIX = Pattern.compile(
+            "(?<![\\p{L}\\p{M}])(?:لا\\s+اريد|ليس\\s+الي|ليست\\s+الي|عدا|ما\\s+عدا|باستثناء|بدون|غير|دون)\\s*(?:[وفبلك])?\\s*$");
 
     private ProductCountryMatcher() {
     }
@@ -65,13 +75,19 @@ final class ProductCountryMatcher {
     static CountryInput countryInput(String text, boolean shorthandAllowed, boolean countrySlot) {
         String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
         String base = Normalizer.normalize(
-                RussianSalesInput.destination(JapaneseSalesInput.destinationText(
-                        ThaiSalesInput.destinations(TraditionalChineseSalesInput.destinationText(
-                                ItalianSalesInput.maskLanguageMentions(
-                                        GermanSalesInput.maskLanguageMentions(
-                                                PortugueseSalesInput.maskLanguageMentions(
-                                                        SpanishSalesInput.maskLanguageMentions(nfkc)))))))),
-                Normalizer.Form.NFC);
+                ArabicSalesInput.maskLanguageMentions(
+                        KhmerSalesInput.maskLanguageMentions(
+                                LaoSalesInput.maskLanguageMentions(
+                                        HindiSalesInput.maskLanguageMentions(
+                                                RussianSalesInput.destination(JapaneseSalesInput.destinationText(
+                                                        ThaiSalesInput.destinations(TraditionalChineseSalesInput.destinationText(
+                                                                ItalianSalesInput.maskLanguageMentions(
+                                                                        GermanSalesInput.maskLanguageMentions(
+                                                                                PortugueseSalesInput.maskLanguageMentions(
+                                                                                        SpanishSalesInput.maskLanguageMentions(nfkc)))))))))))),
+                Normalizer.Form.NFC)
+                .replace("\u0e4d\u0e32", "ำ")
+                .replace("\u0ecd\u0eb2", "\u0eb3");
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
         List<Integer> endMap = new ArrayList<>(base.length() + 8);
@@ -104,12 +120,31 @@ final class ProductCountryMatcher {
             Character.UnicodeScript script = Character.UnicodeScript.of(name.codePointAt(0));
             boolean cyrillic = script == Character.UnicodeScript.CYRILLIC;
             boolean thai = script == Character.UnicodeScript.THAI;
+            boolean devanagari = script == Character.UnicodeScript.DEVANAGARI;
+            boolean lao = script == Character.UnicodeScript.LAO;
+            boolean khmer = script == Character.UnicodeScript.KHMER;
+            boolean arabic = script == Character.UnicodeScript.ARABIC;
             if (cyrillic && !com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()) return;
             if (thai && !com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()) return;
-            String left = cyrillic ? "(?<!\\p{L})" : thai ? "(?<!ภาษา)" : name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
-            String right = cyrillic ? "(?!\\p{L})" : name.codePointBefore(name.length()) < 128 ? "(?![a-z])" : "";
+            if (devanagari && !com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled()) return;
+            if (lao && !com.blueai.rag.chat.service.ReplyLanguages.laoEnabled()) return;
+            if (khmer && !com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled()) return;
+            if (arabic && !com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled()) return;
+            String left = cyrillic ? "(?<!\\p{L})"
+                    : thai ? "(?<!ภาษา)"
+                    : devanagari ? "(?<![\\p{L}\\p{M}])"
+                    : lao ? "(?<!ພາສາ)"
+                    : khmer ? "(?<!ភាសា)"
+                    : arabic ? "(?:^|(?<=[^\\p{L}\\p{M}]|[وفبلك]))"
+                    : name.codePointAt(0) < 128 ? "(?<![a-z])" : "";
+            String right = cyrillic ? "(?!\\p{L})"
+                    : (devanagari || arabic) ? "(?![\\p{L}\\p{M}])"
+                    : name.codePointBefore(name.length()) < 128 ? "(?![a-z])" : "";
             var matcher = Pattern.compile(left + Pattern.quote(name) + right).matcher(folded);
             while (matcher.find()) {
+                if (isGuardedNonLatinPlace(folded, matcher.start(), matcher.end(), name, devanagari, lao, khmer, arabic)) {
+                    continue;
+                }
                 matches.add(new CountryMatch(startMap.get(matcher.start()), endMap.get(matcher.end() - 1), code));
             }
         });
@@ -143,10 +178,16 @@ final class ProductCountryMatcher {
                 String clause = clauses.length == 0 ? "" : clauses[clauses.length - 1];
                 boolean negative = NEGATIVE_PREFIX.matcher(clause).find()
                         || (!VIETNAMESE_NAO_GUARD.matcher(rawClause).find() && NEGATIVE_PORTUGUESE_NAO.matcher(clause).find())
-                        || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find();
-                String after = ProductCatalogService.normalize(base.substring(Math.min(match.end(), base.length())));
+                        || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find()
+                        || HindiSalesInput.enabled(rawClause) && NEGATIVE_HINDI_PREFIX.matcher(rawClause).find()
+                        || LaoSalesInput.enabled(clause) && NEGATIVE_LAO_PREFIX.matcher(clause).find()
+                        || KhmerSalesInput.enabled(clause) && NEGATIVE_KHMER_PREFIX.matcher(clause).find()
+                        || ArabicSalesInput.enabled(clause) && NEGATIVE_ARABIC_PREFIX.matcher(clause).find();
+                String afterRaw = base.substring(Math.min(match.end(), base.length()));
+                String after = ProductCatalogService.normalize(afterRaw);
                 negative |= NEGATIVE_KOREAN_SUFFIX.matcher(after).find();
                 negative |= NEGATIVE_JAPANESE_SUFFIX.matcher(after).find();
+                negative |= HindiSalesInput.enabled(afterRaw) && NEGATIVE_HINDI_SUFFIX.matcher(afterRaw).find();
                 if (negative) excluded.add(match.code());
                 else result.add(match.code());
             }
@@ -186,8 +227,48 @@ final class ProductCountryMatcher {
     }
 
     private static boolean hasIsoCountryContext(String beforeNorm, int start, int end, List<CountryMatch> matches) {
-        return beforeNorm.matches("(?s).*(?:country|destination|pais|destino|land|reiseziel|paese|destinazione|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|viaj(?:o|ar|ando)?\\s+(?:a|para)|voy\\s+a|vou\\s+(?:a|ao|para)|ir\\s+(?:a|ao|para)|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|viagem\\s+(?:a|ao|para)|urlaub\\s+in|reise\\s+(?:nach|in)|viaggio\\s+(?:in|a)|vado\\s+(?:in|a)|andare\\s+(?:in|a)|esim\\s+(?:for|in|para|en|em|fur|fuer|per)|\\b(?:di|den|sang|toi|tai|o|for|in|para|en|em|no|na|ao|hacia|nach|fur|fuer|per))\\s*(?:(?:o|a|os|as|die|der|das|il|lo|la|i|gli|le|l['’])\\s+)?[:\\-]?\\s*$")
+        return beforeNorm.matches("(?s).*(?:country|destination|pais|destino|land|reiseziel|paese|destinazione|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|viaj(?:o|ar|ando)?\\s+(?:a|para)|voy\\s+a|vou\\s+(?:a|ao|para)|ir\\s+(?:a|ao|para)|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|viagem\\s+(?:a|ao|para)|urlaub\\s+in|reise\\s+(?:nach|in)|viaggio\\s+(?:in|a)|vado\\s+(?:in|a)|andare\\s+(?:in|a)|esim\\s+(?:for|in|para|en|em|fur|fuer|per)|\\b(?:di|den|sang|toi|tai|o|for|in|para|en|em|no|na|ao|hacia|nach|fur|fuer|per)|के\\s+लिए|जाने\\s+के\\s+लिए|ໄປ|ເດີນທາງໄປ|ទៅ|ធ្វើដំណើរទៅ|الي|ل|في|السفر\\s+الي)\\s*(?:(?:o|a|os|as|die|der|das|il|lo|la|i|gli|le|l['’])\\s+)?[:\\-]?\\s*$")
                 || matches.stream().anyMatch(other -> other.end() <= start || end <= other.start());
+    }
+
+    private static boolean isGuardedNonLatinPlace(String text, int start, int end, String name,
+                                                  boolean devanagari, boolean lao, boolean khmer, boolean arabic) {
+        String before = text.substring(0, start);
+        String after = text.substring(end);
+        if (devanagari) {
+            if (after.matches("(?s)^\\s*(?:भाषा|रुपये|रुपए|रुपया|डॉलर).*")) return true;
+            return "अमेरिका".equals(name) && before.matches("(?s).*(?:उत्तरी|दक्षिण|लैटिन|मध्य)\\s*$");
+        }
+        if (lao) {
+            if ("ລາວ".equals(name)) {
+                return before.matches("(?s).*(?:ຄົນ|ຊິມ|ເບີ|ເວລາ|ພາສາ|ຊາວ|ເງິນ|ສັນຊາດ)\\s*$") || after.startsWith("ໆ");
+            }
+            if (Set.of("ໄທ", "ຫວຽດນາມ", "ຈີນ", "ຍີ່ປຸ່ນ", "ເກົາຫຼີ", "ອັງກິດ", "ຝຣັ່ງ").contains(name)) {
+                return before.matches("(?s).*(?:ພາສາ|ຕົວ|ຄົນ|ຊາວ|ອັກສອນ|ເງິນ|ສັນຊາດ)\\s*$");
+            }
+            return ("ອາເມຣິກາ".equals(name) || "ອາເມລິກາ".equals(name)) && after.matches("(?s)^(?:ເໜືອ|ໃຕ້|ກາງ|ລາຕິນ).*");
+        }
+        if (khmer) {
+            if ("កម្ពុជា".equals(name)) {
+                return before.matches("(?s).*(?:ជនជាតិ|មនុស្ស|ស៊ីម|លេខ|ម៉ោង|ភាសា|ប្រជាជន|លុយ|សញ្ជាតិ)\\s*$");
+            }
+            if (Set.of("ថៃ", "វៀតណាម", "ចិន", "ជប៉ុន", "កូរ៉េ", "ឡាវ", "អង់គ្លេស", "បារាំង").contains(name)) {
+                return before.matches("(?s).*(?:ភាសា|អក្សរ|ជនជាតិ|ប្រជាជន|លុយ|សញ្ជាតិ)\\s*$");
+            }
+            return "អាមេរិក".equals(name) && after.matches("(?s)^(?:ខាងជើង|ខាងត្បូង|កណ្តាល|កណ្ដាល|ឡាទីន).*");
+        }
+        if (arabic) {
+            if ("قطر".equals(name)) {
+                return before.matches("(?s).*نصف\\s+$") || after.matches("(?s)^\\s+(?:الدائرة|الدائره|الإطار|الاطار).*");
+            }
+            if ("عمان".equals(name)) {
+                return before.matches("(?s).*ريال\\s+$");
+            }
+            if ("امريكا".equals(name)) {
+                return after.matches("(?s)^\\s+(?:الجنوبية|الجنوبيه|الشمالية|الشماليه|الوسطى|الوسطي|اللاتينية|اللاتينيه).*");
+            }
+        }
+        return false;
     }
 
     private static boolean standaloneVnToken(String folded, String token) {
@@ -374,15 +455,22 @@ final class ProductCountryMatcher {
     private static Map<String, String> countries() {
         Map<String, String> countries = new LinkedHashMap<>();
         Locale thaiLocale = Locale.forLanguageTag("th-TH");
+        Locale hindiLocale = Locale.forLanguageTag("hi-IN");
+        Locale laoLocale = Locale.forLanguageTag("lo-LA");
+        Locale khmerLocale = Locale.forLanguageTag("km-KH");
+        Locale arabicLocale = Locale.forLanguageTag("ar-SA");
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.GERMAN, Locale.ITALIAN, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("pt-PT"), Locale.forLanguageTag("ru"), thaiLocale)) {
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.GERMAN, Locale.ITALIAN, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("pt-PT"), Locale.forLanguageTag("ru"), thaiLocale, hindiLocale, laoLocale, khmerLocale, arabicLocale)) {
                 String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
                 if (language.equals(thaiLocale) && ThaiSalesInput.PLACES.containsKey(normalized)) {
                     continue;
                 }
                 if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized) && !"oma".equals(normalized)) {
                     countries.put(normalized, code);
+                    if (language.equals(arabicLocale)) {
+                        addArabicCountryVariants(countries, normalized, code);
+                    }
                 }
             }
         }
@@ -591,6 +679,95 @@ final class ProductCountryMatcher {
         countries.put("イギリス", "GB");
         countries.put("韓国", "KR");
         countries.put("한국", "KR");
+        addColloquialIndicMekongArabicAliases(countries);
         return Map.copyOf(countries);
+    }
+
+    private static void addArabicCountryVariants(Map<String, String> countries, String normalized, String code) {
+        if (normalized == null || normalized.isEmpty()) return;
+        countries.put(normalized, code);
+        String taMarbutaFolded = normalized.replace('\u0629', '\u0647');
+        if (!taMarbutaFolded.equals(normalized)) {
+            countries.put(taMarbutaFolded, code);
+        }
+        if (normalized.startsWith("ال") && normalized.length() > 2) {
+            countries.put("ل" + normalized.substring(1), code);
+            if (!taMarbutaFolded.equals(normalized)) {
+                countries.put("ل" + taMarbutaFolded.substring(1), code);
+            }
+        }
+    }
+
+    private static void addColloquialIndicMekongArabicAliases(Map<String, String> countries) {
+        Map<String, String> enToIso = Map.ofEntries(
+                Map.entry("vietnam", "VN"),
+                Map.entry("japan", "JP"),
+                Map.entry("south korea", "KR"),
+                Map.entry("china", "CN"),
+                Map.entry("united states", "US"),
+                Map.entry("thailand", "TH"),
+                Map.entry("taiwan", "TW"),
+                Map.entry("hong kong", "HK"),
+                Map.entry("singapore", "SG"),
+                Map.entry("malaysia", "MY"),
+                Map.entry("indonesia", "ID"),
+                Map.entry("india", "IN"),
+                Map.entry("philippines", "PH"),
+                Map.entry("cambodia", "KH"),
+                Map.entry("laos", "LA"),
+                Map.entry("australia", "AU"),
+                Map.entry("new zealand", "NZ"),
+                Map.entry("canada", "CA"),
+                Map.entry("france", "FR"),
+                Map.entry("germany", "DE"),
+                Map.entry("united kingdom", "GB"),
+                Map.entry("spain", "ES"),
+                Map.entry("italy", "IT"),
+                Map.entry("switzerland", "CH"),
+                Map.entry("russia", "RU"),
+                Map.entry("united arab emirates", "AE"),
+                Map.entry("turkey", "TR"),
+                Map.entry("netherlands", "NL"),
+                Map.entry("brazil", "BR"),
+                Map.entry("egypt", "EG"),
+                Map.entry("portugal", "PT"),
+                Map.entry("greece", "GR"),
+                Map.entry("austria", "AT"),
+                Map.entry("belgium", "BE"),
+                Map.entry("saudi arabia", "SA"),
+                Map.entry("qatar", "QA"),
+                Map.entry("kuwait", "KW"),
+                Map.entry("morocco", "MA"),
+                Map.entry("bahrain", "BH"),
+                Map.entry("oman", "OM"),
+                Map.entry("jordan", "JO")
+        );
+        HindiSalesInput.PLACES.forEach((k, v) -> {
+            String iso = enToIso.get(v);
+            if (iso != null) countries.put(ProductCatalogService.normalize(k), iso);
+        });
+        LaoSalesInput.PLACES.forEach((k, v) -> {
+            String iso = enToIso.get(v);
+            if (iso != null) countries.put(ProductCatalogService.normalize(k), iso);
+        });
+        KhmerSalesInput.PLACES.forEach((k, v) -> {
+            String iso = enToIso.get(v);
+            if (iso != null) countries.put(ProductCatalogService.normalize(k), iso);
+        });
+        ArabicSalesInput.PLACES.forEach((k, v) -> {
+            String iso = enToIso.get(v);
+            if (iso != null) addArabicCountryVariants(countries, ProductCatalogService.normalize(k), iso);
+        });
+        for (String explicit : List.of(
+                "اليابان:JP", "أمريكا:US", "بريطانيا:GB", "الإمارات:AE", "فيتنام:VN",
+                "السعودية:SA", "المملكة العربية السعودية:SA", "الإمارات العربية المتحدة:AE",
+                "الولايات المتحدة:US", "المملكة المتحدة:GB", "سنغافورة:SG",
+                "كوريا الجنوبية:KR", "سلطنة عمان:OM",
+                "لليابان:JP", "للإمارات:AE", "للامارات:AE", "للسعودية:SA",
+                "للولايات المتحدة:US", "للمملكة المتحدة:GB", "للصين:CN", "للهند:IN",
+                "للفلبين:PH", "لألمانيا:DE", "لالمانيا:DE", "لفيتنام:VN", "لتايوان:TW", "لكوريا:KR")) {
+            int colon = explicit.indexOf(':');
+            addArabicCountryVariants(countries, ProductCatalogService.normalize(explicit.substring(0, colon)), explicit.substring(colon + 1));
+        }
     }
 }

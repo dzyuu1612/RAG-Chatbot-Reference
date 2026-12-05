@@ -43,7 +43,7 @@ public class ProductCatalogToolAgent {
     private static final BigDecimal MAX_DATA_MB = new BigDecimal("1000000000");
 
     private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
-    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "CHF", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN", "BRL");
+    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "CHF", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN", "BRL", "INR", "LAK", "KHR", "SAR", "AED", "QAR", "KWD", "EGP", "MAD");
     private static final Set<String> VALID_NETWORKS = Set.of("4G", "5G");
     private static final Map<String, String> CANONICAL_REGIONS = Map.of(
             "global", "Global",
@@ -59,8 +59,8 @@ public class ProductCatalogToolAgent {
             "^[¡¿ ]*(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|hola|buenos\\s+dias|buenas\\s+tardes|buenas\\s+noches|que\\s+tal|buenas|ola|oi|bom\\s+dia|boa\\s+tarde|boa\\s+noite|tudo\\s+bem|hallo|guten\\s+(?:morgen|tag|abend)|servus|gruss\\s+gott|gruess\\s+gott|gruezi|wie\\s+geht\\s+es(?:\\s+ihnen)?|ciao|buongiorno|buonasera|salve|come\\s+va|come\\s+sta|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
 
     private static final Pattern LANGUAGE_ONLY_SWITCH = Pattern.compile(
-            "^(?:(?:can|could|would) you )?(?:please )?(?:(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? )?(?:english|tieng anh|vietnamese|tieng viet|simplified chinese|traditional chinese|chinese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|korean|tieng han|japanese|tieng nhat|spanish|castilian|tieng tay ban nha|portuguese|tieng bo dao nha|german|tieng duc|italian|tieng y)(?: please)?[!.,? ]*$"
-                    + "|^(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng anh|english|tieng viet|vietnamese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|tieng han|korean|tieng nhat|japanese|tieng tay ban nha|spanish|tieng bo dao nha|portuguese|tieng duc|german|tieng y|italian)(?: gian the)?(?: nhe| giup minh| dum minh)?[!.,? ]*$"
+            "^(?:(?:can|could|would) you )?(?:please )?(?:(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? )?(?:english|tieng anh|vietnamese|tieng viet|simplified chinese|traditional chinese|chinese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|korean|tieng han|japanese|tieng nhat|spanish|castilian|tieng tay ban nha|portuguese|tieng bo dao nha|german|tieng duc|italian|tieng y|hindi|tieng (?:an do|hindi)|lao(?:tian)?|tieng lao|khmer|cambodian|tieng (?:khmer|khome|campuchia)|arabic|tieng a rap)(?: please)?[!.,? ]*$"
+                    + "|^(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng anh|english|tieng viet|vietnamese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|tieng han|korean|tieng nhat|japanese|tieng tay ban nha|spanish|tieng bo dao nha|portuguese|tieng duc|german|tieng y|italian|tieng (?:an do|hindi)|hindi|tieng lao|lao|tieng (?:khmer|khome|campuchia)|khmer|tieng a rap|arabic)(?: gian the)?(?: nhe| giup minh| dum minh)?[!.,? ]*$"
                     + "|^(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?(?:responde|responda|respondeme|responder|contesta|conteste|contestame|contestar|habla|hable|hablame|hablar|escribe|escribeme|escribir|cambia|cambiar|pasate|pasa)(?: (?:en|a|al))? (?:espanol|castellano|portugues|aleman|italiano|ingles|vietnamita|chino(?: simplificado| tradicional)?|coreano|japones|frances|ruso|tailandes)(?: por favor| gracias)?[!.,? ]*$"
                     + "|^(?:por favor )?(?:en )?(?:espanol|castellano|portugues|italiano)(?: por favor| gracias)?[!.,? ]*$"
                     + "|^(?:(?:por favor )?(?:podes |podias |pode |poderia )?)?(?:responde|responda|responde-?me|responder|fala|fale|fala-?me|falar|escreve|escreva|escreve-?me|escrever|explica|explique|explica-?me|explicar|muda|mude|mudar|troca|troque|trocar|continua|continue|continuar)(?: (?:em|para|a))? (?:portugues|alemao|italiano|ingles|vietnamita|chines(?: simplificado| tradicional)?|coreano|japones|frances|russo|tailandes|espanhol|castelhano)(?: por favor| obrigad[oa])?[!.,? ]*$"
@@ -85,7 +85,7 @@ public class ProductCatalogToolAgent {
               "bundle_query": string | null,
               "min_days": integer (1..3650) | null,
               "max_budget_amount": positive number | null,
-              "max_budget_currency": "VND" | "USD" | "EUR" | "CHF" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | "BRL" | null,
+              "max_budget_currency": "VND" | "USD" | "EUR" | "CHF" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | "BRL" | "INR" | "LAK" | "KHR" | "SAR" | "AED" | "QAR" | "KWD" | "EGP" | "MAD" | null,
               "data_gb": positive number | null,
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
@@ -947,7 +947,11 @@ public class ProductCatalogToolAgent {
                 || ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(trimmed)
                 || ReplyLanguagePolicy.isGermanLanguageOnlyRequest(trimmed)
                 || ReplyLanguagePolicy.isItalianLanguageOnlyRequest(trimmed)
-                || ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)) {
+                || ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)
+                || ReplyLanguagePolicy.isHindiLanguageOnlyRequest(trimmed)
+                || ReplyLanguagePolicy.isLaoLanguageOnlyRequest(trimmed)
+                || ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(trimmed)
+                || ReplyLanguagePolicy.isArabicLanguageOnlyRequest(trimmed)) {
             return true;
         }
         String normalized = ProductCatalogService.normalize(trimmed)
@@ -961,6 +965,10 @@ public class ProductCatalogToolAgent {
         String normalized = ProductCatalogService.normalize(trimmed);
         return TRIVIAL_GREETING.matcher(normalized).matches()
                 || RussianSalesInput.greeting(normalized)
-                || ThaiSalesInput.greeting(normalized);
+                || ThaiSalesInput.greeting(normalized)
+                || HindiSalesInput.greeting(trimmed)
+                || LaoSalesInput.greeting(trimmed)
+                || KhmerSalesInput.greeting(trimmed)
+                || ArabicSalesInput.greeting(trimmed);
     }
 }

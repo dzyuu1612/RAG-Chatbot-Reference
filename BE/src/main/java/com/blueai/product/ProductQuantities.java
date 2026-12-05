@@ -17,7 +17,11 @@ final class ProductQuantities {
     static String normalize(String text) {
         // Preserve this grammatical distinction before accent folding; bare "tu ngay" is ambiguous too.
         String source=text.replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
-        var matcher=WORD_QUANTITY.matcher(JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(SpanishSalesInput.durations(PortugueseSalesInput.durations(GermanSalesInput.durations(ItalianSalesInput.durations(ThaiSalesInput.durations(ProductCatalogService.normalize(source)))))))))));
+        String normalized=ProductCatalogService.normalize(source);
+        normalized=ArabicSalesInput.durations(KhmerSalesInput.durations(LaoSalesInput.durations(HindiSalesInput.durations(
+                JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(SpanishSalesInput.durations(PortugueseSalesInput.durations(GermanSalesInput.durations(ItalianSalesInput.durations(ThaiSalesInput.durations(normalized)))))))))))));
+        normalized=foldRemainingNativeDigits(normalized);
+        var matcher=WORD_QUANTITY.matcher(normalized);
         StringBuilder result=new StringBuilder();
         while(matcher.find()) {
             Integer value=number(matcher.group());
@@ -26,12 +30,34 @@ final class ProductQuantities {
         matcher.appendTail(result);
         return result.toString();
     }
+    static String foldRemainingNativeDigits(String text) {
+        if (text == null || text.isEmpty()) return text;
+        boolean hi = com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled();
+        boolean lo = com.blueai.rag.chat.service.ReplyLanguages.laoEnabled();
+        boolean km = com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled();
+        boolean ar = com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled();
+        if (!hi && !lo && !km && !ar) return text;
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (hi && ch >= '\u0966' && ch <= '\u096F') out.append((char) ('0' + ch - '\u0966'));
+            else if (lo && ch >= '\u0ED0' && ch <= '\u0ED9') out.append((char) ('0' + ch - '\u0ED0'));
+            else if (km && ch >= '\u17E0' && ch <= '\u17E9') out.append((char) ('0' + ch - '\u17E0'));
+            else if (ar && ch >= '\u0660' && ch <= '\u0669') out.append((char) ('0' + ch - '\u0660'));
+            else if (ar && ch >= '\u06F0' && ch <= '\u06F9') out.append((char) ('0' + ch - '\u06F0'));
+            else out.append(ch);
+        }
+        return out.toString();
+    }
     static boolean ambiguousDuration(String text) {
+        if(HindiSalesInput.ambiguousDuration(text)||LaoSalesInput.ambiguousDuration(text)
+                ||KhmerSalesInput.ambiguousDuration(text)||ArabicSalesInput.ambiguousDuration(text))return true;
         if(Pattern.compile("\\d+泊\\s*\\d+日|\\d+\\s*(?:日|weeks)?\\s*(?:から|〜|～|または)\\s*\\d+\\s*(?:日|weeks)|(?:日|weeks)半|半日").matcher(text).find())return true;
         String unit="(?:days?\\b|weeks?\\b|months?\\b|ngay\\b|tuan\\b|天|日|周|週|星期|일|주)";
         String words="(?:"+EN_WORDS+"|"+VI_WORDS+")";
         return Pattern.compile("(?<![a-z0-9])(?:\\d+|"+words+"(?:[ -]+"+words+")*)\\s*(?:\\b(?:or|to|hoac|den)\\b|至|到|或|[-~–])\\s*\\d+\\s*"+unit).matcher(text).find()
                 ||Pattern.compile("(?:half|nua|半)\\s*(?:a\\s+)?"+unit+"|"+unit+"\\s*(?:(?:and|va)\\s*(?:a\\s*)?)?(?:half|nua|半|반)").matcher(text).find()
+                ||Pattern.compile("(?:several|half a)\\s+"+unit+"|"+unit+"\\s+and a half|(?:लगभग|करीब|तकरीबन|ປະມານ|ລາວໆ|ប្រហែល|ប្រមាណ(?:ជា)?|حوالي|تقريبا)\\s*\\d+\\s*"+unit).matcher(text).find()
                 ||Pattern.compile("\\d+\\s*(?:일|주)?\\s*(?:에서|부터|또는|혹은|~|〜|-)\\s*\\d+\\s*(?:일|주)").matcher(text).find();
     }
     static Integer number(String text) {

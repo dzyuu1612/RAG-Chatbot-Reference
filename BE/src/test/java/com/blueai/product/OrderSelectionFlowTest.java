@@ -224,6 +224,17 @@ class OrderSelectionFlowTest {
         }
     }
 
+    private static void withoutChatFlag(String key, Runnable test) {
+        String previous = System.getProperty(key);
+        System.setProperty(key, "false");
+        try {
+            test.run();
+        } finally {
+            if (previous == null) System.clearProperty(key);
+            else System.setProperty(key, previous);
+        }
+    }
+
     @Test
     void frenchAdviceAsksForDaysThenSelectsTheVerifiedSecondSku() {
         var fr = new ReplyLanguagePolicy.State("fr-FR", false);
@@ -811,7 +822,8 @@ class OrderSelectionFlowTest {
             assertThat(ProductTravelDates.parse("1 декабря").invalid()).isTrue();
         });
         // Russian displayedSkus must be guarded when russianEnabled() is false
-        assertThat(ProductSelection.displayedSkus("Пакеты из синхронизированного каталога (вариантов: 1)\n- VN-1 — VN")).isEmpty();
+        withoutChatFlag("blueai.chat.russian-enabled", () ->
+                assertThat(ProductSelection.displayedSkus("Пакеты из синхронизированного каталога (вариантов: 1)\n- VN-1 — VN")).isEmpty());
     }
 
     @ParameterizedTest
@@ -1001,8 +1013,10 @@ class OrderSelectionFlowTest {
             var hkdFiltered = advisor.grounding("去日本 7 天 eSIM 方案，預算 HK$ 200", List.of(), true, null);
             assertThat(hkdFiltered.facts()).extracting(ProductFacts::sku).containsExactly("JP-HKD-200");
         });
-        assertThat(ProductSelection.displayedSkus("已同步目錄中的方案（1 個選項）：\n- JP-CHEAP — JP")).isEmpty();
-        assertThat(ProductSelection.displayedSkus("您已選擇以下已同步目錄中的 eSIM 方案：\n- JP-MID — JP")).isEmpty();
+        withoutChatFlag("blueai.chat.traditional-chinese-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("已同步目錄中的方案（1 個選項）：\n- JP-CHEAP — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("您已選擇以下已同步目錄中的 eSIM 方案：\n- JP-MID — JP")).isEmpty();
+        });
     }
 
     @Test
@@ -1040,8 +1054,10 @@ class OrderSelectionFlowTest {
             assertThat(pricePicked.isOrderSelection()).isTrue();
             assertThat(pricePicked.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("MX-MXN-500");
         });
-        assertThat(ProductSelection.displayedSkus("Planes del catálogo sincronizado (1 opciones):\n- JP-CHEAP — JP")).isEmpty();
-        assertThat(ProductSelection.displayedSkus("Ha seleccionado el siguiente plan eSIM del catálogo sincronizado:\n- JP-MID — JP")).isEmpty();
+        withoutChatFlag("blueai.chat.spanish-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("Planes del catálogo sincronizado (1 opciones):\n- JP-CHEAP — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("Ha seleccionado el siguiente plan eSIM del catálogo sincronizado:\n- JP-MID — JP")).isEmpty();
+        });
     }
 
     @Test
@@ -1079,8 +1095,10 @@ class OrderSelectionFlowTest {
             assertThat(pricePicked.isOrderSelection()).isTrue();
             assertThat(pricePicked.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("BR-BRL-100");
         });
-        assertThat(ProductSelection.displayedSkus("Planos do catálogo sincronizado (1 opções):\n- JP-CHEAP — JP")).isEmpty();
-        assertThat(ProductSelection.displayedSkus("Selecionou o seguinte plano eSIM do catálogo sincronizado:\n- JP-MID — JP")).isEmpty();
+        withoutChatFlag("blueai.chat.portuguese-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("Planos do catálogo sincronizado (1 opções):\n- JP-CHEAP — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("Selecionou o seguinte plano eSIM do catálogo sincronizado:\n- JP-MID — JP")).isEmpty();
+        });
     }
 
     @Test
@@ -1118,8 +1136,10 @@ class OrderSelectionFlowTest {
             assertThat(pricePicked.isOrderSelection()).isTrue();
             assertThat(pricePicked.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("CH-CHF-18");
         });
-        assertThat(ProductSelection.displayedSkus("Tarife aus dem synchronisierten Katalog (1 Optionen):\n- JP-CHEAP — JP")).isEmpty();
-        assertThat(ProductSelection.displayedSkus("Sie haben folgenden eSIM-Tarif aus dem synchronisierten Katalog ausgewählt:\n- JP-MID — JP")).isEmpty();
+        withoutChatFlag("blueai.chat.german-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("Tarife aus dem synchronisierten Katalog (1 Optionen):\n- JP-CHEAP — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("Sie haben folgenden eSIM-Tarif aus dem synchronisierten Katalog ausgewählt:\n- JP-MID — JP")).isEmpty();
+        });
     }
 
     @Test
@@ -1157,7 +1177,130 @@ class OrderSelectionFlowTest {
             assertThat(pricePicked.isOrderSelection()).isTrue();
             assertThat(pricePicked.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("CH-CHF-18");
         });
-        assertThat(ProductSelection.displayedSkus("Piani dal catalogo sincronizzato (1 opzioni):\n- JP-CHEAP — JP")).isEmpty();
-        assertThat(ProductSelection.displayedSkus("Ha selezionato il seguente piano eSIM dal catalogo sincronizzato:\n- JP-MID — JP")).isEmpty();
+        withoutChatFlag("blueai.chat.italian-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("Piani dal catalogo sincronizzato (1 opzioni):\n- JP-CHEAP — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("Ha selezionato il seguente piano eSIM dal catalogo sincronizzato:\n- JP-MID — JP")).isEmpty();
+        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void hindiMultiTurnFlowIndianGroupingAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.hindi-enabled", () -> {
+            var hi = new ReplyLanguagePolicy.State("hi-IN", true);
+            plans.add(fact("JP-INR-100K", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "95000", "INR", "SANDBOX"));
+
+            var open = advisor.grounding("हिंदी में जवाब दें, मुझे जापान के लिए eSIM चाहिए", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+
+            var list = advisor.grounding("7 दिन, बजट 1,00,000 INR", List.of(), true, open.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-INR-100K");
+            String listReply = list.deterministicReply(hi).orElseThrow();
+            assertThat(listReply).contains("सिंक किए गए कैटलॉग के प्लान", "95,000 INR", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-INR-100K");
+
+            var chosen = advisor.grounding("मुझे पहला प्लान चाहिए", List.of(), true, list.continuation());
+            assertThat(chosen.isOrderSelection()).isTrue();
+            assertThat(chosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-INR-100K");
+            String orderReply = chosen.orderSelectionFallbackReply(hi).orElseThrow();
+            assertThat(orderReply).contains("JP-INR-100K", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(orderReply)).containsExactly("JP-INR-100K");
+        });
+        withoutChatFlag("blueai.chat.hindi-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("सिंक किए गए कैटलॉग के प्लान (1 विकल्प):\n- JP-INR-100K — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("आपने सिंक किए गए कैटलॉग से यह eSIM प्लान चुना है:\n- JP-INR-100K — JP")).isEmpty();
+        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void laoMultiTurnFlowPriceChoiceAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.lao-enabled", () -> {
+            var lo = new ReplyLanguagePolicy.State("lo-LA", true);
+            plans.add(fact("JP-LAK-500K", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "500000", "LAK", "SANDBOX"));
+
+            var open = advisor.grounding("ຢາກໄດ້ eSIM ໄປຍີ່ປຸ່ນ", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+
+            var list = advisor.grounding("7 ມື້, ງົບປະມານ 500000 ກີບ", List.of(), true, open.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-LAK-500K");
+            String listReply = list.deterministicReply(lo).orElseThrow();
+            assertThat(listReply).contains("ແພັກເກັດຈາກແຄັດຕາລັອກທີ່ຊິງຄ໌ແລ້ວ", "500.000 LAK", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-LAK-500K");
+
+            var chosen = advisor.grounding("ຂໍສັ່ງຊື້ແພັກເກັດທຳອິດ", List.of(), true, list.continuation());
+            assertThat(chosen.isOrderSelection()).isTrue();
+            assertThat(chosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-LAK-500K");
+        });
+        withoutChatFlag("blueai.chat.lao-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("ແພັກເກັດຈາກແຄັດຕາລັອກທີ່ຊິງຄ໌ແລ້ວ (1 ທາງເລືອກ):\n- JP-LAK-500K — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("ທ່ານໄດ້ເລືອກແພັກເກັດ eSIM ຕໍ່ໄປນີ້ຈາກແຄັດຕາລັອກທີ່ຊິງຄ໌ແລ້ວ:\n- JP-LAK-500K — JP")).isEmpty();
+        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void khmerMultiTurnFlowPriceChoiceAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.khmer-enabled", () -> {
+            var km = new ReplyLanguagePolicy.State("km-KH", true);
+            plans.add(fact("JP-KHR-200K", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "200000", "KHR", "SANDBOX"));
+
+            var open = advisor.grounding("ចង់ទិញ eSIM ទៅជប៉ុន", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+
+            var list = advisor.grounding("៧ ថ្ងៃ, ថវិកា 200000 រៀល", List.of(), true, open.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-KHR-200K");
+            String listReply = list.deterministicReply(km).orElseThrow();
+            assertThat(listReply).contains("កញ្ចប់ពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម", "200,000 KHR", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-KHR-200K");
+
+            var chosen = advisor.grounding("សុំបញ្ជាទិញកញ្ចប់ដំបូង", List.of(), true, list.continuation());
+            assertThat(chosen.isOrderSelection()).isTrue();
+            assertThat(chosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-KHR-200K");
+        });
+        withoutChatFlag("blueai.chat.khmer-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("កញ្ចប់ពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម (1 ជម្រើស):\n- JP-KHR-200K — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("អ្នកបានជ្រើសរើសកញ្ចប់ eSIM ខាងក្រោមពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម៖\n- JP-KHR-200K — JP")).isEmpty();
+        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void arabicMultiTurnFlowAsciiPricesDualSuppressionAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.arabic-enabled", () -> {
+            var ar = new ReplyLanguagePolicy.State("ar-SA", true);
+            plans.add(fact("JP-AR-1183K", Set.of("JP"), 30, BigDecimal.valueOf(10240), false, "1183000", "VND", "SANDBOX"));
+
+            var open = advisor.grounding("أريد شراء باقة eSIM إلى اليابان", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+
+            var list = advisor.grounding("30 يوماً، ميزانية 1,200,000 دونغ", List.of(), true, open.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-AR-1183K");
+            String listReply = list.deterministicReply(ar).orElseThrow();
+            assertThat(listReply).contains("الباقات المتوفرة في الكتالوج المتزامن", "1,183,000 VND", "30 يوماً", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-AR-1183K");
+
+            var dualGuard = advisor.grounding("أريد الباقتين", List.of(), true, list.continuation());
+            assertThat(dualGuard.isOrderSelection()).isFalse();
+
+            var chosen = advisor.grounding("أختار الباقة الأولى", List.of(), true, list.continuation());
+            assertThat(chosen.isOrderSelection()).isTrue();
+            assertThat(chosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-AR-1183K");
+            String orderReply = chosen.orderSelectionFallbackReply(ar).orElseThrow();
+            assertThat(orderReply).contains("لقد اخترت باقة eSIM التالية من الكتالوج المتزامن:", "JP-AR-1183K", "1,183,000 VND");
+            assertThat(ProductSelection.displayedSkus(orderReply)).containsExactly("JP-AR-1183K");
+        });
+        withoutChatFlag("blueai.chat.arabic-enabled", () -> {
+            assertThat(ProductSelection.displayedSkus("الباقات المتوفرة في الكتالوج المتزامن (1 خيارات):\n- JP-AR-1183K — JP")).isEmpty();
+            assertThat(ProductSelection.displayedSkus("لقد اخترت باقة eSIM التالية من الكتالوج المتزامن:\n- JP-AR-1183K — JP")).isEmpty();
+        });
     }
 }
