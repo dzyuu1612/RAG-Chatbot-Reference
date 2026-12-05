@@ -70,6 +70,20 @@ public final class OutputLanguageAssessment {
             "chf", "franken", "sfr");
     private static final Pattern GERMAN_PROSE = Pattern.compile(
             "\\b(?:bitte|oeffnen|offnen|aktivieren|deaktivieren|auswaehlen|auswahlen|pruefen|prufen|scannen|kontaktieren|angeben|praezisieren|prazisieren|koennen|konnen|moechten|mochten|brauchen|einstellungen|mobilfunk|datenroaming|flugmodus|verbindungen|netzwerke|datenoptionen|leitung|anleitung|gueltigkeit|gultigkeit|rueckerstattung|ruckerstattung|kundenservice|kundendienst|vielen dank|entschuldigung|verfuegbar|verfugbar|kompatibel|funktioniert|unterstuetzung|unterstutzung|hinzufuegen|hinzufugen|neustarten|verbinden|eingeben|unser|unsere|ihre|ihren|ihrer|ihrem|ihnen|gerne|ueber|fuer|diese|diesen|dieser|dieses)\\b");
+    private static final Set<String> SHORT_ITALIAN = Set.of(
+            "ciao", "buongiorno", "buonasera", "salve", "grazie", "grazie mille", "prego",
+            "scusa", "scusi", "per favore", "per cortesia", "d accordo", "va bene", "perfetto",
+            "capito", "impostazioni", "attivazione");
+    private static final Set<String> ITALIAN_SHORT_TOKENS = Set.of(
+            "si", "no", "ok", "certo", "il", "lo", "la", "i", "gli", "le", "un", "uno", "una",
+            "e", "ed", "o", "oppure", "ma", "per", "con", "senza", "su", "in", "da", "a", "di",
+            "del", "dello", "della", "dei", "degli", "delle", "al", "allo", "alla", "ai", "agli", "alle",
+            "dal", "dallo", "dalla", "dai", "dagli", "dalle", "nel", "nello", "nella", "nei", "negli", "nelle",
+            "sul", "sullo", "sulla", "sui", "sugli", "sulle", "non", "che",
+            "giorno", "giorni", "ora", "ore", "settimana", "settimane", "mese", "mesi",
+            "giga", "mega", "euro", "dollari", "dollaro", "franchi", "franco", "chf");
+    private static final Pattern ITALIAN_PROSE = Pattern.compile(
+            "\\b(?:per favore|per cortesia|attivi|attivare|apra|aprire|selezioni|selezionare|verifichi|verificare|controlli|controllare|scansiona|scansioni|scansionare|contatti|contattare|scelga|scegliere|indichi|indicare|precisi|precisare|puo|possiamo|potrebbe|vorrebbe|abbiamo|pacchetto|pacchetti|dati|impostazioni|configurazione|nostro|nostra|nostri|nostre|suo|suoi|sue|vostro|vostra|disattivi|disattivare|aggiunga|aggiungere|riavvii|riavviare|colleghi|collegare|inserisca|inserire|cellulare|cellulari|mobili|modalita aereo|segnale|grazie mille|scusi|disponibile|disponibili|compatibile|compatibili|funziona|assistenza|validita|rimborso|commutazione|gestione|connessioni|reti|modalita|risposta|affidabile|riprovi|conversazione)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
             "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消",
             "確認", "取消", "不客氣", "了解", "早安", "晚安");
@@ -96,6 +110,7 @@ public final class OutputLanguageAssessment {
         boolean spanishTarget = "es-ES".equals(language.code());
         boolean portugueseTarget = "pt-PT".equals(language.code());
         boolean germanTarget = "de-DE".equals(language.code());
+        boolean italianTarget = "it-IT".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
         boolean russianTarget = "ru-RU".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
@@ -132,6 +147,8 @@ public final class OutputLanguageAssessment {
                 String detected;
                 if (VIETNAMESE_GUIDANCE.matcher(normalized).find()) {
                     detected = "vi";
+                } else if (italianTarget && (SHORT_ITALIAN.contains(normalized) || ITALIAN_SHORT_TOKENS.contains(normalized))) {
+                    detected = "it-IT";
                 } else if (germanTarget && (SHORT_GERMAN.contains(normalized) || GERMAN_SHORT_TOKENS.contains(normalized))) {
                     detected = "de-DE";
                 } else if (portugueseTarget && (SHORT_PORTUGUESE.contains(normalized) || PORTUGUESE_SHORT_TOKENS.contains(normalized))) {
@@ -148,32 +165,47 @@ public final class OutputLanguageAssessment {
                     detected = "pt-PT";
                 } else if (SHORT_GERMAN.contains(normalized)) {
                     detected = "de-DE";
-                } else if (portugueseTarget || spanishTarget || frenchTarget || germanTarget
+                } else if (SHORT_ITALIAN.contains(normalized)) {
+                    detected = "it-IT";
+                } else if (portugueseTarget || spanishTarget || frenchTarget || germanTarget || italianTarget
                         || FRENCH_PROSE.matcher(normalized).find()
                         || SPANISH_PROSE.matcher(normalized).find()
                         || PORTUGUESE_PROSE.matcher(normalized).find()
-                        || GERMAN_PROSE.matcher(normalized).find()) {
-                    detected = (portugueseTarget || spanishTarget || frenchTarget || germanTarget)
+                        || GERMAN_PROSE.matcher(normalized).find()
+                        || ITALIAN_PROSE.matcher(normalized).find()) {
+                    detected = (portugueseTarget || spanishTarget || frenchTarget || germanTarget || italianTarget)
                             ? LocalLanguageDetector.detectLatinUnfiltered(sample)
                             : LocalLanguageDetector.detectLatin(sample);
-                    if ((spanishTarget && "pt-PT".equals(detected)) || (portugueseTarget && "es-ES".equals(detected))) {
+                    if ((spanishTarget || portugueseTarget || italianTarget)
+                            && ("es-ES".equals(detected) || "pt-PT".equals(detected) || "it-IT".equals(detected))
+                            && !language.code().equals(detected)) {
                         Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
                         long esDistinct = SpanishLanguage.countDistinctCues(tokens);
                         long ptCues = PortugueseLanguage.countCues(tokens);
+                        long itCues = ItalianLanguage.countCues(tokens);
                         boolean esOrtho = SpanishLanguage.hasOrthographicCue(sample);
                         boolean ptOrtho = PortugueseLanguage.hasPortugueseOrthographicCue(sample);
-                        if (spanishTarget && (esOrtho && !ptOrtho || (!ptOrtho && esDistinct > ptCues))) {
+                        boolean itOrtho = ItalianLanguage.hasItalianOrthographicCue(sample);
+                        if (italianTarget && ((itOrtho && !esOrtho && !ptOrtho)
+                                || (!esOrtho && !ptOrtho && itCues > Math.max(esDistinct, ptCues)))) {
+                            detected = "it-IT";
+                        } else if (spanishTarget && ((esOrtho && !ptOrtho && !itOrtho)
+                                || (!ptOrtho && !itOrtho && esDistinct > Math.max(ptCues, itCues)))) {
                             detected = "es-ES";
-                        } else if (portugueseTarget && (ptOrtho && !esOrtho || (!esOrtho && ptCues > esDistinct))) {
+                        } else if (portugueseTarget && ((ptOrtho && !esOrtho && !itOrtho)
+                                || (!esOrtho && !itOrtho && ptCues > Math.max(esDistinct, itCues)))) {
                             detected = "pt-PT";
-                        } else if (esDistinct == 0 && ptCues == 0 && !esOrtho && !ptOrtho) {
+                        } else if (esDistinct == 0 && ptCues == 0 && itCues == 0 && !esOrtho && !ptOrtho && !itOrtho) {
                             String confirmed = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
                             if (confirmed != null) detected = confirmed;
                         }
                     }
                     if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                            || (!frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && isUncapitalizedPhrase(sample)))) {
+                            || (!frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && !italianTarget && isUncapitalizedPhrase(sample)))) {
                         detected = LocalLanguageDetector.detect(sample);
+                    }
+                    if (detected == null && italianTarget && ItalianLanguage.hasItalianOrthographicCue(sample)) {
+                        detected = "it-IT";
                     }
                     if (detected == null && portugueseTarget && PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
                         detected = "pt-PT";
@@ -184,29 +216,39 @@ public final class OutputLanguageAssessment {
                     if (detected == null && germanTarget && GermanLanguage.hasOrthographicCue(sample)) {
                         detected = "de-DE";
                     }
-                    if (detected == null && (portugueseTarget || spanishTarget || frenchTarget || germanTarget)) {
+                    if (detected == null && (portugueseTarget || spanishTarget || frenchTarget || germanTarget || italianTarget)) {
                         detected = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
                     }
-                    if (detected == null && (portugueseTarget || spanishTarget)
+                    if (detected == null && (portugueseTarget || spanishTarget || italianTarget)
                             && !ENGLISH_PROSE.matcher(normalized).find()
                             && !VIETNAMESE_PROSE.matcher(normalized).find()
                             && !FRENCH_PROSE.matcher(normalized).find()) {
                         Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
                         long esScore = LocalLanguageDetector.iberianSpanishScore(sample, tokens);
                         long ptScore = LocalLanguageDetector.iberianPortugueseScore(sample, tokens);
-                        boolean iberianOrTargetProse = LocalLanguageDetector.hasIberianCandidate(sample)
+                        long itScore = LocalLanguageDetector.italianScore(sample, tokens);
+                        boolean romanceOrTargetProse = LocalLanguageDetector.hasIberianCandidate(sample)
                                 || (spanishTarget && SPANISH_PROSE.matcher(normalized).find())
-                                || (portugueseTarget && PORTUGUESE_PROSE.matcher(normalized).find());
-                        if (iberianOrTargetProse) {
-                            if (portugueseTarget && ptScore > esScore && !SpanishLanguage.hasOrthographicCue(sample)) {
+                                || (portugueseTarget && PORTUGUESE_PROSE.matcher(normalized).find())
+                                || (italianTarget && ITALIAN_PROSE.matcher(normalized).find());
+                        if (romanceOrTargetProse) {
+                            if (italianTarget && itScore > Math.max(esScore, ptScore)
+                                    && !SpanishLanguage.hasOrthographicCue(sample)
+                                    && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
+                                detected = "it-IT";
+                            } else if (portugueseTarget && ptScore > Math.max(esScore, itScore)
+                                    && !SpanishLanguage.hasOrthographicCue(sample)
+                                    && !ItalianLanguage.hasItalianOrthographicCue(sample)) {
                                 detected = "pt-PT";
-                            } else if (spanishTarget && esScore > ptScore && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
+                            } else if (spanishTarget && esScore > Math.max(ptScore, itScore)
+                                    && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)
+                                    && !ItalianLanguage.hasItalianOrthographicCue(sample)) {
                                 detected = "es-ES";
                             }
                         }
                     }
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                        || !frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && isUncapitalizedPhrase(sample)) {
+                        || !frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && !italianTarget && isUncapitalizedPhrase(sample)) {
                     detected = LocalLanguageDetector.detect(sample);
                 } else {
                     detected = null;

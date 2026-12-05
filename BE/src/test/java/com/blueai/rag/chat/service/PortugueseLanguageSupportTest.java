@@ -494,6 +494,22 @@ class PortugueseLanguageSupportTest {
         }
     }
 
+    @Test
+    void portugueseSwitchToItalianRespectsItalianFeatureFlag() {
+        String itFlag = "blueai.chat.italian-enabled";
+        String prevIt = System.getProperty(itFlag);
+        System.clearProperty(itFlag);
+        try {
+            assertThat(ReplyLanguagePolicy.resolve("Responde em italiano", new ReplyLanguagePolicy.State("pt-PT", true), List.of()).code())
+                    .isEqualTo("pt-PT");
+            System.setProperty(itFlag, "true");
+            assertThat(ReplyLanguagePolicy.resolve("Responde em italiano", new ReplyLanguagePolicy.State("pt-PT", true), List.of()).code())
+                    .isEqualTo("it-IT");
+        } finally {
+            if (prevIt == null) System.clearProperty(itFlag); else System.setProperty(itFlag, prevIt);
+        }
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = PortugueseLanguageSupportTest.class.getResourceAsStream(path)) {

@@ -102,6 +102,18 @@ class CheckoutQuoteTextTest {
                 .contains("Der Tarif US-7D kostet 19.95 USD.");
         assertThat(CheckoutQuoteText.verified("Total is 19.95 dollars.", usdFact, "19.95 USD"))
                 .contains("Total is 19.95 USD.");
+        assertThat(CheckoutQuoteText.verified("Il pacchetto CH-50 costa 25,50 franchi.", chfFact, "25,5 CHF"))
+                .contains("Il pacchetto CH-50 costa 25,5 CHF.");
+        assertThat(CheckoutQuoteText.verified("Il pacchetto CH-50 costa 25,50 franchi svizzeri.", chfFact, "25,5 CHF"))
+                .contains("Il pacchetto CH-50 costa 25,5 CHF.");
+        assertThat(CheckoutQuoteText.verified("Il pacchetto CH-50 costa 1 franco.", fact("CH-1", "1", "CHF"), "1 CHF"))
+                .contains("Il pacchetto CH-50 costa 1 CHF.");
+        assertThat(CheckoutQuoteText.verified("La tariffa US-7D costa 19,95 dollari.", usdFact, "19.95 USD"))
+                .contains("La tariffa US-7D costa 19.95 USD.");
+        assertThat(CheckoutQuoteText.verified("La tariffa US-1 costa 1 dollaro.", fact("US-1", "1", "USD"), "1 USD"))
+                .contains("La tariffa US-1 costa 1 USD.");
+        assertThat(CheckoutQuoteText.verified("Il pacchetto EU-7D-10G costa 12,50 euro.", eurFact, "12,5 EUR"))
+                .contains("Il pacchetto EU-7D-10G costa 12,5 EUR.");
     }
 
     @Test
@@ -116,6 +128,7 @@ class CheckoutQuoteTextTest {
         assertThat(CheckoutQuoteText.verified("Total: R$ 100", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 50 reais", fact("BR-100", "100", "BRL"), "100 BRL")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 25.50 Franken", eurFact, "12.5 EUR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 25.50 franchi", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 99,00 CHF", fact("CH-50", "25.50", "CHF"), "25,5 CHF")).isEmpty();
     }
 

@@ -192,6 +192,7 @@ public class GroundedReplyComposer {
             case "es-ES" -> "Lo siento, no puedo ofrecer una respuesta fiable en este momento. Inténtalo de nuevo más tarde o contacta con el servicio de atención al cliente.";
             case "pt-PT" -> "Lamento, mas não me é possível fornecer uma resposta fiável neste momento. Tente novamente mais tarde ou contacte o apoio ao cliente.";
             case "de-DE" -> "Es tut mir leid, aber ich kann derzeit keine zuverlässige Antwort bereitstellen. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Kundenservice.";
+            case "it-IT" -> "Mi dispiace, al momento non posso fornire una risposta affidabile. La preghiamo di riprovare più tardi o di contattare il servizio clienti.";
             case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
             case "ko-KR" -> "현재 신뢰할 수 있는 답변을 준비하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.";
             case "zh-TW" -> "暫時無法可靠地產生此回覆，請稍後再試或聯繫人工客服。";
@@ -209,6 +210,7 @@ public class GroundedReplyComposer {
             case "es-ES" -> "No dispongo de suficiente información verificada para responder con seguridad. ¿Podrías darme más detalles sobre tu consulta?";
             case "pt-PT" -> "Não disponho de informação verificada suficiente para responder com segurança. Pode indicar mais detalhes sobre o seu pedido?";
             case "de-DE" -> "Mir liegen derzeit nicht genügend geprüfte Informationen vor, um sicher zu antworten. Könnten Sie Ihre Anfrage bitte näher erläutern?";
+            case "it-IT" -> "Al momento non dispongo di sufficienti informazioni verificate per rispondere con certezza. Potrebbe fornire maggiori dettagli sulla sua richiesta?";
             case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
             case "ko-KR" -> "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.";
             case "zh-TW" -> "知識庫中暫時沒有足夠的可靠資訊來準確回答，請提供更多詳細資訊。";
@@ -226,6 +228,7 @@ public class GroundedReplyComposer {
             case "es-ES" -> "Indica el modelo de tu teléfono y la versión del sistema operativo para confirmar el ajuste correcto. Te recomendamos también verificar la configuración de conexión con atención al cliente.";
             case "pt-PT" -> "Indique o modelo do seu telemóvel e a versão do sistema operativo para confirmar a definição correta. Recomendamos também verificar as definições de ligação com o apoio ao cliente.";
             case "de-DE" -> "Bitte nennen Sie mir Ihr Telefonmodell und Ihre Betriebssystemversion, damit die richtige Einstellung geprüft werden kann. Bitte prüfen Sie die Verbindungseinstellungen auch mit dem Kundenservice.";
+            case "it-IT" -> "La preghiamo di indicare il modello del telefono e la versione del sistema operativo per verificare l'impostazione corretta. Le consigliamo inoltre di verificare le impostazioni di connessione con il servizio clienti.";
             case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
             case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";
             case "zh-TW" -> "為核實正確的設定選項，請提供手機型號與作業系統版本。連線設定也請向客服確認。";

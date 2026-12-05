@@ -56,6 +56,8 @@ final class UiTerminology {
             case "es-ES" -> LocalLanguageDetector.isSpanish(outside);
             case "pt-PT" -> LocalLanguageDetector.isPortuguese(outside);
             case "de-DE" -> LocalLanguageDetector.isGerman(outside);
+            case "it-IT" -> ReplyLanguages.italianEnabled()
+                    && (LocalLanguageDetector.isItalian(outside) || "it-IT".equals(ReplyLanguagePolicy.detect(outside)));
             case "ru-RU" -> RussianLanguage.isRussian(outside);
             case "th-TH" -> ThaiLanguage.hasScript(outside);
             case "vi","en" -> language.code().equals(LocalLanguageDetector.detect(outside));

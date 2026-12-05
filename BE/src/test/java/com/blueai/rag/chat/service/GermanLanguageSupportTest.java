@@ -500,6 +500,22 @@ class GermanLanguageSupportTest {
         assertThat(ReplyLanguagePolicy.detect("Je voudrais une connexion mobile économique pour Tokyo")).isEqualTo("fr-FR");
     }
 
+    @Test
+    void germanSwitchToItalianRespectsItalianFeatureFlag() {
+        String itFlag = "blueai.chat.italian-enabled";
+        String prevIt = System.getProperty(itFlag);
+        System.clearProperty(itFlag);
+        try {
+            assertThat(ReplyLanguagePolicy.resolve("Antworte auf Italienisch", new ReplyLanguagePolicy.State("de-DE", true), List.of()).code())
+                    .isEqualTo("de-DE");
+            System.setProperty(itFlag, "true");
+            assertThat(ReplyLanguagePolicy.resolve("Antworte auf Italienisch", new ReplyLanguagePolicy.State("de-DE", true), List.of()).code())
+                    .isEqualTo("it-IT");
+        } finally {
+            if (prevIt == null) System.clearProperty(itFlag); else System.setProperty(itFlag, prevIt);
+        }
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = GermanLanguageSupportTest.class.getResourceAsStream(path)) {

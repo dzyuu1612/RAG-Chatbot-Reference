@@ -133,7 +133,7 @@ class FrenchLanguageSupportTest {
     void previewContextValidationAcceptsSupportedLocalesAndRejectsBareZh() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();
-            for (String locale : List.of("vi", "en", "zh-CN", "zh-TW", "zh-HK", "ko", "ko-KR", "ja", "ja-JP", "fr", "fr-FR", "es", "es-ES", "pt", "pt-PT", "pt-BR", "de", "de-DE", "de-AT", "de-CH", "ru", "ru-RU", "th", "th-TH")) {
+            for (String locale : List.of("vi", "en", "zh-CN", "zh-TW", "zh-HK", "ko", "ko-KR", "ja", "ja-JP", "fr", "fr-FR", "es", "es-ES", "pt", "pt-PT", "pt-BR", "de", "de-DE", "de-AT", "de-CH", "it", "it-IT", "it-CH", "ru", "ru-RU", "th", "th-TH")) {
                 var ctx = new com.blueai.studio.dto.BotStudioDtos.PreviewContext(
                         null, null, null, java.util.Map.of(), null, java.util.Map.of(), null, locale, true);
                 assertThat(validator.validate(ctx)).isEmpty();

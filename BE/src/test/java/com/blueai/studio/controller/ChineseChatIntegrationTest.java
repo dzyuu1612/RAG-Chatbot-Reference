@@ -358,7 +358,7 @@ class ChineseChatIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zh", "it-IT", "sv-SE", "nl-NL"})
+    @ValueSource(strings = {"zh", "pl-PL", "sv-SE", "nl-NL"})
     void previewDtoRejectsUnsupportedReplyLanguage(String language) throws Exception {
         var configuration = chineseDialog(false);
         var response = preview(configuration, language).andExpect(status().isBadRequest())
