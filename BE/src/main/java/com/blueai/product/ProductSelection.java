@@ -115,7 +115,7 @@ final class ProductSelection {
                     + "|\\bse\\b.*\\b(?:" + ITALIAN_ORDINAL_WORD + "|piano|pacchetto|tariffa|opzione|economic[oa]|car[oa]|costos[oa])\\b"
                     + "|\\b(?:" + ITALIAN_ORDINAL_WORD + ")\\b.*\\b(?:e|o|oppure)\\s+(?:il|la|lo|l['’])\\s*(?:" + ITALIAN_ORDINAL_WORD + ")\\b");
 
-    private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)|(?:dos|dois|duas|2|tres|3|cuatro|quatro|4|cinco|5|seis|6)\\s+(?:primer[oa]s\\s+|primeir[oa]s\\s+)?(?:paquetes|planes|opciones|pacotes|planos|opcoes)|(?:zwei|2|drei|3|vier|4|funf|fuenf|5|sechs|6)\\s+(?:ersten?\\s+)?(?:tarife|pakete|optionen|angebote)|(?:due|2|tre|3|quattro|4|cinque|5|sei|6)\\s+(?:prim[ei]\\s+)?(?:piani|pacchetti|tariffe|opzioni|offerte)");
+    private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)|(?:dos|dois|duas|2|tres|3|cuatro|quatro|4|cinco|5|seis|6)\\s+(?:primer[oa]s\\s+|primeir[oa]s\\s+)?(?:paquetes|planes|opciones|pacotes|planos|opcoes)|(?:zwei|2|drei|3|vier|4|funf|fuenf|5|sechs|6)\\s+(?:ersten?\\s+)?(?:tarife|pakete|optionen|angebote)|(?:due|2|tre|3|quattro|4|cinque|5|sei|6)\\s+(?:prim[ei]\\s+)?(?:piani|pacchetti|tariffe|opzioni|offerte)|(?:ال)?باقتين|(?:ال)?خيارين|(?:ال)?خطتين|(?:ال)?شريحتين|اول\\s+(?:باقتين|خيارين)|(?:2|اثنتين|اثنين|ثلاث)\\s+(?:باقات|خيارات|خطط)|(?:दो|तीन|चार)\\s+(?:प्लान|पैकेज|विकल्प)|(?:ສອງ|ສາມ)\\s*(?:ແພັກເກັດ|ແພັກ|ຕົວເລືອກ)|(?:ពីរ|បី)\\s*(?:កញ្ចប់|ជម្រើស)");
     private static final Pattern SET_MEMBERSHIP_PLURAL = Pattern.compile(
             "\\b(?:trong|cua|giua|tu|out\\s+of|from|of|among|between|(?:de|entre)\\s+(?:los|las|estos|estas|esos|esas|os|as|estes|estas|esses|essas)|(?:tra|di|fra)\\s+(?:i|le|questi|queste|quei|quelle)|aus\\s+(?:diesen|den)|das|dos)\\s+(?:(?:tat\\s+ca|all|the|these|those|may|cac|nhung)\\s+)*"
                     + "(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|two|three|dos|dois|duas|tres|cuatro|quatro|cinco|seis|zwei|drei|vier|funf|fuenf|due|tre|quattro|cinque|sei)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?|paquetes|planes|opciones|pacotes|planos|opcoes|tarife|pakete|optionen|angebote|piani|pacchetti|tariffe|opzioni|offerte)");
@@ -132,7 +132,8 @@ final class ProductSelection {
             +"|\\b(?:(?:el|la)\\s+)?mas\\s+(?:barat[oa]|economic[oa])\\b|\\b(?:el|la)\\s+de\\s+menor\\s+precio\\b|\\bprecio\\s+mas\\s+bajo\\b"
             +"|\\b(?:g(?:u|ue)nstigste[nrs]?|billigste[nrs]?|preiswerteste[nrs]?|am\\s+g(?:u|ue)nstigsten|am\\s+billigsten|niedrigster\\s+preis)\\b"
             +"|\\b(?:(?:il|la)\\s+)?(?:pi[uù]\\s+(?:economic[oa]|conveniente|a\\s+buon\\s+mercato)|meno\\s+car[oa]|prezzo\\s+(?:pi[uù]\\s+)?basso)\\b"
-            +"|ถูกที่สุด|ถูกสุด|ราคาถูกที่สุด|ราคาต่ำที่สุด|ราคาต่ำสุด|ประหยัดที่สุด");
+            +"|ถูกที่สุด|ถูกสุด|ราคาถูกที่สุด|ราคาต่ำที่สุด|ราคาต่ำสุด|ประหยัดที่สุด"
+            +"|सबसे\\s*(?:सस्ता|सस्ते|सस्ती|किफ\u093Cायती|कम\\s*कीमत)|ຖືກທີ່ສຸດ|ລາຄາຖືກທີ່ສຸດ|ປະຢັດທີ່ສຸດ|ລາຄາຕ່ຳທີ່ສຸດ|ថោកបំផុត|តម្លៃថោកបំផុត|តម្លៃទាបបំផុត|(?<![\\p{L}\\d])(?:ال)?ارخص|اقل\\s*سعر");
     private static final Pattern HIGHEST_DATA_PREFERENCE=Pattern.compile(
             "\\b(?:highest\\s+data|most\\s+data|largest\\s+data|biggest\\s+data|max(?:imum)?\\s+data)\\b"
             +"|nhieu\\s+(?:data|du\\s+lieu|dung\\s+luong)\\s+nhat|(?:data|du\\s+lieu|dung\\s+luong)\\s+(?:nhieu|lon|cao)\\s+nhat"
@@ -143,7 +144,8 @@ final class ProductSelection {
             +"|\\b(?:(?:el|la)\\s+)?(?:con\\s+)?mas\\s+(?:datos|gigas|capacidad)\\b|\\bmayor\\s+(?:cantidad|volumen)\\s+de\\s+datos\\b"
             +"|\\b(?:meiste[ns]?\\s+(?:daten|datenvolumen|gb|gigabytes?)|gr(?:o|oe)sstes?\\s+datenvolumen|maximales?\\s+datenvolumen|mit\\s+dem\\s+meisten\\s+datenvolumen)\\b"
             +"|\\b(?:(?:il|la)\\s+)?(?:con\\s+pi[uù]\\s+(?:dati|giga)|pi[uù]\\s+(?:dati|giga)|maggior\\s+(?:quantit[aà]\\s+di\\s+dati|volume\\s+di\\s+dati|numero\\s+di\\s+giga)|massimo\\s+(?:di\\s+dati|volume\\s+dati))\\b"
-            +"|(?:เน็ต|ดาต้า|อินเทอร์เน็ต|ข้อมูล)(?:เยอะ|มาก|สูง)ที่สุด|(?:ได้)?(?:เน็ต|ดาต้า|ข้อมูล)เยอะสุด|ปริมาณข้อมูลมากที่สุด");
+            +"|(?:เน็ต|ดาต้า|อินเทอร์เน็ต|ข้อมูล)(?:เยอะ|มาก|สูง)ที่สุด|(?:ได้)?(?:เน็ต|ดาต้า|ข้อมูล)เยอะสุด|ปริมาณข้อมูลมากที่สุด"
+            +"|सबसे\\s*(?:ज\u093C्यादा|ज्यादा|अधिक)\\s*(?:डेटा|जीबी|इंटरनेट)|अधिकतम\\s*(?:डेटा|जीबी)|(?:ເນັດ|ຂໍ້ມູນ|ດາຕ້າ)\\s*(?:ຫຼາຍ|ຫລາຍ|ສູງ)ທີ່ສຸດ|(?:ទិន្នន័យ|អ៊ីនធឺណិត|ជី)\\s*(?:ច្រើន|ខ្ពស់)បំផុត|(?:اكبر|اكثر|اعلي)\\s*(?:حجم\\s*|كمي[ةه]\\s*)?(?:بيانات|انترنت|نت|جيجا)|اقصي\\s*(?:بيانات|انترنت)");
     private static final Pattern HIGHEST_PRICE_PREFERENCE = Pattern.compile(
             "\\b(?:most\\s+expensive|highest\\s+price|priciest|top\\s+price)\\b"
             + "|\\b(?:dat\\s+nhat|mac\\s+nhat|gia\\s+cao\\s+nhat|nhieu\\s+tien\\s+nhat|cao\\s+cap\\s+nhat)\\b"
@@ -155,7 +157,8 @@ final class ProductSelection {
             + "|\\b(?:(?:el|la)\\s+)?mas\\s+car[oa]\\b|\\b(?:el|la)\\s+de\\s+mayor\\s+precio\\b|\\bprecio\\s+mas\\s+alto\\b"
             + "|\\b(?:teuerste[nrs]?|am\\s+teuersten|h(?:o|oe)chster\\s+preis)\\b"
             + "|\\b(?:(?:il|la)\\s+)?(?:pi[uù]\\s+(?:car[oa]|costos[oa])|prezzo\\s+(?:pi[uù]\\s+)?alto)\\b"
-            + "|แพงที่สุด|แพงสุด|ราคาแพงที่สุด|ราคาแพงสุด|ราคาสูงสุด|ราคาสูงที่สุด");
+            + "|แพงที่สุด|แพงสุด|ราคาแพงที่สุด|ราคาแพงสุด|ราคาสูงสุด|ราคาสูงที่สุด"
+            + "|सबसे\\s*(?:महंगा|महँगा|महंगे|महँगे|महंगी)|ແພງທີ່ສຸດ|ລາຄາແພງທີ່ສຸດ|ລາຄາສູງທີ່ສຸດ|ថ្លៃបំផុត|តម្លៃថ្លៃបំផុត|តម្លៃខ្ពស់បំផុត|(?<![\\p{L}\\d])(?:ال)?اغلي|اعلي\\s*سعر");
     private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
             "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
             +"|\\b(?:this|that)\\s+(?:one|plan|package|option|esim)\\b"
@@ -230,7 +233,12 @@ final class ProductSelection {
 
     static boolean isBareOrderClose(String text) {
         if (text == null || text.isBlank()) return false;
-        return ThaiSalesInput.bareOrder(text) || BARE_ORDER_CLOSE.matcher(ProductCatalogService.normalize(text)).matches();
+        return ThaiSalesInput.bareOrder(text)
+                || HindiSalesInput.bareOrder(text)
+                || LaoSalesInput.bareOrder(text)
+                || KhmerSalesInput.bareOrder(text)
+                || ArabicSalesInput.bareOrder(text)
+                || BARE_ORDER_CLOSE.matcher(ProductCatalogService.normalize(text)).matches();
     }
 
     static Preference preference(String text) {
@@ -251,8 +259,16 @@ final class ProductSelection {
     }
 
     static PriceChoice priceChoice(String text) {
-        if (ThaiSalesInput.enabled(text)) return ThaiSalesInput.priceChoice(text);
+        if (text == null || text.isBlank()) return null;
         String normalized = ProductCatalogService.normalize(text);
+        if (Pattern.compile("(?iu)\\bbudget\\b|งบ(?:ประมาณ)?|बजट|ງົບ(?:ປະມານ)?|ថវិកា|(?:ب)?ميزاني[ةه]").matcher(normalized).find()) {
+            return null;
+        }
+        if (ThaiSalesInput.enabled(text)) return ThaiSalesInput.priceChoice(text);
+        if (HindiSalesInput.enabled(text)) return HindiSalesInput.priceChoice(text);
+        if (LaoSalesInput.enabled(text)) return LaoSalesInput.priceChoice(text);
+        if (KhmerSalesInput.enabled(text)) return KhmerSalesInput.priceChoice(text);
+        if (ArabicSalesInput.enabled(text)) return ArabicSalesInput.priceChoice(text);
         var spanishPrice = SPANISH_PRICE_CHOICE.matcher(normalized);
         if (spanishPrice.find() && !SPANISH_REFUSAL.matcher(normalized).find()
                 && !SPANISH_QUESTION.matcher(normalized).find()
@@ -328,7 +344,12 @@ final class ProductSelection {
     static boolean isDeicticThisPlan(String text) {
         if (text == null || text.isBlank()) return false;
         String normalized = ProductCatalogService.normalize(text);
-        return ThaiSalesInput.thisPlan(text) || DEICTIC_THIS_PLAN.matcher(normalized).find()
+        return ThaiSalesInput.thisPlan(text)
+                || HindiSalesInput.thisPlan(text)
+                || LaoSalesInput.thisPlan(text)
+                || KhmerSalesInput.thisPlan(text)
+                || ArabicSalesInput.thisPlan(text)
+                || DEICTIC_THIS_PLAN.matcher(normalized).find()
                 || RussianSalesInput.enabled(normalized) && normalized.matches(".*(?<!\\p{L})(?:(?:этот|тот)\\s+(?:пакет|тариф|вариант|план)|(?:эт[ау]|т[ау])\\s+(?:e-?sim|симк?[ау]|опци[яю])|это\\s+предложение)(?!\\p{L}).*");
     }
 
@@ -346,11 +367,60 @@ final class ProductSelection {
                 return false;
             }
         }
+        if (HindiSalesInput.enabled(text)) {
+            if (HindiSalesInput.confirmedChoice(text)) {
+                return !ProductQueryParser.isSupportQuery(normalized)
+                        && (HindiSalesInput.bareOrder(text) || HindiSalesInput.thisPlan(text) || HindiSalesInput.ordinal(text) != null
+                            || HindiSalesInput.priceChoice(text) != null || preference(text) != Preference.NONE
+                            || SKU_CODE.matcher(text).find());
+            }
+            if (HindiSalesInput.hasChoiceVerb(text) || HindiSalesInput.isUnconfirmed(text)) {
+                return false;
+            }
+        }
+        if (LaoSalesInput.enabled(text)) {
+            if (LaoSalesInput.confirmedChoice(text)) {
+                return !ProductQueryParser.isSupportQuery(normalized)
+                        && (LaoSalesInput.bareOrder(text) || LaoSalesInput.thisPlan(text) || LaoSalesInput.ordinal(text) != null
+                            || LaoSalesInput.priceChoice(text) != null || preference(text) != Preference.NONE
+                            || SKU_CODE.matcher(text).find());
+            }
+            if (LaoSalesInput.hasChoiceVerb(text) || LaoSalesInput.isUnconfirmed(text)) {
+                return false;
+            }
+        }
+        if (KhmerSalesInput.enabled(text)) {
+            if (KhmerSalesInput.confirmedChoice(text)) {
+                return !ProductQueryParser.isSupportQuery(normalized)
+                        && (KhmerSalesInput.bareOrder(text) || KhmerSalesInput.thisPlan(text) || KhmerSalesInput.ordinal(text) != null
+                            || KhmerSalesInput.priceChoice(text) != null || preference(text) != Preference.NONE
+                            || SKU_CODE.matcher(text).find());
+            }
+            if (KhmerSalesInput.hasChoiceVerb(text) || KhmerSalesInput.isUnconfirmed(text)) {
+                return false;
+            }
+        }
+        if (ArabicSalesInput.enabled(text)) {
+            if (ArabicSalesInput.confirmedChoice(text)) {
+                return !ProductQueryParser.isSupportQuery(normalized)
+                        && (ArabicSalesInput.bareOrder(text) || ArabicSalesInput.thisPlan(text) || ArabicSalesInput.ordinal(text) != null
+                            || ArabicSalesInput.priceChoice(text) != null || preference(text) != Preference.NONE
+                            || SKU_CODE.matcher(text).find());
+            }
+            if (ArabicSalesInput.hasChoiceVerb(text) || ArabicSalesInput.isUnconfirmed(text)) {
+                return false;
+            }
+        }
         if (FRENCH_REFUSAL.matcher(normalized).find() || SPANISH_REFUSAL.matcher(normalized).find()
                 || PORTUGUESE_REFUSAL.matcher(normalized).find() || GERMAN_REFUSAL.matcher(normalized).find()
-                || ITALIAN_REFUSAL.matcher(normalized).find()) return false;
+                || ITALIAN_REFUSAL.matcher(normalized).find()
+                || HindiSalesInput.enabled(text) && HindiSalesInput.no(text)
+                || LaoSalesInput.enabled(text) && LaoSalesInput.no(text)
+                || KhmerSalesInput.enabled(text) && KhmerSalesInput.no(text)
+                || ArabicSalesInput.enabled(text) && ArabicSalesInput.no(text)) return false;
         if (!EXPLICIT_CLOSE_VERB.matcher(normalized).find()
-                && (SPANISH_QUESTION.matcher(normalized).find() || SPANISH_UNCONFIRMED_CHOICE.matcher(normalized).find()
+                && (text.strip().endsWith("؟")
+                || SPANISH_QUESTION.matcher(normalized).find() || SPANISH_UNCONFIRMED_CHOICE.matcher(normalized).find()
                 || PORTUGUESE_QUESTION.matcher(normalized).find() || PORTUGUESE_UNCONFIRMED_CHOICE.matcher(normalized).find()
                 || GERMAN_QUESTION.matcher(normalized).find() || GERMAN_UNCONFIRMED_CHOICE.matcher(normalized).find()
                 || ITALIAN_QUESTION.matcher(normalized).find() || ITALIAN_UNCONFIRMED_CHOICE.matcher(normalized).find())) {
@@ -381,6 +451,22 @@ final class ProductSelection {
         if (ThaiSalesInput.enabled(text)) {
             Integer thai = ThaiSalesInput.ordinal(text);
             if (thai != null) return thai;
+        }
+        if (HindiSalesInput.enabled(text)) {
+            Integer hindi = HindiSalesInput.ordinal(text);
+            if (hindi != null) return hindi;
+        }
+        if (LaoSalesInput.enabled(text)) {
+            Integer lao = LaoSalesInput.ordinal(text);
+            if (lao != null) return lao;
+        }
+        if (KhmerSalesInput.enabled(text)) {
+            Integer khmer = KhmerSalesInput.ordinal(text);
+            if (khmer != null) return khmer;
+        }
+        if (ArabicSalesInput.enabled(text)) {
+            Integer arabic = ArabicSalesInput.ordinal(text);
+            if (arabic != null) return arabic;
         }
         String normalized=ProductCatalogService.normalize(text);
         String withoutSetContext = SET_MEMBERSHIP_PLURAL.matcher(normalized).replaceAll(" ");
@@ -486,6 +572,10 @@ final class ProductSelection {
                 || com.blueai.rag.chat.service.ReplyLanguages.italianEnabled() && normalized.contains("piani dal catalogo sincronizzato")
                 || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("пакеты из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("แพ็กเกจจากแค็ตตาล็อกที่ซิงค์แล้ว")
+                || com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled() && normalized.contains("सिंक किए गए कैटलॉग के प्लान")
+                || com.blueai.rag.chat.service.ReplyLanguages.laoEnabled() && normalized.contains("ແພັກເກັດຈາກແຄັດຕາລັອກທີ່ຊິງຄ໌ແລ້ວ")
+                || com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled() && normalized.contains("កញ្ចប់ពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម")
+                || com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled() && normalized.contains("الباقات المتوفرة في الكتالوج المتزامن")
                 || com.blueai.rag.chat.service.ReplyLanguages.traditionalChineseEnabled()
                 && (content.contains("已同步目錄中的方案") || content.contains("已同步目錄中的 eSIM 方案") || content.contains("已同步目錄中的套餐"));
         boolean orderHeader = normalized.contains("you have selected the following esim plan from the synchronized catalogue")
@@ -500,6 +590,10 @@ final class ProductSelection {
                 || com.blueai.rag.chat.service.ReplyLanguages.italianEnabled() && normalized.contains("ha selezionato il seguente piano esim dal catalogo sincronizzato")
                 || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("คุณเลือกแพ็กเกจ esim ต่อไปนี้")
+                || com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled() && normalized.contains("आपने सिंक किए गए कैटलॉग से निम्नलिखित esim प्लान चुना है")
+                || com.blueai.rag.chat.service.ReplyLanguages.laoEnabled() && normalized.contains("ທ່ານເລືອກແພັກເກັດ esim ຕໍ່ໄປນີ້ຈາກແຄັດຕາລັອກທີ່ຊິງຄ໌ແລ້ວ")
+                || com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled() && normalized.contains("លោកអ្នកបានជ្រើសរើសកញ្ចប់ esim ខាងក្រោមពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម")
+                || com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled() && normalized.contains("لقد اخترت باقة esim التالية من الكتالوج المتزامن")
                 || com.blueai.rag.chat.service.ReplyLanguages.traditionalChineseEnabled()
                 && (content.contains("已同步目錄中的 eSIM 方案") || content.contains("已同步目錄中的方案") || content.contains("已同步目錄中的套餐"));
         if (!listHeader && !orderHeader) return List.of();

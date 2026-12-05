@@ -520,8 +520,54 @@ class ProductCatalogToolAgentTest {
                 .contains("PRICE_ASC")
                 .contains("INSPECT_DISPLAYED")
                 .contains("KB_ONLY")
+                .contains("INR")
+                .contains("LAK")
+                .contains("KHR")
+                .contains("SAR")
+                .contains("AED")
+                .contains("QAR")
+                .contains("KWD")
+                .contains("EGP")
+                .contains("MAD")
                 .contains("carrier/SIM lock")
                 .contains("weather/airport/transport");
+    }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void passesIndicMekongArabicLanguageSwitchesAndGreetingsToKbWithoutToolCall() {
+        String[] flags = {
+                "blueai.chat.hindi-enabled",
+                "blueai.chat.lao-enabled",
+                "blueai.chat.khmer-enabled",
+                "blueai.chat.arabic-enabled"
+        };
+        String[] prev = new String[flags.length];
+        for (int i = 0; i < flags.length; i++) {
+            prev[i] = System.getProperty(flags[i]);
+            System.setProperty(flags[i], "true");
+        }
+        try {
+            for (String turn : List.of(
+                    "हिंदी में जवाब दें",
+                    "नमस्ते",
+                    "ຕອບເປັນພາສາລາວ",
+                    "ສະບາຍດີ",
+                    "សូមឆ្លើយជាភាសាខ្មែរ",
+                    "សួស្តី",
+                    "تحدث بالعربية",
+                    "مرحباً"
+            )) {
+                var resolution = agent.resolve(turn, List.of(), false, null);
+                assertThat(resolution.outcome()).as(turn).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            }
+            verifyNoInteractions(completionClient);
+        } finally {
+            for (int i = 0; i < flags.length; i++) {
+                if (prev[i] == null) System.clearProperty(flags[i]);
+                else System.setProperty(flags[i], prev[i]);
+            }
+        }
     }
 
     @Nested
@@ -690,6 +736,48 @@ class ProductCatalogToolAgentTest {
                     new ProductCatalogService.Budget(new BigDecimal("100"), "BRL"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
                     .extracting(ProductFacts::sku).containsExactly("BR-1");
+        }
+
+        @Test
+        void searchForLlmToolAcceptsIndicMekongAndGccMenaBudgets() {
+            syncPlans(
+                    plan("IN-1", "IN", "Asia", 7, "3072", 1, "100000", "INR"),
+                    plan("LA-1", "LA", "Asia", 7, "3072", 1, "500000", "LAK"),
+                    plan("KH-1", "KH", "Asia", 7, "3072", 1, "200000", "KHR"),
+                    plan("SA-1", "SA", "Middle East", 7, "3072", 1, "50", "SAR"),
+                    plan("AE-1", "AE", "Middle East", 7, "3072", 1, "100", "AED"),
+                    plan("QAT-1", "QA", "Middle East", 7, "3072", 1, "75", "QAR"),
+                    plan("KW-1", "KW", "Middle East", 7, "3072", 1, "1.50", "KWD"),
+                    plan("EG-1", "EG", "Africa", 7, "3072", 1, "500", "EGP"),
+                    plan("MA-1", "MA", "Africa", 7, "3072", 1, "150", "MAD")
+            );
+            assertThat(realCatalog.searchForLlmTool(Set.of("IN"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("100000"), "INR"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("IN-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("LA"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("500000"), "LAK"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("LA-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("KH"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("200000"), "KHR"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("KH-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("SA"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("50"), "SAR"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("SA-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("AE"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("100"), "AED"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("AE-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("QA"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("75"), "QAR"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("QAT-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("KW"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("2"), "KWD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("KW-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("EG"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("500"), "EGP"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("EG-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("MA"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("150"), "MAD"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts()).extracting(ProductFacts::sku).containsExactly("MA-1");
         }
     }
 }

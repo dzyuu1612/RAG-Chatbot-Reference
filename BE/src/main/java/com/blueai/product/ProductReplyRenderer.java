@@ -61,7 +61,7 @@ final class ProductReplyRenderer {
         vars.put("selected_price", formatPrice(language, fact));
         vars.put("selected_days", fact.validityDays() == null
                 ? tr(language, "reply.unknownValidity")
-                : fact.validityDays() + tr(language, "reply.daySuffix"));
+                : formatValidityDays(language, fact.validityDays()));
         vars.put("selected_data", ProductLabels.data(fact.data(), language));
         vars.put("selected_coverage", formatCoverage(language, fact));
         boolean sandbox = fact.provenance() != null && "SANDBOX".equals(fact.provenance().environment());
@@ -133,7 +133,7 @@ final class ProductReplyRenderer {
             text.append("; ").append(tr(language, "reply.coverage")).append(formatCoverage(language, fact));
             text.append("; ").append(tr(language, "reply.validity"));
             text.append(fact.validityDays() == null ? tr(language, "reply.unknownValidity")
-                    : fact.validityDays() + tr(language, "reply.daySuffix"));
+                    : formatValidityDays(language, fact.validityDays()));
             text.append("; ").append(tr(language, "reply.data"));
             ProductFacts.DataAllowance data = fact.data();
             if (data == null) text.append(tr(language, "reply.unknownData"));
@@ -158,6 +158,9 @@ final class ProductReplyRenderer {
         boolean sandbox = facts.stream().anyMatch(fact -> fact.provenance() != null && "SANDBOX".equals(fact.provenance().environment()));
         if (sandbox) text.append('\n').append(tr(language, "reply.sandbox"));
         text.append('\n').append(tr(language, "reply.sync"));
+    }
+    private static String formatValidityDays(String language, int days) {
+        return language.startsWith("ar") ? ArabicSalesInput.formatDays(days) : days + tr(language, "reply.daySuffix");
     }
     private static String formatCoverage(String language, ProductFacts fact) {
         return fact.countryCodes().isEmpty()

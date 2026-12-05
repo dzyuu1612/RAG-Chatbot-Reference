@@ -22,6 +22,10 @@ final class ProductLabels {
                 : lower.startsWith("de") ? Locale.GERMANY
                 : lower.startsWith("it") ? Locale.ITALY
                 : lower.startsWith("th") ? Locale.forLanguageTag("th-TH")
+                : lower.startsWith("hi") ? Locale.forLanguageTag("hi-IN-u-nu-latn")
+                : lower.startsWith("lo") ? Locale.forLanguageTag("lo-LA")
+                : lower.startsWith("km") ? Locale.forLanguageTag("km-KH")
+                : lower.startsWith("ar") ? Locale.forLanguageTag("ar-SA-u-nu-latn")
                 : lower.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }
     static String label(String language, String key) {
@@ -34,7 +38,9 @@ final class ProductLabels {
     static String name(ProductFacts fact, String language) {
         String destination = fact.countryCodes().size() == 1 ? country(fact.countryCodes().iterator().next(),language)
                 : label(language,fact.countryCodes().isEmpty() ? "travelEsim" : "multiCountry");
+        boolean arabic = language != null && language.toLowerCase(Locale.ROOT).startsWith("ar");
         String validity = fact.validityDays() == null ? label(language,"validityUnknown")
+                : arabic ? ArabicSalesInput.formatDays(fact.validityDays())
                 : fact.validityDays() + " " + label(language,"days");
         return destination + " · " + data(fact.data(),language) + " · " + validity;
     }

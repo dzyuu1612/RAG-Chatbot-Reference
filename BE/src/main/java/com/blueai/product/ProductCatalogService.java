@@ -73,7 +73,7 @@ public class ProductCatalogService {
                             .append(item.path("name").textValue()).append(' ').append(item.path("regional").asText(""));
                     for (String code : countries) {
                         Locale country = new Locale.Builder().setRegion(code).build();
-                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.JAPANESE, Locale.KOREAN, Locale.FRENCH, Locale.GERMAN, Locale.ITALIAN, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("pt-PT")))
+                        for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.JAPANESE, Locale.KOREAN, Locale.FRENCH, Locale.GERMAN, Locale.ITALIAN, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("pt-PT"), Locale.forLanguageTag("hi-IN"), Locale.forLanguageTag("lo-LA"), Locale.forLanguageTag("km-KH"), Locale.forLanguageTag("ar-SA")))
                             search.append(' ').append(country.getDisplayCountry(language));
                     }
                     String sku = item.path("sku").textValue();
@@ -497,6 +497,11 @@ public class ProductCatalogService {
         return Normalizer.normalize(Normalizer.normalize(Normalizer.normalize(value,Normalizer.Form.NFKC),Normalizer.Form.NFD)
                 .replaceAll("(?<=\\p{IsLatin})\\p{M}+", "")
                 .replace('đ','d').replace('Đ','D').toLowerCase(Locale.ROOT).replace("ß", "ss"),Normalizer.Form.NFC)
-                .replace("\u0e4d\u0e32", "ำ");
+                .replace("\u0e4d\u0e32", "ำ")
+                .replace("\u0ecd\u0eb2", "\u0eb3")
+                .replaceAll("[\\u200B\\u200C\\u200D\\uFEFF]", "")
+                .replaceAll("[\\u0640\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]", "")
+                .replaceAll("[أإآٱ]", "ا")
+                .replace('ى', 'ي');
     }
 }

@@ -118,12 +118,18 @@ final class ProductHybridCoordinator {
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(trimmed)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(trimmed)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)) return false;
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (skipZoneA) return false;
             if (ProductQueryParser.isSupportQuery(normalized)) return false;
-            if (TRIVIAL_GREETING.matcher(normalized).matches() || RussianSalesInput.greeting(normalized) || ThaiSalesInput.greeting(normalized)) return false;
+            if (TRIVIAL_GREETING.matcher(normalized).matches() || RussianSalesInput.greeting(normalized) || ThaiSalesInput.greeting(normalized)
+                    || HindiSalesInput.greeting(trimmed) || LaoSalesInput.greeting(trimmed)
+                    || KhmerSalesInput.greeting(trimmed) || ArabicSalesInput.greeting(trimmed)) return false;
             if (ProductSalesFlow.acknowledgement(normalized)
                     && !HYBRID_SIGNAL.matcher(normalized).find()
                     && !ProductSelection.isDeicticThisPlan(trimmed)
@@ -132,7 +138,9 @@ final class ProductHybridCoordinator {
                 return false;
             }
             return state != null || answer.continuation() != null || HYBRID_SIGNAL.matcher(normalized).find()
-                    || RussianSalesInput.hybridSignal(normalized) || ThaiSalesInput.hybridSignal(normalized);
+                    || RussianSalesInput.hybridSignal(normalized) || ThaiSalesInput.hybridSignal(normalized)
+                    || HindiSalesInput.hybridSignal(trimmed) || LaoSalesInput.hybridSignal(trimmed)
+                    || KhmerSalesInput.hybridSignal(trimmed) || ArabicSalesInput.hybridSignal(trimmed);
         }
         if (answer.status() == ProductAdvisor.Status.NEEDS_DETAILS) {
             if (answer.details().contains(ProductAdvisor.Detail.SELECTION)
