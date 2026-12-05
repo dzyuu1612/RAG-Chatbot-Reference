@@ -45,6 +45,10 @@ describe('standalone widget IME submission', () => {
     ['Spanish', 'Cuanto', '¿Cuánto cuesta la eSIM para España?'],
     ['Portuguese', 'Quanto', 'Qual é o preço e cobertura do eSIM em Lisboa?'],
     ['Thai', 'ช่วย', 'ติดตั้ง eSIM บน iPhone ยังไง'],
+    ['Hindi', 'नमस्ते', 'जापान के लिए 7 दिन का eSIM कितने का है?'],
+    ['Lao', 'ສະບາຍດີ', 'ຂໍຊື້ eSIM ໄປຍີ່ປຸ່ນ 7 ມື້'],
+    ['Khmer', 'សួស្តី', 'តើមាន eSIM សម្រាប់ជប៉ុន 7 ថ្ងៃទេ?'],
+    ['Arabic', 'مرحبا', 'أريد شريحة eSIM لليابان لمدة 7 أيام'],
   ])('confirms %s composition without sending, guards Safari compositionend timing, then sends on the next Enter', async (_language, partial, complete) => {
     vi.useFakeTimers();
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
@@ -504,6 +508,10 @@ describe('standalone widget IME submission', () => {
     ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
     ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
     ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],
+    ['hi-IN', 'WIDGET_RATE_LIMITED', '27', '27 सेकंड'],
+    ['lo-LA', 'WIDGET_RATE_LIMITED', '27', '27 ວິນາທີ'],
+    ['km-KH', 'WIDGET_RATE_LIMITED', '27', '27 វិនាទី'],
+    ['ar-SA', 'WIDGET_RATE_LIMITED', '27', '27 ثانية'],
     ['vi', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
     ['en', 'RAG_RATE_LIMITED', '27', '27 giây'],
     ['zh-CN', 'WIDGET_RATE_LIMITED', '27', '27 giây'],
@@ -582,5 +590,157 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.querySelectorAll('.row.user')).toHaveLength(1));
     expect(input.value).toBe('');
+  });
+
+  it('isolates Shadow DOM host direction to LTR, sets dir="auto" and BiDi CSS on bubble/input/notice, and wraps LTR islands XSS-safely', async () => {
+    const css = shadow.querySelector('style')!.textContent!;
+    expect(css).toMatch(/:host\s*\{[^}]*direction:\s*ltr;/);
+    expect(css).toMatch(/\.bubble\s*\{[^}]*line-height:\s*1\.7;[^}]*unicode-bidi:\s*plaintext;\s*text-align:\s*start;/);
+    expect(css).toContain('Noto Sans Devanagari');
+    expect(css).toContain('Noto Sans Lao');
+    expect(css).toContain('Noto Sans Khmer');
+    expect(css).toContain('Noto Sans Arabic');
+    expect(css).toMatch(/\.input\s*\{[^}]*unicode-bidi:\s*plaintext;\s*text-align:\s*start;/);
+    expect(css).toMatch(/\.notice\s*\{[^}]*unicode-bidi:\s*plaintext;\s*text-align:\s*start;/);
+    expect(input.getAttribute('dir')).toBe('auto');
+    expect(shadow.querySelector('.notice')!.getAttribute('dir')).toBe('auto');
+
+    const rtlReply = 'اطلب *#06# للتحقق من باقة BLU-ESIM-04-SOUTH -7D-3072-5A665956 بسعر 1,183,000 VND وسعة 500MB-1.5GB عبر https://example.com/esim?id=123#top. ثم افتح Settings > Cellular > Add eSIM لضبط APN و <script>alert(1)</script> مرحبا';
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ result: { message: rtlReply } }), { status: 200 }));
+    input.value = 'كيف أثبت eSIM؟';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelectorAll('.row.assistant .bubble')).toHaveLength(1));
+
+    const userBubble = shadow.querySelector('.row.user .bubble')!;
+    const assistantBubble = shadow.querySelector('.row.assistant .bubble')!;
+    expect(userBubble.getAttribute('dir')).toBe('auto');
+    expect(assistantBubble.getAttribute('dir')).toBe('auto');
+    expect(assistantBubble.querySelectorAll('script')).toHaveLength(0);
+    expect(assistantBubble.textContent).toBe(rtlReply);
+
+    const islands = Array.from(assistantBubble.querySelectorAll<HTMLSpanElement>('span[dir="ltr"]'));
+    expect(islands.every(span => span.style.unicodeBidi === 'isolate')).toBe(true);
+    expect(islands.map(span => span.textContent)).toEqual([
+      '*#06#',
+      'BLU-ESIM-04-SOUTH -7D-3072-5A665956',
+      '1,183,000 VND',
+      '500MB-1.5GB',
+      'https://example.com/esim?id=123#top',
+      'Settings > Cellular > Add eSIM',
+      'APN',
+    ]);
+
+    // LTR-only message adds no extra span wrappers.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ result: { message: 'Use *#06# for eSIM APN.' } }), { status: 200 }));
+    input.value = 'Check LTR';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelectorAll('.row.assistant .bubble')).toHaveLength(2));
+    const ltrBubble = shadow.querySelectorAll('.row.assistant .bubble')[1];
+    expect(ltrBubble.querySelectorAll('span')).toHaveLength(0);
+    expect(ltrBubble.textContent).toBe('Use *#06# for eSIM APN.');
+  });
+
+  it.each([
+    ['hi-IN', 'जापान eSIM की कीमत क्या है?', '19', '19 सेकंड', 'संदेश नहीं भेजा जा सका', 'चैट सत्र समाप्त हो गया है। नया सत्र शुरू करने के लिए कृपया अपना संदेश फिर से भेजें।', 'चैटबॉट अभी प्रकाशित नहीं हुआ'],
+    ['lo-LA', 'ຂໍຊື້ eSIM ໄປຍີ່ປຸ່ນ 7 ມື້', '19', '19 ວິນາທີ', 'ບໍ່ສາມາດສົ່ງຂໍ້ຄວາມໄດ້', 'ເຊສຊັນແຊັດໝົດອາຍຸແລ້ວ. ກະລຸນາສົ່ງຂໍ້ຄວາມຂອງທ່ານອີກຄັ້ງເພື່ອເລີ່ມເຊສຊັນໃໝ່.', 'ແຊັດບອດຍັງບໍ່ທັນໄດ້ເຜີຍແຜ່'],
+    ['km-KH', 'តើ eSIM ទៅជប៉ុនតម្លៃប៉ុន្មាន?', '19', '19 វិនាទី', 'មិនអាចផ្ញើសារបានទេ', 'សម័យជជែកបានផុតកំណត់ហើយ។ សូមផ្ញើសាររបស់លោកអ្នកម្តងទៀតដើម្បីចាប់ផ្តើមសម័យថ្មី។', 'ឆាតបុតមិនទាន់ត្រូវបានផ្សព្វផ្សាយ'],
+  ] as const)('handles %s across 429, !response.ok, 401/410 reconnect failure, script detection, and openSession errors', async (locale, promptText, retryAfter, expected429, expectedFail, expectedExpired, expectedOpenErr) => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': locale, 'Retry-After': retryAfter },
+    }));
+    input.value = promptText;
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expected429));
+    if (locale === 'lo-LA') expect(shadow.querySelector('.notice')!.textContent).not.toMatch(/[\u0E00-\u0E7F]/);
+    expect(input.value).toBe(promptText);
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': locale },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expectedFail));
+    if (locale === 'lo-LA') expect(shadow.querySelector('.notice')!.textContent).not.toMatch(/[\u0E00-\u0E7F]/);
+
+    // 401 -> reconnect 429 combines expired prefix with localized retry notice (before 410 -> 503 drops initialized state).
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401, headers: { 'Content-Language': locale } }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Content-Language': locale, 'Retry-After': '12' } }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => {
+      const text = shadow.querySelector('.notice')!.textContent!;
+      expect(text).toContain(expectedExpired.slice(0, 12));
+      expect(text).toContain('12');
+      if (locale === 'lo-LA') expect(text).not.toMatch(/[\u0E00-\u0E7F]/);
+    });
+
+    // Re-open session cleanly, then test script-only detection on 410 -> 503 without Content-Language header.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: `renewed-${locale}`, accessToken: 'tok' }), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe(expectedExpired));
+    if (locale === 'lo-LA') expect(shadow.querySelector('.notice')!.textContent).not.toMatch(/[\u0E00-\u0E7F]/);
+
+    const freshScript = document.createElement('script');
+    freshScript.dataset.botKey = `ime-widget-${locale}-open`;
+    freshScript.dataset.apiBase = 'https://example.test';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
+    new Function(source)();
+    const freshMount = document.querySelector<HTMLElement>(`[data-blueai-widget="ime-widget-${locale}-open"]`)!;
+    try {
+      const freshShadow = freshMount.shadowRoot!;
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Content-Language': locale } }));
+      freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toContain(expectedOpenErr));
+      if (locale === 'lo-LA') expect(freshShadow.querySelector('.notice')!.textContent).not.toMatch(/[\u0E00-\u0E7F]/);
+    } finally {
+      freshMount.remove();
+    }
+  });
+
+  it('handles Arabic (ar-SA) across 429 plural forms (1/2/3-10/11+), !response.ok, 401/410 reconnect, script detection, and openSession errors', async () => {
+    for (const [retryAfter, expected] of [['1', 'بعد ثانية واحدة.'], ['2', 'بعد ثانيتين.'], ['5', 'بعد 5 ثوانٍ.'], ['19', 'بعد 19 ثانية.']] as const) {
+      fetchMock.mockResolvedValueOnce(new Response(null, {
+        status: 429,
+        headers: { 'Content-Language': 'ar-SA', 'Retry-After': retryAfter },
+      }));
+      input.value = 'كم سعر باقة اليابان؟';
+      shadow.querySelector<HTMLButtonElement>('.send')!.click();
+      await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expected));
+      expect(input.value).toBe('كم سعر باقة اليابان؟');
+    }
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { 'Content-Language': 'ar-SA' } }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('تعذّر إرسال الرسالة. يُرجى المحاولة لاحقاً.'));
+
+    // 401 -> reconnect 429 with dual plural (before 410 -> 503 drops initialized state).
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401, headers: { 'Content-Language': 'ar-SA' } }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Content-Language': 'ar-SA', 'Retry-After': '2' } }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('انتهت صلاحية جلسة الدردشة. طلبات كثيرة جداً. يُرجى المحاولة مجدداً بعد ثانيتين.'));
+
+    // Re-open session cleanly, then test script detection fallback without Content-Language header.
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: 'renewed-ar', accessToken: 'tok' }), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 410 }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('انتهت صلاحية جلسة الدردشة. يُرجى إعادة إرسال رسالتك لبدء جلسة جديدة.'));
+
+    const freshScript = document.createElement('script');
+    freshScript.dataset.botKey = 'ime-widget-ar-sa-open';
+    freshScript.dataset.apiBase = 'https://example.test';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
+    new Function(source)();
+    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-ar-sa-open"]')!;
+    try {
+      const freshShadow = freshMount.shadowRoot!;
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Content-Language': 'ar-SA' } }));
+      freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('روبوت الدردشة غير منشور بعد أو غير متوفر مؤقتاً.'));
+    } finally {
+      freshMount.remove();
+    }
   });
 });
