@@ -259,7 +259,7 @@ export const ChatWorkspace: React.FC = () => {
             /* Active Message List */
             <div className="space-y-2 pb-6">
               {messages.map((msg) => (
-                <MessageItem key={msg.id} message={msg} />
+                <MessageItem key={msg.id} message={msg} conversationId={currentSession?.conversationId} />
               ))}
 
               {/* Streaming State Bar */}

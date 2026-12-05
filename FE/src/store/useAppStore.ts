@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { AIStreamStatus, ChatMessage, ChatSession, Citation, CustomerQueueItem, UserRole } from '../types';
+import type { AIStreamStatus, ChatMessage, ChatSession, Citation, CustomerQueueItem, MessageFeedbackRating, UserRole } from '../types';
 import {
   blueAiApi,
   BlueAiApiError,
@@ -27,6 +27,7 @@ export interface AppState {
   streamStatus: AIStreamStatus;
   currentStreamActivity: string;
   sendMessage: (text: string) => Promise<boolean>;
+  submitMessageFeedback: (conversationId: string, messageId: string, rating: MessageFeedbackRating | null) => Promise<boolean>;
   selectedCitation: Citation | null;
   isEvidenceOpen: boolean;
   openEvidence: (citation: Citation) => void;
@@ -56,7 +57,7 @@ export interface AppState {
 const state: Omit<AppState,
   'setActiveRole' | 'toggleDarkMode' | 'toggleSidebar' | 'setActiveSessionId' |
   'createNewSession' | 'deleteSession' | 'togglePinSession' | 'updateSessionContextMode' | 'sendMessage' |
-  'openEvidence' | 'closeEvidence' | 'setActiveQueueItem' | 'setSalesComposerText' |
+  'submitMessageFeedback' | 'openEvidence' | 'closeEvidence' | 'setActiveQueueItem' | 'setSalesComposerText' |
   'insertToSalesComposer' | 'openHITLModal' | 'closeHITLModal' | 'approveHITL' | 'showToast'
 > = {
   activeRole: 'employee',
@@ -225,6 +226,49 @@ export function useAppStore(): AppState {
     }
   };
 
+  const submitMessageFeedback = async (
+    conversationId: string,
+    messageId: string,
+    rating: MessageFeedbackRating | null,
+  ): Promise<boolean> => {
+    const targetSession = state.sessions.find(
+      session => session.conversationId === conversationId || session.id === conversationId,
+    );
+    const previousFeedback = targetSession?.messages.find(msg => msg.id === messageId)?.feedback ?? null;
+    const setLocalFeedback = (next: MessageFeedbackRating | null) => {
+      if (!targetSession) return;
+      state.sessions = state.sessions.map(session => {
+        if (session.id !== targetSession.id) return session;
+        return {
+          ...session,
+          messages: session.messages.map(msg =>
+            msg.id === messageId ? { ...msg, feedback: next } : msg,
+          ),
+        };
+      });
+      notify();
+    };
+
+    setLocalFeedback(rating);
+    try {
+      const updated = await blueAiApi.submitMessageFeedback(conversationId, messageId, rating);
+      const persisted = updated?.feedback ?? updated?.evidence?.feedback ?? rating;
+      setLocalFeedback(persisted ?? null);
+      if (rating === 'up') {
+        showToast('Cảm ơn bạn đã phản hồi câu trả lời hữu ích', 'info');
+      } else if (rating === 'down') {
+        showToast('Đã ghi nhận phản hồi để cải thiện', 'info');
+      } else {
+        showToast('Đã xoá đánh giá câu trả lời', 'info');
+      }
+      return true;
+    } catch {
+      setLocalFeedback(previousFeedback);
+      showToast('Không thể lưu phản hồi đánh giá.', 'warning');
+      return false;
+    }
+  };
+
   return {
     ...state,
     setActiveRole: role => { state.activeRole = role; notify(); },
@@ -255,6 +299,7 @@ export function useAppStore(): AppState {
       notify();
     },
     sendMessage,
+    submitMessageFeedback,
     openEvidence: citation => { state.selectedCitation = citation; state.isEvidenceOpen = true; notify(); },
     closeEvidence: () => { state.isEvidenceOpen = false; notify(); },
     setActiveQueueItem: item => { state.activeQueueItem = item; notify(); },

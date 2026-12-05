@@ -218,4 +218,125 @@ describe('ChatbotStudio behavior', () => {
     expect(host.textContent).toContain('BlueAI chính');
     expect(host.textContent).toContain('Bỏ tài liệu không còn khả dụng');
   });
+
+  it('renders the 6th Studio Nhật ký & CSKH tab with metrics, filters, language badges, and transcript inspection', async () => {
+    const bot1 = makeBot('bot-1', 'eSIM Support Bot');
+    vi.spyOn(blueAiApi, 'listStudioBots').mockResolvedValue([bot1.bot]);
+    vi.spyOn(blueAiApi, 'getStudioBot').mockResolvedValue(bot1);
+    vi.spyOn(blueAiApi, 'listDocuments').mockResolvedValue([]);
+    vi.spyOn(blueAiApi, 'listBotSessions').mockResolvedValue([
+      {
+        sessionId: 'sess-ok',
+        releaseId: 'rel-1',
+        replyLanguage: 'ja-JP',
+        turnCount: 2,
+        fallbackCount: 0,
+        positiveFeedbackCount: 1,
+        negativeFeedbackCount: 0,
+        lastUserMessage: '日本7日間のeSIMプランは？',
+        createdAt: '2026-12-05T09:00:00Z',
+        updatedAt: '2026-12-05T09:05:00Z',
+        expiresAt: '2026-12-05T11:00:00Z',
+      },
+      {
+        sessionId: 'sess-fb',
+        releaseId: 'rel-1',
+        replyLanguage: 'ar-SA',
+        turnCount: 1,
+        fallbackCount: 1,
+        positiveFeedbackCount: 0,
+        negativeFeedbackCount: 1,
+        lastUserMessage: 'باقة كوبا 90 يوم',
+        createdAt: '2026-12-05T08:00:00Z',
+        updatedAt: '2026-12-05T08:01:00Z',
+        expiresAt: '2026-12-05T10:00:00Z',
+      },
+    ]);
+    const getDetail = vi.spyOn(blueAiApi, 'getBotSessionDetail').mockImplementation(async (_botId, sessionId) => ({
+      sessionId,
+      releaseId: 'rel-1',
+      replyLanguage: sessionId === 'sess-fb' ? 'ar-SA' : 'ja-JP',
+      turnCount: 1,
+      fallbackCount: sessionId === 'sess-fb' ? 1 : 0,
+      positiveFeedbackCount: sessionId === 'sess-fb' ? 0 : 1,
+      negativeFeedbackCount: sessionId === 'sess-fb' ? 1 : 0,
+      createdAt: '2026-12-05T08:00:00Z',
+      updatedAt: '2026-12-05T09:05:00Z',
+      expiresAt: '2026-12-05T11:00:00Z',
+      turns: [
+        {
+          requestId: `req-${sessionId}`,
+          userMessage: sessionId === 'sess-fb' ? 'باقة كوبا 90 يوم' : '日本7日間のeSIMプランは？',
+          assistantMessage: sessionId === 'sess-fb' ? 'Xin lỗi, chưa có gói phù hợp.' : 'Gợi ý BLU-ESIM-JP-7D-3072-1234ABCD.',
+          fallback: sessionId === 'sess-fb',
+          answerStatus: sessionId === 'sess-fb' ? 'SAFE_FALLBACK' : 'ANSWERED',
+          feedback: sessionId === 'sess-fb' ? 'down' : 'up',
+          createdAt: '2026-12-05T09:05:00Z',
+        },
+      ],
+    }));
+
+    await act(async () => root.render(<ChatbotStudio />));
+    await flush();
+
+    await act(async () => buttonByText('Nhật ký & CSKH').click());
+    await flush();
+
+    expect(host.textContent).toContain('Phiên gần đây');
+    expect(host.textContent).toContain('Lượt Fallback');
+    expect(host.textContent).toContain('ja-JP');
+    expect(host.textContent).toContain('ar-SA');
+    expect(host.textContent).toContain('BLU-ESIM-JP-7D-3072-1234ABCD');
+    expect(getDetail).toHaveBeenCalledWith('bot-1', 'sess-ok');
+
+    // Filter by Có Fallback
+    await act(async () => buttonByText('Có Fallback').click());
+    await flush();
+    expect(getDetail).toHaveBeenCalledWith('bot-1', 'sess-fb');
+    expect(host.textContent).toContain('Xin lỗi, chưa có gói phù hợp.');
+    expect(host.textContent).not.toContain('日本7日間のeSIMプランは？');
+
+    // Filter by Đánh giá chưa tốt
+    await act(async () => buttonByText('Đánh giá chưa tốt').click());
+    await flush();
+    expect(host.textContent).toContain('👎 Chưa tốt');
+
+    // Back to Tất cả
+    await act(async () => buttonByText('Tất cả').click());
+    await flush();
+    expect(host.textContent).toContain('日本7日間のeSIMプランは？');
+  });
+
+  it('updates live embed snippet with data-lang and data-position and shows Zalo/Telegram and CORS guidance', async () => {
+    const bot1 = makeBot('bot-1', 'eSIM Bot');
+    vi.spyOn(blueAiApi, 'listStudioBots').mockResolvedValue([bot1.bot]);
+    vi.spyOn(blueAiApi, 'getStudioBot').mockResolvedValue(bot1);
+    vi.spyOn(blueAiApi, 'listDocuments').mockResolvedValue([]);
+
+    await act(async () => root.render(<ChatbotStudio />));
+    await flush();
+
+    await act(async () => buttonByText('Tích hợp').click());
+    await flush();
+
+    const langSelect = host.querySelector<HTMLSelectElement>('select[aria-label="Ngôn ngữ widget (data-lang)"]')!;
+    // auto + 18 language presets = 19 options
+    expect(langSelect.options).toHaveLength(19);
+
+    const snippetEl = host.querySelector('[data-testid="widget-embed-snippet"]')!;
+    expect(snippetEl.textContent).toContain('data-position="right"');
+    expect(snippetEl.textContent).not.toContain('data-lang=');
+
+    await act(async () => {
+      langSelect.value = 'ar-SA';
+      langSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => buttonByText('Góc trái (left)').click());
+
+    expect(snippetEl.textContent).toContain('data-lang="ar-SA"');
+    expect(snippetEl.textContent).toContain('data-position="left"');
+    expect(host.textContent).toContain('vietnam.travel/esim/');
+    expect(host.textContent).toContain('APP_WIDGET_ALLOWED_ORIGINS');
+    expect(host.textContent).toContain('Zalo OA / Telegram API');
+  });
 });

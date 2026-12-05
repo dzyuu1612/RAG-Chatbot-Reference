@@ -4,6 +4,7 @@ import type {
   ConversationLinkResponse,
   ConversationMessageResponse,
   ConversationResponse,
+  MessageFeedbackRating,
   RagAnswerResponse,
   UpsertUserMemoryInput,
   UserMemoryResponse,
@@ -99,6 +100,20 @@ export function createConversationsApi(client: BlueAiHttpClient) {
         {
           method: 'POST',
           body: JSON.stringify({ question }),
+        },
+      );
+    },
+
+    async submitMessageFeedback(
+      conversationId: string,
+      messageId: string,
+      rating: MessageFeedbackRating | null,
+    ): Promise<ConversationMessageResponse> {
+      return client.authorizedRequest<ConversationMessageResponse>(
+        `/api/v1/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/feedback`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ rating }),
         },
       );
     },

@@ -486,4 +486,83 @@ describe('ragAnswerToChatMessage', () => {
 
     expect(message.content).toBe('Hello! How can I help you today?');
   });
+
+  it('submits persistent CSAT feedback and maps feedback on persisted messages', async () => {
+    const fetchImpl = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => jsonResponse({
+      id: 'msg-1',
+      role: 'ASSISTANT',
+      content: 'Gói Nhật Bản 7 ngày.',
+      createdAt: '2026-12-05T10:00:00Z',
+      feedback: 'up',
+      evidence: { sources: [], feedback: 'up' },
+    }));
+    const api = new BlueAiApi({
+      baseUrl: 'http://api.test',
+      accessToken: 'test-access-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    const updated = await api.submitMessageFeedback('conv-1', 'msg-1', 'up');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://api.test/api/v1/conversations/conv-1/messages/msg-1/feedback');
+    expect(fetchImpl.mock.calls[0][1]?.method).toBe('POST');
+    expect(fetchImpl.mock.calls[0][1]?.body).toBe(JSON.stringify({ rating: 'up' }));
+
+    const mapped = conversationMessageToChatMessage(updated);
+    expect(mapped.feedback).toBe('up');
+  });
+
+  it('fetches Studio bot sessions and session detail for CSKH logs', async () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/sessions/sess-1')) {
+        return jsonResponse({
+          sessionId: 'sess-1',
+          releaseId: 'rel-1',
+          replyLanguage: 'ja-JP',
+          turnCount: 1,
+          fallbackCount: 0,
+          positiveFeedbackCount: 1,
+          negativeFeedbackCount: 0,
+          createdAt: '2026-12-05T10:00:00Z',
+          updatedAt: '2026-12-05T10:01:00Z',
+          expiresAt: '2026-12-05T12:00:00Z',
+          turns: [{
+            requestId: 'req-1',
+            userMessage: '日本7日間のeSIM',
+            assistantMessage: 'BLU-ESIM-JP-7D-3072',
+            fallback: false,
+            answerStatus: 'ANSWERED',
+            feedback: 'up',
+            createdAt: '2026-12-05T10:01:00Z',
+          }],
+        });
+      }
+      return jsonResponse([{
+        sessionId: 'sess-1',
+        releaseId: 'rel-1',
+        replyLanguage: 'ja-JP',
+        turnCount: 1,
+        fallbackCount: 0,
+        positiveFeedbackCount: 1,
+        negativeFeedbackCount: 0,
+        lastUserMessage: '日本7日間のeSIM',
+        createdAt: '2026-12-05T10:00:00Z',
+        updatedAt: '2026-12-05T10:01:00Z',
+        expiresAt: '2026-12-05T12:00:00Z',
+      }]);
+    });
+    const api = new BlueAiApi({
+      baseUrl: 'http://api.test',
+      accessToken: 'test-access-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    const sessions = await api.listBotSessions('bot-1');
+    const detail = await api.getBotSessionDetail('bot-1', 'sess-1');
+    expect(fetchImpl.mock.calls[0][0]).toBe('http://api.test/api/v1/studio/bots/bot-1/sessions');
+    expect(fetchImpl.mock.calls[1][0]).toBe('http://api.test/api/v1/studio/bots/bot-1/sessions/sess-1');
+    expect(sessions[0].replyLanguage).toBe('ja-JP');
+    expect(detail.turns[0].feedback).toBe('up');
+  });
 });

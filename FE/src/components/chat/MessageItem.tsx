@@ -1,5 +1,6 @@
 import React from 'react';
-import { ChatMessage } from '../../types';
+import { ChatMessage, type MessageFeedbackRating } from '../../types';
+import { blueAiApi } from '../../api/blueAiApi';
 import { visibleMessageText } from './answerText';
 import { renderPlainTextWithLtrIslands } from './bidiText';
 import { useAppStore } from '../../store/useAppStore';
@@ -9,25 +10,175 @@ import { Copy, ThumbsUp, ThumbsDown, Check, User, Sparkles, Info, Layers, GitFor
 
 interface MessageItemProps {
   message: ChatMessage;
+  conversationId?: string;
 }
 
-export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
-  const { showToast, sendMessage } = useAppStore();
+const HTTPS_URL_PATTERN = /(https:\/\/[^\s<>'"،؛؟]+)/g;
+const SKU_PATTERN = /\bBLU-ESIM-[A-Za-z0-9._-]+(?:\s+-[A-Za-z0-9._-]+)*/g;
+const LINK_CLASS =
+  'font-medium text-cobalt-600 underline decoration-cobalt-400/70 underline-offset-2 hover:text-cobalt-700 dark:text-cyan-400 dark:hover:text-cyan-300';
+
+function splitTrailingUrlPunctuation(raw: string): { url: string; trailing: string } {
+  let url = raw;
+  let trailing = '';
+  while (url.length > 'https://'.length) {
+    const last = url[url.length - 1];
+    if (/[.,;:!?]/.test(last)) {
+      trailing = last + trailing;
+      url = url.slice(0, -1);
+    } else if (last === ')') {
+      const opens = (url.match(/\(/g) || []).length;
+      const closes = (url.match(/\)/g) || []).length;
+      if (closes > opens) {
+        trailing = last + trailing;
+        url = url.slice(0, -1);
+      } else {
+        break;
+      }
+    } else {
+      break;
+    }
+  }
+  return { url, trailing };
+}
+
+function isValidHttpsUrl(candidate: string): boolean {
+  try {
+    return new URL(candidate).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function linkifyHttpsText(text: string, keyPrefix: string): React.ReactNode {
+  if (!text.includes('https://')) return text;
+  const parts = text.split(HTTPS_URL_PATTERN);
+  if (parts.length <= 1) return text;
+  return parts.map((part, index) => {
+    if (index % 2 === 1 && part.startsWith('https://')) {
+      const { url, trailing } = splitTrailingUrlPunctuation(part);
+      if (isValidHttpsUrl(url)) {
+        return (
+          <React.Fragment key={`${keyPrefix}-link-${index}`}>
+            <a href={url} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>
+              {url}
+            </a>
+            {trailing}
+          </React.Fragment>
+        );
+      }
+    }
+    return part || null;
+  });
+}
+
+function renderMessageText(text: string): React.ReactNode {
+  const nodes = renderPlainTextWithLtrIslands(text);
+  if (typeof nodes === 'string') {
+    return linkifyHttpsText(nodes, 'ltr');
+  }
+  if (Array.isArray(nodes)) {
+    return nodes.map((node, index) => {
+      if (
+        React.isValidElement<{ children?: React.ReactNode }>(node)
+        && typeof node.props.children === 'string'
+        && node.props.children.includes('https://')
+      ) {
+        return React.cloneElement(
+          node,
+          undefined,
+          linkifyHttpsText(node.props.children, String(node.key ?? `bdi-${index}`)),
+        );
+      }
+      if (typeof node === 'string' && node.includes('https://')) {
+        return <React.Fragment key={`seg-${index}`}>{linkifyHttpsText(node, `seg-${index}`)}</React.Fragment>;
+      }
+      return node;
+    });
+  }
+  return nodes;
+}
+
+function extractUniqueSkus(text: string): string[] {
+  const matches = text.match(SKU_PATTERN);
+  if (!matches) return [];
+  const seen = new Set<string>();
+  const skus: string[] = [];
+  for (const raw of matches) {
+    const normalized = raw.replace(/\s+-/g, '-').replace(/[.,;:!?)]+$/, '');
+    if (normalized && !seen.has(normalized)) {
+      seen.add(normalized);
+      skus.push(normalized);
+    }
+  }
+  return skus;
+}
+
+export const MessageItem: React.FC<MessageItemProps> = ({ message, conversationId }) => {
+  const { showToast, sendMessage, submitMessageFeedback, sessions } = useAppStore();
   const [copied, setCopied] = React.useState(false);
-  const [feedback, setFeedback] = React.useState<'up' | 'down' | null>(null);
+  const [copiedSku, setCopiedSku] = React.useState<string | null>(null);
+  const [feedback, setFeedback] = React.useState<MessageFeedbackRating | null>(message.feedback ?? null);
+  const [isSubmittingFeedback, setIsSubmittingFeedback] = React.useState(false);
+
+  React.useEffect(() => {
+    setFeedback(message.feedback ?? null);
+  }, [message.feedback, message.id]);
 
   const isUser = message.sender === 'user';
+  const plainText = visibleMessageText(message);
+  const skus = React.useMemo(
+    () => (isUser || message.error ? [] : extractUniqueSkus(plainText)),
+    [isUser, message.error, plainText],
+  );
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(visibleMessageText(message));
+    navigator.clipboard?.writeText?.(plainText);
     setCopied(true);
     showToast('Đã sao chép nội dung tin nhắn', 'info');
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleFeedback = (type: 'up' | 'down') => {
-    setFeedback(type);
-    showToast(type === 'up' ? 'Cảm ơn bạn đã phản hồi câu trả lời hữu ích' : 'Đã ghi nhận phản hồi để cải thiện', 'info');
+  const handleCopySku = (sku: string) => {
+    navigator.clipboard?.writeText?.(sku);
+    setCopiedSku(sku);
+    showToast(`Đã sao chép mã SKU ${sku}`, 'info');
+    setTimeout(() => setCopiedSku(current => (current === sku ? null : current)), 2000);
+  };
+
+  const handleFeedback = async (type: MessageFeedbackRating) => {
+    if (isSubmittingFeedback) return;
+    const previous = feedback;
+    const nextRating: MessageFeedbackRating | null = previous === type ? null : type;
+    setFeedback(nextRating);
+
+    const targetConversationId =
+      conversationId || sessions?.find(session => session.messages?.some(item => item.id === message.id))?.conversationId;
+
+    if (!targetConversationId) {
+      if (nextRating === 'up') showToast('Cảm ơn bạn đã phản hồi câu trả lời hữu ích', 'info');
+      else if (nextRating === 'down') showToast('Đã ghi nhận phản hồi để cải thiện', 'info');
+      else showToast('Đã xoá đánh giá câu trả lời', 'info');
+      return;
+    }
+
+    setIsSubmittingFeedback(true);
+    try {
+      if (typeof submitMessageFeedback === 'function') {
+        const ok = await submitMessageFeedback(targetConversationId, message.id, nextRating);
+        if (!ok) setFeedback(previous);
+      } else {
+        await blueAiApi.submitMessageFeedback(targetConversationId, message.id, nextRating);
+        if (nextRating === 'up') showToast('Cảm ơn bạn đã phản hồi câu trả lời hữu ích', 'info');
+        else if (nextRating === 'down') showToast('Đã ghi nhận phản hồi để cải thiện', 'info');
+        else showToast('Đã xoá đánh giá câu trả lời', 'info');
+      }
+    } catch {
+      setFeedback(previous);
+      showToast('Không thể lưu phản hồi đánh giá.', 'warning');
+    } finally {
+      setIsSubmittingFeedback(false);
+    }
   };
 
   if (isUser) {
@@ -79,7 +230,31 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
             dir="auto"
             className="bidi-plaintext whitespace-pre-wrap [overflow-wrap:anywhere] text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-200"
           >
-            {renderPlainTextWithLtrIslands(visibleMessageText(message))}
+            {renderMessageText(plainText)}
+          </div>
+        )}
+
+        {!message.error && skus.length > 0 && (
+          <div dir="ltr" className="flex flex-wrap items-center gap-1.5 pt-0.5" aria-label="Sao chép nhanh mã SKU">
+            {skus.map(sku => {
+              const isSkuCopied = copiedSku === sku;
+              return (
+                <button
+                  key={sku}
+                  type="button"
+                  onClick={() => handleCopySku(sku)}
+                  title={`Sao chép mã SKU ${sku}`}
+                  aria-label={`Sao chép mã SKU ${sku}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-700 hover:border-cobalt-400 hover:bg-cobalt-50 hover:text-cobalt-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-600 dark:hover:text-cyan-300 transition-colors"
+                >
+                  {isSkuCopied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3 text-slate-400" />}
+                  <span>{sku}</span>
+                  <span className="font-sans text-[10px] font-bold text-slate-400 dark:text-slate-500">
+                    {isSkuCopied ? 'Đã chép' : 'Copy'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -157,7 +332,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
           <div className="h-3 w-px bg-slate-200 dark:bg-slate-800 mx-1" />
 
           <button
-            onClick={() => handleFeedback('up')}
+            type="button"
+            onClick={() => void handleFeedback('up')}
+            disabled={isSubmittingFeedback}
+            aria-pressed={feedback === 'up'}
             title="Hữu ích"
             className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${feedback === 'up' ? 'text-cobalt-600 font-bold' : 'hover:text-slate-700 dark:hover:text-slate-300'}`}
           >
@@ -165,7 +343,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
           </button>
 
           <button
-            onClick={() => handleFeedback('down')}
+            type="button"
+            onClick={() => void handleFeedback('down')}
+            disabled={isSubmittingFeedback}
+            aria-pressed={feedback === 'down'}
             title="Chưa đúng"
             className={`p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${feedback === 'down' ? 'text-rose-600 font-bold' : 'hover:text-slate-700 dark:hover:text-slate-300'}`}
           >

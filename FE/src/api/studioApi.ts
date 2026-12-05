@@ -2,6 +2,8 @@ import type { BlueAiHttpClient } from './httpClient';
 import type {
   StudioApiKeySettings,
   StudioBotConfiguration,
+  StudioBotSessionDetail,
+  StudioBotSessionSummary,
   StudioBotSummary,
   StudioCustomization,
   StudioPreviewContext,
@@ -99,6 +101,21 @@ export function createStudioApi(client: BlueAiHttpClient) {
       return client.authorizedRequest<StudioBotConfiguration>(
         `/api/v1/studio/bots/${encodeURIComponent(botId)}/activate`,
         { method: 'POST' },
+      );
+    },
+
+    async listBotSessions(botId: string, limit?: number): Promise<StudioBotSessionSummary[]> {
+      const query = limit ? `?limit=${encodeURIComponent(String(limit))}` : '';
+      return client.authorizedRequest<StudioBotSessionSummary[]>(
+        `/api/v1/studio/bots/${encodeURIComponent(botId)}/sessions${query}`,
+        { method: 'GET' },
+      );
+    },
+
+    async getBotSessionDetail(botId: string, sessionId: string): Promise<StudioBotSessionDetail> {
+      return client.authorizedRequest<StudioBotSessionDetail>(
+        `/api/v1/studio/bots/${encodeURIComponent(botId)}/sessions/${encodeURIComponent(sessionId)}`,
+        { method: 'GET' },
       );
     },
   };

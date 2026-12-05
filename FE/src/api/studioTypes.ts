@@ -146,3 +146,41 @@ export interface StudioPublishResponse {
   publicKey: string;
   publishedAt: string;
 }
+
+export interface StudioBotSessionSummary {
+  sessionId: string;
+  releaseId: string;
+  replyLanguage?: string | null;
+  turnCount: number;
+  fallbackCount: number;
+  positiveFeedbackCount: number;
+  negativeFeedbackCount: number;
+  lastUserMessage?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+}
+
+export interface StudioBotSessionTurn {
+  requestId: string;
+  userMessage: string;
+  assistantMessage: string;
+  fallback: boolean;
+  answerStatus?: ConversationMessageResponse['answerStatus'];
+  feedback?: 'up' | 'down' | null;
+  createdAt: string;
+}
+
+export interface StudioBotSessionDetail {
+  sessionId: string;
+  releaseId: string;
+  replyLanguage?: string | null;
+  turnCount: number;
+  fallbackCount: number;
+  positiveFeedbackCount: number;
+  negativeFeedbackCount: number;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+  turns: StudioBotSessionTurn[];
+}

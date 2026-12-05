@@ -54,6 +54,11 @@ export function ragSourceToCitation(source: RagSourceResponse): Citation {
   };
 }
 
+function resolveMessageFeedback(message: ConversationMessageResponse): ChatMessage['feedback'] | undefined {
+  const value = message.feedback ?? message.evidence?.feedback;
+  return value === 'up' || value === 'down' ? value : undefined;
+}
+
 export function conversationMessageToChatMessage(message: ConversationMessageResponse): ChatMessage {
   const hasKnownStatus = ['ANSWERED', 'NEEDS_DETAILS', 'INSUFFICIENT_EVIDENCE', 'SAFE_FALLBACK'].includes(message.answerStatus || '');
   if (message.role === 'ASSISTANT' && (message.evidence || hasKnownStatus)) {
@@ -65,11 +70,13 @@ export function conversationMessageToChatMessage(message: ConversationMessageRes
     });
   }
   const createdAt = new Date(message.createdAt);
+  const feedback = resolveMessageFeedback(message);
   return {
     id: message.id,
     sender: message.role === 'USER' ? 'user' : 'assistant',
     content: message.role === 'USER' ? message.content : normalizeAssistantContent(message.content),
     timestamp: Number.isNaN(createdAt.getTime()) ? '' : createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    ...(feedback ? { feedback } : {}),
     // Legacy messages did not persist evidence. Never invent provenance for them.
   };
 }
@@ -82,12 +89,14 @@ export function ragAnswerToChatMessage(response: RagAnswerResponse): ChatMessage
   const origin = response.assistantMessage.evidence?.origin;
   const isDialog = origin === 'DIALOG' || origin === 'DIALOG_CONTEXT_CONFIRMATION';
   const answerStatus = response.assistantMessage.answerStatus;
+  const feedback = resolveMessageFeedback(response.assistantMessage);
   if (answerStatus === 'SAFE_FALLBACK' || answerStatus === 'NEEDS_DETAILS') {
     return {
       id: response.assistantMessage.id,
       sender: 'assistant',
       content: normalizeAssistantContent(response.assistantMessage.content),
       timestamp: Number.isNaN(createdAt.getTime()) ? '' : createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      ...(feedback ? { feedback } : {}),
       ...(answerStatus === 'SAFE_FALLBACK' ? { error: { category: 'service' as const } } : {}),
     };
   }
@@ -106,6 +115,7 @@ export function ragAnswerToChatMessage(response: RagAnswerResponse): ChatMessage
       : citations.length === 0
       ? contextSources.length > 0 ? 'context' : 'ungrounded'
       : hasUnapprovedSource ? 'inferred' : 'confirmed',
+    ...(feedback ? { feedback } : {}),
     citations,
     contextSources,
     toolsUsed: isDialog ? ['Dialog_Runtime']

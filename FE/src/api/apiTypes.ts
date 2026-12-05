@@ -109,14 +109,18 @@ export interface UpsertUserMemoryInput {
   replacesMemoryKey?: string;
 }
 
+export type MessageFeedbackRating = 'up' | 'down';
+
 export interface ConversationMessageResponse {
   id: string;
   role: 'USER' | 'ASSISTANT';
   content: string;
   createdAt: string;
   answerStatus?: 'ANSWERED' | 'NEEDS_DETAILS' | 'INSUFFICIENT_EVIDENCE' | 'SAFE_FALLBACK' | null;
+  feedback?: MessageFeedbackRating | null;
   evidence?: (Pick<RagAnswerResponse, 'sources' | 'contextSources'> & {
     origin?: 'CORE' | 'DIALOG' | 'DIALOG_CONTEXT_CONFIRMATION' | null;
+    feedback?: MessageFeedbackRating | null;
   }) | null;
 }
 
