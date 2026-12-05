@@ -124,6 +124,21 @@ public class RagDocument {
         this.failureReason = null;
     }
 
+    public void touchProcessing() {
+        this.processingStartedAt = Instant.now();
+    }
+
+    public void resetForRetry() {
+        this.status = DocumentStatus.PENDING_CHUNKING;
+        this.attemptCount = 0;
+        this.failureReason = null;
+        this.nextAttemptAt = null;
+        this.processedAt = null;
+        this.producedChunkCount = null;
+        this.processingStartedAt = null;
+        this.processingAttemptId = null;
+    }
+
     public void markReady(int producedChunkCount) {
         this.status = DocumentStatus.READY;
         this.producedChunkCount = producedChunkCount;

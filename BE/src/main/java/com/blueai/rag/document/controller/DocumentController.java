@@ -73,6 +73,16 @@ public class DocumentController {
         return documentService.getDocument(jwt.getSubject(), documentId);
     }
 
+    @PostMapping("/{documentId}/retry")
+    DocumentResponse retry(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String documentId
+    ) {
+        DocumentResponse response = documentService.retryFailedDocument(jwt.getSubject(), documentId);
+        ingestionTrigger.requestIngestion();
+        return response;
+    }
+
     @DeleteMapping("/{documentId}")
     ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable String documentId) {
         documentService.softDelete(jwt.getSubject(), documentId);

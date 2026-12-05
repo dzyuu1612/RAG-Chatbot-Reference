@@ -156,10 +156,13 @@ public class AiTokenQuotaService {
                 if (java.util.Objects.equals(account.fiveStart, operation.fiveStart)) jdbc.update("UPDATE ai_quota_accounts SET five_reserved=five_reserved-?,five_used=five_used+?,five_uncertain=five_uncertain+? WHERE user_id=?", hold, charge - previous, uncertainDelta, operation.actor);
                 if (java.util.Objects.equals(account.weekStart, operation.weekStart)) jdbc.update("UPDATE ai_quota_accounts SET week_reserved=week_reserved-?,week_used=week_used+?,week_uncertain=week_uncertain+? WHERE user_id=?", hold, charge - previous, uncertainDelta, operation.actor);
             }
-            // An estimate keeps the conservative input reservation. Confirmed usage releases unused TPM.
+            // An estimate keeps the conservative input reservation. Confirmed usage releases unused TPM,
+            // and a released reservation also refunds the project request count so 429 batches don't consume RPM/RPD.
             if (!status.equals("ESTIMATED")) {
                 long delta = prompt - operation.input;
-                jdbc.update("UPDATE ai_project_windows SET input_tokens=GREATEST(0,input_tokens+?) WHERE model=? AND ((window_kind='MINUTE' AND window_start=?) OR (window_kind='DAY' AND window_start=?))", delta, operation.model, ts(operation.minute), ts(operation.day));
+                long requestDelta = pending && status.equals("RELEASED") ? -1L : 0L;
+                jdbc.update("UPDATE ai_project_windows SET requests=GREATEST(0,requests+?),input_tokens=GREATEST(0,input_tokens+?) WHERE model=? AND ((window_kind='MINUTE' AND window_start=?) OR (window_kind='DAY' AND window_start=?))",
+                        requestDelta, delta, operation.model, ts(operation.minute), ts(operation.day));
             }
             jdbc.update("UPDATE ai_token_operations SET status=?,prompt_tokens=?,completion_tokens=?,total_tokens=?,measurement=?,settled_at=? WHERE id=?", status, prompt, completion, charge,
                     status.equals("COUNTED") ? "COUNT_TOKENS" : status.equals("CONFIRMED") ? "USAGE_METADATA" : status, ts(now), id);

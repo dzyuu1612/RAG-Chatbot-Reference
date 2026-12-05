@@ -274,6 +274,45 @@ public class DocumentService {
     }
 
     @Transactional
+    public void renewProcessingLease(String documentId, String attemptId) {
+        RagDocument document = StringUtils.hasText(attemptId)
+                ? documentRepository.findClaimedByIdAndAttempt(documentId, DocumentStatus.PROCESSING, attemptId)
+                        .filter(found -> !found.isDeleted())
+                        .orElse(null)
+                : null;
+        if (document == null) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "STALE_PROCESSING_ATTEMPT",
+                    "The worker claim is no longer current."
+            );
+        }
+        document.touchProcessing();
+    }
+
+    @Transactional
+    public DocumentResponse retryFailedDocument(String ownerId, String documentId) {
+        RagDocument document = requireAccessibleDocument(ownerId, documentId, false);
+        if (document.getStatus() != DocumentStatus.FAILED) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "DOCUMENT_NOT_RETRYABLE",
+                    "Only failed documents can be retried."
+            );
+        }
+        Path storedFile = resolveStoragePath(document.getStorageKey());
+        if (!Files.isRegularFile(storedFile)) {
+            throw new ApiException(
+                    HttpStatus.NOT_FOUND,
+                    "DOCUMENT_FILE_NOT_FOUND",
+                    "Document file was not found in storage."
+            );
+        }
+        document.resetForRetry();
+        return DocumentResponse.from(document);
+    }
+
+    @Transactional
     public void softDelete(String ownerId, String documentId) {
         RagDocument document = requireAccessibleDocument(ownerId, documentId, true);
         document.softDelete();
