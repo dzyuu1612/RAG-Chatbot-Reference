@@ -100,6 +100,22 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? 'A sua sessão expirou. Inicie sessão novamente para continuar.'
       : 'Não é possível aceder a esta conversa. Abra outra conversa ou contacte o suporte.',
     service: 'O serviço está temporariamente indisponível. Tente novamente mais tarde ou contacte o suporte.',
+  } : details?.contentLanguage === 'de-DE' ? {
+    language: 'Eine Antwort auf Deutsch ist derzeit leider nicht möglich. Bitte versuchen Sie es erneut oder wenden Sie sich an den Support.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'Ihre Nachricht ist zu lang. Bitte kürzen Sie Ihre Nachricht oder starten Sie eine neue Unterhaltung.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Diese Unterhaltung hat das Nachrichtenlimit erreicht. Bitte starten Sie eine neue Unterhaltung, um fortzufahren.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'Das KI-Nutzungskontingent ist erschöpft. Bitte warten Sie, bis das Kontingent zurückgesetzt wird, und versuchen Sie es erneut.'
+      : seconds
+      ? `Das Sendelimit wurde erreicht. Bitte versuchen Sie es in ${seconds} Sekunde${seconds > 1 ? 'n' : ''} erneut.`
+      : 'Das Sendelimit wurde erreicht. Bitte warten Sie einen Moment und versuchen Sie es erneut.',
+    network: 'Verbindung zum Dienst fehlgeschlagen. Bitte überprüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.',
+    access: status === 401
+      ? 'Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an, um fortzufahren.'
+      : 'Auf diese Unterhaltung kann nicht zugegriffen werden. Bitte öffnen Sie eine andere Unterhaltung oder wenden Sie sich an den Support.',
+    service: 'Der Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Support.',
   } : details?.contentLanguage === 'fr-FR' ? {
     language: 'Impossible de répondre en français pour le moment. Veuillez réessayer ou contacter le support.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413

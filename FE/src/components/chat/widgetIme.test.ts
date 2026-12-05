@@ -357,62 +357,70 @@ describe('standalone widget IME submission', () => {
     }
   });
 
-  it('handles Portuguese Content-Language on 429, !response.ok, and 410 reconnect failure', async () => {
+  it('handles German Content-Language on 429 (plural and singular), !response.ok, and 410 reconnect failure', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
-      headers: { 'Content-Language': 'pt-PT', 'Retry-After': '19' },
+      headers: { 'Content-Language': 'de-DE', 'Retry-After': '19' },
     }));
-    input.value = 'Qual plano eSIM recomenda para Lisboa?';
+    input.value = 'Welcher eSIM-Tarif gilt für Berlin?';
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
-    await vi.waitFor(() => expect(shadow.textContent).toContain('19 segundos'));
-    expect(input.value).toBe('Qual plano eSIM recomenda para Lisboa?');
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 Sekunden'));
+    expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'de-DE', 'Retry-After': '1' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('1 Sekunde erneut.'));
+    expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
-      headers: { 'Content-Language': 'pt-PT' },
+      headers: { 'Content-Language': 'de-DE' },
     }));
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
-    await vi.waitFor(() => expect(shadow.textContent).toContain('Não foi possível enviar a mensagem. Tente novamente mais tarde.'));
-    expect(input.value).toBe('Qual plano eSIM recomenda para Lisboa?');
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Die Nachricht konnte nicht gesendet werden. Bitte versuchen Sie es später erneut.'));
+    expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 410,
-      headers: { 'Content-Language': 'pt-PT' },
+      headers: { 'Content-Language': 'de-DE' },
     }));
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
-    await vi.waitFor(() => expect(shadow.textContent).toContain('A sessão de chat expirou. Reenvie a sua mensagem para iniciar uma nova sessão.'));
-    expect(input.value).toBe('Qual plano eSIM recomenda para Lisboa?');
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Die Chat-Sitzung ist abgelaufen. Bitte senden Sie Ihre Nachricht erneut, um eine neue Sitzung zu starten.'));
+    expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
   });
 
-  it('handles Portuguese Content-Language on 401 reconnect failure and initial openSession errors', async () => {
+  it('handles German Content-Language on 401 reconnect failure and initial openSession errors', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 401,
-      headers: { 'Content-Language': 'pt-PT' },
+      headers: { 'Content-Language': 'de-DE' },
     }));
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
-      headers: { 'Content-Language': 'pt-PT', 'Retry-After': '1' },
+      headers: { 'Content-Language': 'de-DE', 'Retry-After': '1' },
     }));
-    input.value = 'Qual plano eSIM recomenda para Lisboa?';
+    input.value = 'Welcher eSIM-Tarif gilt für Berlin?';
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
-    await vi.waitFor(() => expect(shadow.textContent).toContain('A sessão de chat expirou. Demasiados pedidos. Tente novamente dentro de 1 segundo.'));
-    expect(input.value).toBe('Qual plano eSIM recomenda para Lisboa?');
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Die Chat-Sitzung ist abgelaufen. Zu viele Anfragen. Bitte versuchen Sie es in 1 Sekunde erneut.'));
+    expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
 
     const freshScript = document.createElement('script');
-    freshScript.dataset.botKey = 'ime-widget-pt-pt-open';
+    freshScript.dataset.botKey = 'ime-widget-de-de-open';
     freshScript.dataset.apiBase = 'https://example.test';
     vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
     new Function(source)();
-    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-pt-pt-open"]')!;
+    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-de-de-open"]')!;
     try {
       const freshShadow = freshMount.shadowRoot!;
       fetchMock.mockResolvedValueOnce(new Response(null, {
         status: 503,
-        headers: { 'Content-Language': 'pt-PT' },
+        headers: { 'Content-Language': 'de-DE' },
       }));
       freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
-      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('O chatbot ainda não foi publicado ou está temporariamente indisponível.'));
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('Der Chatbot ist noch nicht veröffentlicht oder vorübergehend nicht verfügbar.'));
     } finally {
       freshMount.remove();
     }
@@ -422,6 +430,7 @@ describe('standalone widget IME submission', () => {
     ['zh-TW', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
     ['es-ES', 'WIDGET_RATE_LIMITED', '27', '27 segundos'],
     ['pt-PT', 'WIDGET_RATE_LIMITED', '27', '27 segundos'],
+    ['de-DE', 'WIDGET_RATE_LIMITED', '27', '27 Sekunden'],
     ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
     ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
     ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],

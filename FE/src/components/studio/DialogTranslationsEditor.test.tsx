@@ -75,7 +75,7 @@ describe('Dialog translation language selection', () => {
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'], ['pt-PT', 'Tiếng Bồ Đào Nha'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'], ['pt-PT', 'Tiếng Bồ Đào Nha'], ['de-DE', 'Tiếng Đức'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
@@ -141,7 +141,7 @@ describe('Dialog translation language selection', () => {
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'pt-PT']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'pt-PT', 'de-DE']);
     await selectLocale('ja-JP');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -207,7 +207,7 @@ describe('Dialog translation language selection', () => {
       translations: {
         en: { responseText: 'Hello' },
         th: { responseText: 'สวัสดี {{location}}', missingEntityPrompt: 'รุ่นไหนคะ?' },
-        'de-DE': { responseText: 'Hallo' },
+        'nl-NL': { responseText: 'Hallo' },
       },
     };
     await renderEditor();
@@ -215,9 +215,9 @@ describe('Dialog translation language selection', () => {
     expect(Array.from(select.options).filter(option => option.value === 'th' || option.value === 'th-TH')
       .map(option => [option.value, option.textContent])).toEqual([['th-TH', 'Tiếng Thái']]);
 
-    await selectLocale('de-DE');
+    await selectLocale('nl-NL');
     expect(host.textContent).toContain('tiếng Trung phồn thể');
-    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga, tiếng Thái và tiếng Bồ Đào Nha');
+    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga, tiếng Thái, tiếng Bồ Đào Nha và tiếng Đức');
 
     await selectLocale('th-TH');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -370,5 +370,68 @@ describe('Dialog translation language selection', () => {
       missingEntityPrompt: 'Qual aparelho?',
     });
     expect(current.translations?.['pt-BR']).toBeUndefined();
+  });
+
+  it('shows one German option, hides legacy de, de-AT, and de-CH, migrates all three on edit, and preserves other locales', async () => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'fr-FR': { responseText: 'Bonjour' },
+        de: { responseText: 'Hallo {{location}}', missingEntityPrompt: 'Welches Gerät nutzen Sie?' },
+        'de-AT': { responseText: 'Servus {{location}}' },
+        'de-CH': { responseText: 'Grüezi {{location}}' },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value === 'de' || option.value.startsWith('de-'))
+      .map(option => [option.value, option.textContent])).toEqual([['de-DE', 'Tiếng Đức']]);
+    await selectLocale('de-DE');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields.map(field => field.labels?.[0].querySelector('span')?.textContent)).toEqual([
+      'Nội dung trả lời — Tiếng Đức',
+      'Câu hỏi bổ sung — Tiếng Đức',
+      'Lời đáp khi chưa rõ — Tiếng Đức',
+    ]);
+    expect(fields[0].value).toBe('Hallo {{location}}');
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+    await editText(fields[0], 'Willkommen in {{location}}');
+    expect(current.translations?.['de-DE']).toEqual({
+      responseText: 'Willkommen in {{location}}',
+      missingEntityPrompt: 'Welches Gerät nutzen Sie?',
+    });
+    expect(current.translations?.de).toBeUndefined();
+    expect(current.translations?.['de-AT']).toBeUndefined();
+    expect(current.translations?.['de-CH']).toBeUndefined();
+    expect(current.translations?.en.responseText).toBe('Hello');
+    expect(current.translations?.['fr-FR']).toEqual({ responseText: 'Bonjour' });
+  });
+
+  it.each([
+    ['de-AT', 'Servus {{location}}', 'Welches Gerät nutzen Sie?'],
+    ['de-CH', 'Grüezi {{location}}', 'Welches Gerät nutzen Sie?'],
+  ] as const)('migrates legacy %s to de-DE when de is absent', async (legacyCode, initialText, promptText) => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        [legacyCode]: { responseText: initialText, missingEntityPrompt: promptText },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value === 'de' || option.value.startsWith('de-'))
+      .map(option => [option.value, option.textContent])).toEqual([['de-DE', 'Tiếng Đức']]);
+    await selectLocale('de-DE');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields[0].value).toBe(initialText);
+    await editText(fields[0], 'Hallo {{location}}');
+    expect(current.translations?.['de-DE']).toEqual({
+      responseText: 'Hallo {{location}}',
+      missingEntityPrompt: promptText,
+    });
+    expect(current.translations?.[legacyCode]).toBeUndefined();
+    expect(current.translations?.en.responseText).toBe('Hello');
   });
 });
