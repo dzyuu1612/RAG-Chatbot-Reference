@@ -9,6 +9,7 @@ public final class ReplyLanguages {
             Map.entry("zh-CN", "Simplified Chinese"), Map.entry("zh-TW", "Traditional Chinese"),
             Map.entry("ko-KR", "Korean"), Map.entry("ja-JP", "Japanese"),
             Map.entry("fr-FR", "French"), Map.entry("es-ES", "Spanish"),
+            Map.entry("pt-PT", "Portuguese"),
             Map.entry("ru-RU", "Russian"), Map.entry("th-TH", "Thai"));
     private ReplyLanguages() { }
 
@@ -22,12 +23,14 @@ public final class ReplyLanguages {
         if ("ja".equals(code)) code = "ja-JP";
         if ("fr".equals(code)) code = "fr-FR";
         if ("es".equals(code) || "es-419".equals(code) || "es-MX".equals(code)) code = "es-ES";
+        if ("pt".equals(code) || "pt-BR".equals(code)) code = "pt-PT";
         if ("ru".equals(code)) code = "ru-RU";
         if ("th".equals(code)) code = "th-TH";
         if ("zh-HK".equals(code)) code = "zh-TW";
         if ("zh-TW".equals(code) && !traditionalChineseEnabled()) return "vi";
         if ("th-TH".equals(code) && !thaiEnabled()) return "vi";
         if ("ru-RU".equals(code) && !russianEnabled()) return "vi";
+        if ("pt-PT".equals(code) && !portugueseEnabled()) return "vi";
         if ("es-ES".equals(code) && !spanishEnabled()) return "vi";
         if ("fr-FR".equals(code) && !frenchEnabled()) return "vi";
         if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
@@ -66,6 +69,11 @@ public final class ReplyLanguages {
     public static boolean spanishEnabled() {
         return "true".equalsIgnoreCase(System.getProperty("blueai.chat.spanish-enabled",
                 System.getenv().getOrDefault("APP_CHAT_SPANISH_ENABLED", "false")));
+    }
+
+    public static boolean portugueseEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.portuguese-enabled",
+                System.getenv().getOrDefault("APP_CHAT_PORTUGUESE_ENABLED", "false")));
     }
 
     public static boolean traditionalChineseEnabled() {

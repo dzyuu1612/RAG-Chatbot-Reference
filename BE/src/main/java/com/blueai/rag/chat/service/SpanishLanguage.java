@@ -55,8 +55,16 @@ public final class SpanishLanguage {
                     + "|^(?:no|nunca|sin) )"
     );
 
+    private static final Set<String> PORTUGUESE_SHARED_WORDS = Set.of(
+            "dia", "dias", "semana", "semanas", "mes", "meses", "tardes", "favor", "viajar",
+            "ilimitado", "ilimitada", "ilimitados", "ilimitadas", "instalar", "configurar",
+            "barato", "barata", "baratos", "baratas", "como", "para", "tarifa", "tarifas",
+            "cobertura", "reembolso", "funciona", "comprar", "compro", "redes", "problema",
+            "antes", "codigo", "compartir", "escanear"
+    );
+
     private static final String TARGET_LANGUAGES =
-            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes)";
+            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes|portugues)";
 
     private static final String SPANISH_VERBS =
             "(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?"
@@ -114,6 +122,11 @@ public final class SpanishLanguage {
         return tokens.stream().filter(WORDS::contains).count();
     }
 
+    static long countDistinctCues(Set<String> tokens) {
+        if (tokens == null || tokens.isEmpty()) return 0;
+        return tokens.stream().filter(token -> WORDS.contains(token) && !PORTUGUESE_SHARED_WORDS.contains(token)).count();
+    }
+
     static String request(String raw, String normalized) {
         if (raw == null || normalized == null || normalized.isBlank()) return null;
         String trimmed = Normalizer.normalize(raw, Normalizer.Form.NFKC).strip().toLowerCase(Locale.ROOT);
@@ -163,6 +176,7 @@ public final class SpanishLanguage {
             case "frances" -> "fr-FR";
             case "ruso" -> "ru-RU";
             case "tailandes" -> "th-TH";
+            case "portugues" -> "pt-PT";
             default -> null;
         };
     }

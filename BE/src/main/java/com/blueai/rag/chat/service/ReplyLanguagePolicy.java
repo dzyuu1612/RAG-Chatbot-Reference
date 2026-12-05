@@ -43,7 +43,7 @@ public final class ReplyLanguagePolicy {
                     + "|(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng phap|french)\\b"
                     + "|(?:(?:pouvez vous|pourriez vous|merci de) )?(?:reponds|repondez|repondre|parle|parlez|parler|ecris|ecrivez|ecrire|continue|continuez|continuer|explique|expliquez|expliquer|passez) (?:en|au) francais\\b");
     private static final Pattern FRENCH_OTHER_REQUEST = Pattern.compile(
-            "^(?:(?:pouvez vous|pourriez vous|merci de) )?(?:reponds|repondez|repondre|parle|parlez|parler|continue|continuez|continuer|passez) (?:en|au) (anglais|vietnamien|chinois|coreen|japonais|espagnol)\\b");
+            "^(?:(?:pouvez vous|pourriez vous|merci de) )?(?:reponds|repondez|repondre|parle|parlez|parler|continue|continuez|continuer|passez) (?:en|au) (anglais|vietnamien|chinois|coreen|japonais|espagnol|portugais)\\b");
     private static final Set<String> FRENCH = Set.of(
             "bonjour", "bonsoir", "salut", "je", "vous", "pourriez", "pouvez", "souhaite", "voudrais", "veux",
             "mon", "mes", "quelle", "quelles", "quels", "quel", "comment", "puis", "besoin", "merci",
@@ -95,6 +95,7 @@ public final class ReplyLanguagePolicy {
         State state = previous;
         if (state != null && "fr-FR".equals(state.code()) && !ReplyLanguages.frenchEnabled()) state = null;
         if (state != null && "es-ES".equals(state.code()) && !ReplyLanguages.spanishEnabled()) state = null;
+        if (state != null && "pt-PT".equals(state.code()) && !ReplyLanguages.portugueseEnabled()) state = null;
         if (state != null && "ru-RU".equals(state.code()) && !ReplyLanguages.russianEnabled()) state = null;
         if (state != null && "th-TH".equals(state.code()) && !ReplyLanguages.thaiEnabled()) state = null;
         if (state != null && "zh-TW".equals(state.code()) && !ReplyLanguages.traditionalChineseEnabled()) state = null;
@@ -120,11 +121,15 @@ public final class ReplyLanguagePolicy {
         if (ReplyLanguages.russianEnabled() && RussianLanguage.isLanguageName(text)) return new State("ru-RU", true);
         boolean frenchEnabled = ReplyLanguages.frenchEnabled();
         boolean spanishEnabled = ReplyLanguages.spanishEnabled();
+        boolean portugueseEnabled = ReplyLanguages.portugueseEnabled();
         if (isThaiLanguageOnlyRequest(message)) {
             return new State(ThaiLanguage.request(message, text), true);
         }
         if (isSpanishLanguageOnlyRequest(message)) {
             return new State(SpanishLanguage.request(message, text), true);
+        }
+        if (isPortugueseLanguageOnlyRequest(message)) {
+            return new State(PortugueseLanguage.request(message, text), true);
         }
         if (frenchEnabled && isFrenchLanguageOnlyRequest(message) && text.matches("(?:french|tieng phap|(?:en )?francais)(?: please| s il vous plait| svp)?")) {
             return new State("fr-FR", true);
@@ -152,6 +157,12 @@ public final class ReplyLanguagePolicy {
                     preference = spanishPreference;
                 }
             }
+            if (portugueseEnabled) {
+                String portuguesePreference = PortugueseLanguage.requestedLanguage(clause, command);
+                if (portuguesePreference != null && portuguesePreference.equals(ReplyLanguages.canonical(portuguesePreference))) {
+                    preference = portuguesePreference;
+                }
+            }
             if (frenchEnabled && FRENCH_REQUEST.matcher(command).lookingAt()) preference = "fr-FR";
             var frenchOther = FRENCH_OTHER_REQUEST.matcher(command);
             if (frenchOther.find()) {
@@ -162,6 +173,7 @@ public final class ReplyLanguagePolicy {
                     case "coreen" -> ReplyLanguages.koreanEnabled() ? "ko-KR" : preference;
                     case "japonais" -> ReplyLanguages.japaneseEnabled() ? "ja-JP" : preference;
                     case "espagnol" -> spanishEnabled ? "es-ES" : preference;
+                    case "portugais" -> portugueseEnabled ? "pt-PT" : preference;
                     default -> preference;
                 };
             }
@@ -229,6 +241,12 @@ public final class ReplyLanguagePolicy {
     public static boolean isSpanishLanguageOnlyRequest(String message) {
         if (!ReplyLanguages.spanishEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
         String requested = SpanishLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
+    public static boolean isPortugueseLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.portugueseEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = PortugueseLanguage.request(message, normalize(message));
         return requested != null && requested.equals(ReplyLanguages.canonical(requested));
     }
 
@@ -322,24 +340,49 @@ public final class ReplyLanguagePolicy {
         Set<String> tokens = Set.copyOf(List.of(normalized.split(" +")));
         long french = tokens.stream().filter(FRENCH::contains).count();
         long spanish = SpanishLanguage.countCues(tokens);
+        long spanishDistinct = SpanishLanguage.countDistinctCues(tokens);
+        long portuguese = PortugueseLanguage.countCues(tokens);
         long english = tokens.stream().filter(ENGLISH::contains).count();
         long vietnamese = tokens.stream().filter(VIETNAMESE::contains).count();
         boolean accents = message != null && !normalizeAccents(message).equals(message.toLowerCase(Locale.ROOT));
         String frenchCode = ReplyLanguages.frenchEnabled() ? "fr-FR" : null;
+        boolean portugueseCue = ReplyLanguages.portugueseEnabled()
+                && !PortugueseLanguage.hasVietnameseCharacters(sample)
+                && (portuguese > 0 || PortugueseLanguage.hasPortugueseOrthographicCue(sample));
+        if (ReplyLanguages.portugueseEnabled()) {
+            if (PortugueseLanguage.isNeutralSlot(normalized)) return null;
+            if (PortugueseLanguage.isGreeting(normalized)) return "pt-PT";
+            if (PortugueseLanguage.hasPortugueseOrthographicCue(sample)
+                    && (portuguese >= 1 || spanishDistinct == 0)
+                    && portuguese >= french && portuguese >= english && portuguese >= spanishDistinct
+                    && vietnamese == 0 && !SpanishLanguage.hasOrthographicCue(sample)) {
+                return "pt-PT";
+            }
+            if (portuguese >= 2 && portuguese > spanishDistinct && portuguese > french && portuguese > english
+                    && vietnamese == 0 && !PortugueseLanguage.hasVietnameseCharacters(sample)
+                    && !SpanishLanguage.hasOrthographicCue(sample)) {
+                return "pt-PT";
+            }
+        }
         if (ReplyLanguages.spanishEnabled()) {
             if (SpanishLanguage.isNeutralSlot(normalized)) return null;
             if (SpanishLanguage.isGreeting(normalized)) return "es-ES";
-            if (SpanishLanguage.hasOrthographicCue(sample) && spanish >= 1 && spanish >= french && spanish >= english && vietnamese == 0) {
+            if (SpanishLanguage.hasOrthographicCue(sample) && spanish >= 1 && spanish >= french && spanish >= english
+                    && spanishDistinct >= portuguese && vietnamese == 0) {
                 return "es-ES";
             }
-            if (spanish >= 2 && spanish > french && spanish > english && spanish > vietnamese) return "es-ES";
+            if (spanish >= 2 && (!portugueseCue || spanishDistinct > portuguese)
+                    && spanish > french && spanish > english && spanish > vietnamese) {
+                return "es-ES";
+            }
         }
-        if (french >= 2 && french > spanish && french > english && french > vietnamese) return frenchCode;
+        if (french >= 2 && french > spanish && french > portuguese && french > english && french > vietnamese) return frenchCode;
         if (Set.of("bonjour", "bonsoir", "salut").contains(normalized)) return frenchCode;
         if (accents && vietnamese > 0) return "vi";
         if (english >= 2 && english > vietnamese) return "en";
         if (vietnamese == 0 && tokens.stream().anyMatch(Set.of("install", "setup", "activate", "refund", "help")::contains)) return "en";
-        if (vietnamese == 0 && french == 0 && spanish == 0 && !accents && tokens.stream().anyMatch(Set.of("esim", "iphone")::contains)
+        if (vietnamese == 0 && french == 0 && spanish == 0 && portuguese == 0 && !accents
+                && tokens.stream().anyMatch(Set.of("esim", "iphone")::contains)
                 && (english >= 1 || tokens.stream().anyMatch(ENGLISH_DEVICE_QUERY_TERMS::contains))) return "en";
         if (vietnamese >= 2 && vietnamese >= english) return "vi";
         if (Set.of("hi", "hello", "hey", "thanks").contains(normalized)) return "en";
@@ -377,6 +420,15 @@ public final class ReplyLanguagePolicy {
                     + "Conserve exactamente los SKU, APN, URL, códigos de error, importes, divisas, cantidades de datos, duraciones y condiciones geográficas de la fuente. "
                     + "Nunca deduzca la nacionalidad, residencia, país de salida, destino, país de la SIM principal ni la divisa (como ES, MX, EUR o MXN) por el uso del español, "
                     + "ni cambie las condiciones geográficas de Vietnam de la fuente por España o México; si desconoce el país de origen, use expresiones neutras como antes de viajar o su SIM habitual. " : "")
+                + ("pt-PT".equals(state.code()) ? "Responda em português natural e cordial em todas as explicações, passos de instalação, perguntas de acompanhamento e mensagens de reserva. "
+                    + "Traduza o conteúdo e os nomes dos menus dos documentos de referência para português mantendo o significado exato, sem copiar frases em vietnamita nem repetir nomes de menus em vietnamita ou inglês entre parênteses. "
+                    + "Referência de menus (use apenas quando existir respaldo na fonte): Cài đặt=Definições / Configurações, Di động=Dados móveis / Celular, Dữ liệu di động=Dados móveis, "
+                    + "Tùy chọn dữ liệu di động=Opções de dados móveis, Chuyển vùng dữ liệu=Roaming de dados, Bật đường dây này=Ativar esta linha, "
+                    + "Cho phép chuyển đổi dữ liệu di động=Permitir alternância de dados móveis, eSIM du lịch=eSIM de viagem, Chế độ máy bay=Modo de avião, "
+                    + "Thêm eSIM=Adicionar eSIM, Quét mã QR=Ler código QR, Kết nối=Ligações / Conexões, Quản lý SIM=Gestor de SIM, Các mạng di động=Redes móveis. "
+                    + "Mantenha exatamente os SKU, APN, URL, códigos de erro, montantes, moedas, quantidades de dados, durações e condições geográficas da fonte. "
+                    + "Nunca deduza a nacionalidade, residência, país de partida, destino, país do SIM principal nem a moeda (como PT, BR, Portugal, Brasil, EUR ou BRL) pelo uso do português, "
+                    + "nem altere as condições geográficas do Vietname na fonte para Portugal ou Brasil; se desconhecer o país de origem, utilize expressões neutras como antes de viajar ou o seu SIM habitual. " : "")
                 + ("ja-JP".equals(state.code()) ? "お客様向けの説明、確認質問、情報不足や障害の案内はすべて丁寧な日本語で記述してください。ベトナム語資料の説明や画面の項目名も意味を保って日本語に訳し、根拠のない手順や機能を追加しないでください。eSIM、APN、SKU、URL、数値、通貨、容量、有効期間は正確に保持してください。 "
                     + "画面用語の参考：Cài đặt=設定、Di động=モバイル通信、Chuyển vùng dữ liệu=データローミング、Thêm eSIM=eSIMを追加、Quét mã QR=QRコードをスキャン、Chế độ máy bay=機内モード。関連する資料に根拠がある場合のみ使用してください。 "
                     + "日本語を使うことから国籍、居住地、出発地、目的地、元のSIMの国や通貨を日本またはJPYと推測しないでください。資料にあるベトナムという条件を日本に変えないでください。出発地が不明な場合は出発前や元のSIMという中立的な表現を使い、必要なら確認してください。 " : "")

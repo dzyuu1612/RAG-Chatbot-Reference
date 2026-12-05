@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Accepts a checkout reply only when its monetary amounts agree with the verified catalogue quote. */
 final class CheckoutQuoteText {
-    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|NT\\$|HK\\$|euros?|d[oó]lares?|[€$£¥₫₽฿])";
+    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|BRL|NT\\$|HK\\$|R\\$|euros?|d[oó]lares?|reais|real|[€$£¥₫₽฿])";
     static final Pattern PRICE = Pattern.compile(
             "(?iu)(?<![A-Za-z0-9_.,])(?:(?<prefix>" + CURRENCY + ")\\h*)?"
                     + "(?<amount>(?:\\d{1,3}(?:\\h+\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)*))(?:\\h*(?<suffix>" + CURRENCY + "))?"
@@ -105,6 +105,7 @@ final class CheckoutQuoteText {
             case "฿" -> "THB".equals(currency);
             case "nt$" -> "TWD".equals(currency);
             case "hk$" -> "HKD".equals(currency);
+            case "r$", "real", "reais" -> "BRL".equals(currency);
             default -> token.toUpperCase(Locale.ROOT).equals(currency);
         };
     }

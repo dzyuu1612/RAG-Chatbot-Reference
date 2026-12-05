@@ -45,6 +45,17 @@ public final class OutputLanguageAssessment {
             "semana", "semanas", "mes", "meses", "giga", "gigas", "mega", "megas");
     private static final Pattern SPANISH_PROSE = Pattern.compile(
             "\\b(?:por favor|activa|activar|abra|abre|seleccione|selecciona|verifique|verifica|compruebe|comprueba|escanee|escanea|contacte|contacta|elija|elige|indique|indica|necesita|necesito|puede|puedes|paquete|datos|ajustes|configuracion|itinerancia|nuestro|nuestra|usted|ustedes|desactiva|desactivar|anade|anada|anadir|reinicie|reinicia|reiniciar|conecte|conecta|conectar|ingrese|ingresa|ingresar|moviles|linea|avion|senal)\\b");
+    private static final Set<String> SHORT_PORTUGUESE = Set.of(
+            "ola", "oi", "obrigado", "obrigada", "muito obrigado", "muito obrigada",
+            "por favor", "desculpe", "bom dia", "boa tarde", "boa noite", "de acordo", "com certeza", "tudo bem");
+    private static final Set<String> PORTUGUESE_SHORT_TOKENS = Set.of(
+            "sim", "nao", "ok", "a", "ao", "aos", "as", "o", "os", "da", "das", "de", "do", "dos",
+            "em", "no", "na", "nos", "nas", "um", "uma", "uns", "umas", "e", "ou", "por", "para",
+            "com", "sem", "seu", "sua", "seus", "suas", "meu", "minha", "meus", "minhas",
+            "teu", "tua", "teus", "tuas", "dia", "dias", "hora", "horas",
+            "semana", "semanas", "mes", "meses", "giga", "gigas", "mega", "megas");
+    private static final Pattern PORTUGUESE_PROSE = Pattern.compile(
+            "\\b(?:por favor|ative|ativar|abra|abre|selecione|seleciona|verifique|verifica|confira|digitalize|leia|contacte|contate|entre em contacto|entre em contato|escolha|escolhe|indique|indica|precisa|preciso|pode|posso|pacote|dados|definicoes|configuracoes|nosso|nossa|voce|voces|desative|desativar|adicione|adicionar|reinicie|reiniciar|ligue|conecte|conectar|insira|inserir|moveis|linha|aviao|sinal|obrigado|obrigada|telemovel|celular|ligacoes|conexoes)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
             "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消",
             "確認", "取消", "不客氣", "了解", "早安", "晚安");
@@ -69,6 +80,7 @@ public final class OutputLanguageAssessment {
 
         boolean frenchTarget = "fr-FR".equals(language.code());
         boolean spanishTarget = "es-ES".equals(language.code());
+        boolean portugueseTarget = "pt-PT".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
         boolean russianTarget = "ru-RU".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
@@ -105,20 +117,73 @@ public final class OutputLanguageAssessment {
                 String detected;
                 if (VIETNAMESE_GUIDANCE.matcher(normalized).find()) {
                     detected = "vi";
-                } else if (SHORT_FRENCH.contains(normalized) || (frenchTarget && FRENCH_SHORT_TOKENS.contains(normalized))) {
-                    detected = "fr-FR";
-                } else if (SHORT_SPANISH.contains(normalized) || (spanishTarget && SPANISH_SHORT_TOKENS.contains(normalized))) {
+                } else if (portugueseTarget && (SHORT_PORTUGUESE.contains(normalized) || PORTUGUESE_SHORT_TOKENS.contains(normalized))) {
+                    detected = "pt-PT";
+                } else if (spanishTarget && (SHORT_SPANISH.contains(normalized) || SPANISH_SHORT_TOKENS.contains(normalized))) {
                     detected = "es-ES";
-                } else if (spanishTarget || frenchTarget || FRENCH_PROSE.matcher(normalized).find() || SPANISH_PROSE.matcher(normalized).find()) {
-                    detected = LocalLanguageDetector.detectLatin(sample);
-                    if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find())) {
+                } else if (frenchTarget && (SHORT_FRENCH.contains(normalized) || FRENCH_SHORT_TOKENS.contains(normalized))) {
+                    detected = "fr-FR";
+                } else if (SHORT_FRENCH.contains(normalized)) {
+                    detected = "fr-FR";
+                } else if (SHORT_SPANISH.contains(normalized)) {
+                    detected = "es-ES";
+                } else if (SHORT_PORTUGUESE.contains(normalized)) {
+                    detected = "pt-PT";
+                } else if (portugueseTarget || spanishTarget || frenchTarget
+                        || FRENCH_PROSE.matcher(normalized).find()
+                        || SPANISH_PROSE.matcher(normalized).find()
+                        || PORTUGUESE_PROSE.matcher(normalized).find()) {
+                    detected = (portugueseTarget || spanishTarget || frenchTarget)
+                            ? LocalLanguageDetector.detectLatinUnfiltered(sample)
+                            : LocalLanguageDetector.detectLatin(sample);
+                    if ((spanishTarget && "pt-PT".equals(detected)) || (portugueseTarget && "es-ES".equals(detected))) {
+                        Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
+                        long esDistinct = SpanishLanguage.countDistinctCues(tokens);
+                        long ptCues = PortugueseLanguage.countCues(tokens);
+                        boolean esOrtho = SpanishLanguage.hasOrthographicCue(sample);
+                        boolean ptOrtho = PortugueseLanguage.hasPortugueseOrthographicCue(sample);
+                        if (spanishTarget && (esOrtho && !ptOrtho || (!ptOrtho && esDistinct > ptCues))) {
+                            detected = "es-ES";
+                        } else if (portugueseTarget && (ptOrtho && !esOrtho || (!esOrtho && ptCues > esDistinct))) {
+                            detected = "pt-PT";
+                        } else if (esDistinct == 0 && ptCues == 0 && !esOrtho && !ptOrtho) {
+                            String confirmed = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
+                            if (confirmed != null) detected = confirmed;
+                        }
+                    }
+                    if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
+                            || (!frenchTarget && !spanishTarget && !portugueseTarget && isUncapitalizedPhrase(sample)))) {
                         detected = LocalLanguageDetector.detect(sample);
+                    }
+                    if (detected == null && portugueseTarget && PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
+                        detected = "pt-PT";
                     }
                     if (detected == null && spanishTarget && SpanishLanguage.hasOrthographicCue(sample)) {
                         detected = "es-ES";
                     }
+                    if (detected == null && (portugueseTarget || spanishTarget || frenchTarget)) {
+                        detected = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
+                    }
+                    if (detected == null && (portugueseTarget || spanishTarget)
+                            && !ENGLISH_PROSE.matcher(normalized).find()
+                            && !VIETNAMESE_PROSE.matcher(normalized).find()
+                            && !FRENCH_PROSE.matcher(normalized).find()) {
+                        Set<String> tokens = LocalLanguageDetector.foldedTokens(sample);
+                        long esScore = LocalLanguageDetector.iberianSpanishScore(sample, tokens);
+                        long ptScore = LocalLanguageDetector.iberianPortugueseScore(sample, tokens);
+                        boolean iberianOrTargetProse = LocalLanguageDetector.hasIberianCandidate(sample)
+                                || (spanishTarget && SPANISH_PROSE.matcher(normalized).find())
+                                || (portugueseTarget && PORTUGUESE_PROSE.matcher(normalized).find());
+                        if (iberianOrTargetProse) {
+                            if (portugueseTarget && ptScore > esScore && !SpanishLanguage.hasOrthographicCue(sample)) {
+                                detected = "pt-PT";
+                            } else if (spanishTarget && esScore > ptScore && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
+                                detected = "es-ES";
+                            }
+                        }
+                    }
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                        || !frenchTarget && !spanishTarget && isUncapitalizedPhrase(sample)) {
+                        || !frenchTarget && !spanishTarget && !portugueseTarget && isUncapitalizedPhrase(sample)) {
                     detected = LocalLanguageDetector.detect(sample);
                 } else {
                     detected = null;
