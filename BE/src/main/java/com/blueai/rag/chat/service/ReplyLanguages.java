@@ -1,9 +1,13 @@
 package com.blueai.rag.chat.service;
 
 import java.util.Map;
+import java.util.Set;
 
 /** Registry shared by detection and output. Stored locale strings remain backward compatible. */
 public final class ReplyLanguages {
+    private static final Set<String> ARABIC_ALIASES = Set.of(
+            "ar", "ar-AE", "ar-EG", "ar-QA", "ar-KW", "ar-MA", "ar-BH",
+            "ar-OM", "ar-JO", "ar-LB", "ar-IQ", "ar-TN", "ar-DZ", "ar-001");
     private static final Map<String, String> NAMES = Map.ofEntries(
             Map.entry("vi", "Vietnamese"), Map.entry("en", "English"),
             Map.entry("zh-CN", "Simplified Chinese"), Map.entry("zh-TW", "Traditional Chinese"),
@@ -11,7 +15,9 @@ public final class ReplyLanguages {
             Map.entry("fr-FR", "French"), Map.entry("es-ES", "Spanish"),
             Map.entry("pt-PT", "Portuguese"), Map.entry("de-DE", "German"),
             Map.entry("it-IT", "Italian"),
-            Map.entry("ru-RU", "Russian"), Map.entry("th-TH", "Thai"));
+            Map.entry("ru-RU", "Russian"), Map.entry("th-TH", "Thai"),
+            Map.entry("hi-IN", "Hindi"), Map.entry("lo-LA", "Lao"),
+            Map.entry("km-KH", "Khmer"), Map.entry("ar-SA", "Arabic"));
     private ReplyLanguages() { }
 
     public static boolean chineseEnabled() {
@@ -29,6 +35,10 @@ public final class ReplyLanguages {
         if ("it".equals(code) || "it-CH".equals(code)) code = "it-IT";
         if ("ru".equals(code)) code = "ru-RU";
         if ("th".equals(code)) code = "th-TH";
+        if ("hi".equals(code)) code = "hi-IN";
+        if ("lo".equals(code)) code = "lo-LA";
+        if ("km".equals(code)) code = "km-KH";
+        if (code != null && ARABIC_ALIASES.contains(code)) code = "ar-SA";
         if ("zh-HK".equals(code)) code = "zh-TW";
         if ("zh-TW".equals(code) && !traditionalChineseEnabled()) return "vi";
         if ("th-TH".equals(code) && !thaiEnabled()) return "vi";
@@ -41,6 +51,10 @@ public final class ReplyLanguages {
         if ("ja-JP".equals(code) && !japaneseEnabled()) return "vi";
         if ("ko-KR".equals(code) && !koreanEnabled()) return "vi";
         if ("zh-CN".equals(code) && !chineseEnabled()) return "vi";
+        if ("hi-IN".equals(code) && !hindiEnabled()) return "vi";
+        if ("lo-LA".equals(code) && !laoEnabled()) return "vi";
+        if ("km-KH".equals(code) && !khmerEnabled()) return "vi";
+        if ("ar-SA".equals(code) && !arabicEnabled()) return "vi";
         return NAMES.containsKey(code == null ? "" : code) ? code : "vi";
     }
 
@@ -94,5 +108,25 @@ public final class ReplyLanguages {
     public static boolean traditionalChineseEnabled() {
         return "true".equalsIgnoreCase(System.getProperty("blueai.chat.traditional-chinese-enabled",
                 System.getenv().getOrDefault("APP_CHAT_TRADITIONAL_CHINESE_ENABLED", "false")));
+    }
+
+    public static boolean hindiEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.hindi-enabled",
+                System.getenv().getOrDefault("APP_CHAT_HINDI_ENABLED", "false")));
+    }
+
+    public static boolean laoEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.lao-enabled",
+                System.getenv().getOrDefault("APP_CHAT_LAO_ENABLED", "false")));
+    }
+
+    public static boolean khmerEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.khmer-enabled",
+                System.getenv().getOrDefault("APP_CHAT_KHMER_ENABLED", "false")));
+    }
+
+    public static boolean arabicEnabled() {
+        return "true".equalsIgnoreCase(System.getProperty("blueai.chat.arabic-enabled",
+                System.getenv().getOrDefault("APP_CHAT_ARABIC_ENABLED", "false")));
     }
 }
