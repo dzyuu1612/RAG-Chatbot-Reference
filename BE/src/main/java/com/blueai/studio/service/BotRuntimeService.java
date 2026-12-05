@@ -467,13 +467,10 @@ public class BotRuntimeService {
                             handled = false;
                         }
                         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
-                            ProductConversationState fallbackProductState = (product != null
-                                    && product.status() == ProductAdvisor.Status.NONE
-                                    && product.continuation() == null)
-                                    ? null
-                                    : originalProductState;
+                            // Keep originalProductState into Tier-3 / KB routing so multi-turn checkout
+                            // and lock/SKU follow-ups succeed; RagChatReplyBuilder clears it on cancel/off-topic.
                             ProductCatalogToolAgent.Resolution tier3 = ragChatService.resolveTier3CatalogForWidgetTurn(
-                                    snapshot, trimmedMessage, state.history(), fallbackProductState);
+                                    snapshot, trimmedMessage, state.history(), originalProductState);
                             if (tier3 != null && tier3.outcome() == ProductCatalogToolAgent.Outcome.ORDER_SELECTION) {
                                 result = handleWidgetOrderSelection(
                                         snapshot, state, trimmedMessage, language, tier3.grounding());
@@ -483,7 +480,7 @@ public class BotRuntimeService {
                                     turn = deferredTier1Comparison != null
                                             ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                             : ragChatService.answerForWidgetTurn(
-                                                    snapshot, trimmedMessage, state.history(), language, fallbackProductState);
+                                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
                                 } else {
                                     turn = switch (tier3.outcome()) {
                                         case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
@@ -492,12 +489,12 @@ public class BotRuntimeService {
                                         case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
                                                 ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                                 : ragChatService.answerWidgetKbOnly(
-                                                        snapshot, trimmedMessage, state.history(), language, fallbackProductState);
+                                                        snapshot, trimmedMessage, state.history(), language, originalProductState);
                                     };
                                 }
                                 if (turn == null) {
                                     turn = new WidgetCoreReply(
-                                            GroundedReplyComposer.safeFallback(language), fallbackProductState);
+                                            GroundedReplyComposer.safeFallback(language), originalProductState);
                                 }
                                 var reply = turn.reply();
                                 result = new RuntimeResponse(

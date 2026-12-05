@@ -238,7 +238,7 @@ class TraditionalChineseSalesInputTest {
     void bundlesHaveUtf8NoBomZeroSimplifiedLeaksAndExactKeyPlaceholderParity() throws Exception {
         assertBundleParity("/com/blueai/product/labels_zh.properties", "/com/blueai/product/labels_zh_TW.properties", 63);
         assertBundleParity("/com/blueai/rag/chat/messages_ja.properties", "/com/blueai/rag/chat/messages_zh_TW.properties", 15);
-        assertBundleParity("/com/blueai/rag/chat/ui_terms_zh_CN.properties", "/com/blueai/rag/chat/ui_terms_zh_TW.properties", 14);
+        assertBundleParity("/com/blueai/rag/chat/ui_terms_zh_CN.properties", "/com/blueai/rag/chat/ui_terms_zh_TW.properties", 23);
     }
 
     private static void assertBundleParity(String referencePath, String targetPath, int expectedCount) throws Exception {

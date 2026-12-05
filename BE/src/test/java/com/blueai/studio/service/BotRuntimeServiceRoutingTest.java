@@ -143,7 +143,7 @@ class BotRuntimeServiceRoutingTest {
     }
 
     @Test
-    void s2b_noneProductStatusClearsStaleProductStateOnKbFallback() throws Exception {
+    void s2b_noneProductStatusRoutesThroughKbAndPersistsClearedCancelState() throws Exception {
         ProductConversationState stale = new ProductConversationState(
                 1, Set.of("JP"), List.of(5), false, false, false, false,
                 null, null, null, null, false, null, false,
@@ -152,9 +152,9 @@ class BotRuntimeServiceRoutingTest {
 
         when(ragChatService.resolveProductForWidgetTurn(any(), anyString(), anyList(), eq(stale)))
                 .thenReturn(new ProductAdvisor.Grounding("", List.of(), ProductAdvisor.Status.NONE, List.of(), Set.of()));
-        when(ragChatService.resolveTier3CatalogForWidgetTurn(any(), anyString(), anyList(), isNull()))
+        when(ragChatService.resolveTier3CatalogForWidgetTurn(any(), anyString(), anyList(), eq(stale)))
                 .thenReturn(ProductCatalogToolAgent.Resolution.passToKb());
-        when(ragChatService.answerWidgetKbOnly(any(), anyString(), anyList(), any(), isNull()))
+        when(ragChatService.answerWidgetKbOnly(any(), anyString(), anyList(), any(), eq(stale)))
                 .thenReturn(new RagChatService.WidgetCoreReply(
                         new GroundedReplyComposer.Reply(
                                 "Bạn vào Cài đặt > Di động > Thêm eSIM.", AnswerStatus.ANSWERED, false),
@@ -164,8 +164,8 @@ class BotRuntimeServiceRoutingTest {
                 session.getId(), "test-token", new RuntimeMessageRequest("req-2", "Cách cài đặt eSIM trên iPhone?"), "127.0.0.1");
 
         assertThat(response.result().message()).contains("Thêm eSIM");
-        verify(ragChatService).resolveTier3CatalogForWidgetTurn(any(), anyString(), anyList(), isNull());
-        verify(ragChatService).answerWidgetKbOnly(any(), anyString(), anyList(), any(), isNull());
+        verify(ragChatService).resolveTier3CatalogForWidgetTurn(any(), anyString(), anyList(), eq(stale));
+        verify(ragChatService).answerWidgetKbOnly(any(), anyString(), anyList(), any(), eq(stale));
         assertThat(runtimeService.readWidgetState(session.getStateJson()).dialogContext().productState()).isNull();
     }
 
