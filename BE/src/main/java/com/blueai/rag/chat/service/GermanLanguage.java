@@ -77,12 +77,12 @@ public final class GermanLanguage {
 
     private static final String TARGET_LANGUAGES =
             "(deutsch|englisch|vietnamesisch|vereinfachtes chinesisch|traditionelles chinesisch|chinesisch"
-                    + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch"
+                    + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch|italienisch"
                     + "|russisch|thailandisch|thailaendisch)";
 
     private static final String TARGET_LANGUAGES_WITH_THAI =
             "(deutsch|englisch|vietnamesisch|vereinfachtes chinesisch|traditionelles chinesisch|chinesisch"
-                    + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch"
+                    + "|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch|italienisch"
                     + "|russisch|thailandisch|thailaendisch|thai)";
 
     private static final String MODAL_PREFIX =
@@ -228,6 +228,7 @@ public final class GermanLanguage {
             case "franzosisch", "franzoesisch" -> "fr-FR";
             case "spanisch" -> "es-ES";
             case "portugiesisch" -> "pt-PT";
+            case "italienisch" -> "it-IT";
             case "russisch" -> "ru-RU";
             case "thailandisch", "thailaendisch", "thai" -> "th-TH";
             default -> null;

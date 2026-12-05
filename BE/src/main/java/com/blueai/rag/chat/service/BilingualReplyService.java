@@ -146,6 +146,7 @@ public class BilingualReplyService {
     private static final Locale SPANISH = Locale.forLanguageTag("es-ES");
     private static final Locale PORTUGUESE = Locale.forLanguageTag("pt-PT");
     private static final Locale GERMAN = Locale.GERMAN;
+    private static final Locale ITALIAN = Locale.ITALIAN;
     private static final Locale TRADITIONAL_CHINESE = Locale.TRADITIONAL_CHINESE;
 
     private static String japanese(String key) {
@@ -194,7 +195,7 @@ public class BilingualReplyService {
                     + "|R\\$|[$€£¥₩₫₽฿]|\\d+(?:[.,:/-]\\d+)*");
     private static final Pattern QUANTITY = Pattern.compile(
             "(?<![a-zA-Z0-9_.,])(\\d+(?:[.,]\\d+)?)\\s*(?:"
-                    + "(ngày|ngay|days?|jours?|d[ií]as?|giờ|gio|hours?|heures?|horas?|tuần|tuan|weeks?|semaines?|semanas?|tháng|thang|months?|mois|m[eê]s(?:es)?|tagen|tage|tag|stunden|stunde|wochen|woche|monaten|monate|monat|go|mo|to(?!\\s+\\d)|GB|MB|TB|Mbps|kbps"
+                    + "(ngày|ngay|days?|jours?|d[ií]as?|giorn[oi]|giờ|gio|hours?|heures?|horas?|or[ae]|tuần|tuan|weeks?|semaines?|semanas?|settiman[ae]|tháng|thang|months?|mois|m[eê]s(?:es)?|mes[ei]|tagen|tage|tag|stunden|stunde|wochen|woche|monaten|monate|monat|go|mo|to(?!\\s+\\d)|GB|MB|TB|Mbps|kbps"
                     + "|день|дня|дней|час|часа|часов|недел[яюиь]|месяц(?:а|ев)?|гб|мб|тб)"
                     + "(?![\\p{L}&&[^\\p{IsHan}\\p{IsHangul}\\p{IsHiragana}\\p{IsKatakana}\\p{IsThai}]]|_)"
                     + "|(วัน(?!ที่)|ชั่วโมง|สัปดาห์|อาทิตย์|เดือน|天|小时|小時|周|週|个月|個月|일(?!본)|시간|주|개월|달|日間|日(?!本)|時間|週間|か月|ヶ月|カ月))",
@@ -223,6 +224,7 @@ public class BilingualReplyService {
         if ("es-ES".equals(canonical)) return localizedMessage(SPANISH, localizedErrorKey(code));
         if ("pt-PT".equals(canonical)) return localizedMessage(PORTUGUESE, localizedErrorKey(code));
         if ("de-DE".equals(canonical)) return localizedMessage(GERMAN, localizedErrorKey(code));
+        if ("it-IT".equals(canonical)) return localizedMessage(ITALIAN, localizedErrorKey(code));
         if ("th-TH".equals(canonical)) return localizedMessage(THAI, localizedErrorKey(code));
         if ("ru-RU".equals(canonical)) return localizedMessage(RUSSIAN, localizedErrorKey(code));
         if ("ja-JP".equals(canonical)) return japanese(localizedErrorKey(code));
@@ -256,6 +258,7 @@ public class BilingualReplyService {
         boolean spanish = "es-ES".equals(language.code());
         boolean portuguese = "pt-PT".equals(language.code());
         boolean german = "de-DE".equals(language.code());
+        boolean italian = "it-IT".equals(language.code());
         boolean russian = "ru-RU".equals(language.code());
         boolean thai = "th-TH".equals(language.code());
         if (traditionalChinese && BUILTIN_KEYS.containsKey(text)) return localizedMessage(TRADITIONAL_CHINESE, BUILTIN_KEYS.get(text));
@@ -265,8 +268,9 @@ public class BilingualReplyService {
         if (spanish && BUILTIN_KEYS.containsKey(text)) return localizedMessage(SPANISH, BUILTIN_KEYS.get(text));
         if (portuguese && BUILTIN_KEYS.containsKey(text)) return localizedMessage(PORTUGUESE, BUILTIN_KEYS.get(text));
         if (german && BUILTIN_KEYS.containsKey(text)) return localizedMessage(GERMAN, BUILTIN_KEYS.get(text));
+        if (italian && BUILTIN_KEYS.containsKey(text)) return localizedMessage(ITALIAN, BUILTIN_KEYS.get(text));
         String sourceProse = withoutEntityValues(text, variables);
-        if (traditionalChinese || korean || japanese || french || spanish || portuguese || german || russian || thai) {
+        if (traditionalChinese || korean || japanese || french || spanish || portuguese || german || italian || russian || thai) {
             if (OutputLanguageAssessment.assess(sourceProse, language, languageTerms(sourceProse)) == OutputLanguageAssessment.Result.MATCH
                     || !PROTECTED.matcher(sourceProse).replaceAll(" ").matches("(?s).*\\p{L}.*")) return text;
         } else if (chinese) {
@@ -286,6 +290,7 @@ public class BilingualReplyService {
             case "es-ES" -> localizedMessage(SPANISH, "handoff");
             case "pt-PT" -> localizedMessage(PORTUGUESE, "handoff");
             case "de-DE" -> localizedMessage(GERMAN, "handoff");
+            case "it-IT" -> localizedMessage(ITALIAN, "handoff");
             case "ru-RU" -> localizedMessage(RUSSIAN, "handoff");
             case "th-TH" -> localizedMessage(THAI, "handoff");
             default -> "Yêu cầu này cần nhân viên hỗ trợ. Bạn vui lòng liên hệ hỗ trợ để tiếp tục bằng tiếng Việt.";
@@ -303,6 +308,7 @@ public class BilingualReplyService {
                             + (spanish ? "Use polite, natural Spanish. Translate time units accurately into Spanish without changing their quantities, allocation basis or conditions. Never infer the customer's country, currency or location from the language. " : "")
                             + (portuguese ? "Use polite, natural European Portuguese (pt-PT). Translate time units accurately into Portuguese without changing their quantities, allocation basis or conditions. Never infer the customer's country, currency or location from the language. " : "")
                             + (german ? "Use polite, natural German (Sie-Form). Translate time units accurately into German without changing their quantities, allocation basis or conditions. Never infer the customer's country, currency or location from the language. " : "")
+                            + (italian ? "Use polite, natural Italian (Lei-Form). Translate time units accurately into Italian without changing their quantities, allocation basis or conditions. Never infer the customer's country, currency or location from the language. " : "")
                             + "Preserve formatting and the meaning of conditions, negation and uncertainty. "
                             + "Do not claim a tool ran or an action completed beyond what the source says."),
                     new LlmChatMessage("user", mapper.writeValueAsString(Map.of("text", text)))
@@ -325,7 +331,7 @@ public class BilingualReplyService {
                     || variables.values().stream().filter(value -> value != null && !value.isBlank()).distinct()
                             .anyMatch(value -> occurrences(text, value) != occurrences(translated, value))
                     || (chinese ? !ReplyLanguagePolicy.isChineseAnswer(translatedProse)
-                            : traditionalChinese || korean || japanese || french || spanish || portuguese || german || russian || thai ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
+                            : traditionalChinese || korean || japanese || french || spanish || portuguese || german || italian || russian || thai ? OutputLanguageAssessment.assess(translatedProse, language, languageTerms(sourceProse)) != OutputLanguageAssessment.Result.MATCH
                             : detected != null && !language.code().equals(detected))) throw failed(language);
             return translated;
         } catch (JsonProcessingException exception) {
@@ -346,6 +352,8 @@ public class BilingualReplyService {
             if (translated == null && "de-DE".equals(language.code())) translated = node.replyTranslations().get("de");
             if (translated == null && "de-DE".equals(language.code())) translated = node.replyTranslations().get("de-AT");
             if (translated == null && "de-DE".equals(language.code())) translated = node.replyTranslations().get("de-CH");
+            if (translated == null && "it-IT".equals(language.code())) translated = node.replyTranslations().get("it");
+            if (translated == null && "it-IT".equals(language.code())) translated = node.replyTranslations().get("it-CH");
             if (translated == null && "ru-RU".equals(language.code())) translated = node.replyTranslations().get("ru");
             if (translated == null && "th-TH".equals(language.code())) translated = node.replyTranslations().get("th");
             if (translated == null && "zh-TW".equals(language.code())) translated = node.replyTranslations().get("zh-HK");
@@ -421,10 +429,10 @@ public class BilingualReplyService {
         while (matcher.find()) {
             String matchedUnit = matcher.group(2) == null ? matcher.group(3) : matcher.group(2);
             String unit = switch (matchedUnit.toLowerCase(Locale.ROOT)) {
-                case "ngày", "ngay", "day", "days", "jour", "jours", "день", "дня", "дней", "วัน", "天", "일", "日", "日間", "día", "días", "dia", "dias", "tag", "tage", "tagen" -> "day";
-                case "giờ", "gio", "hour", "hours", "heure", "heures", "час", "часа", "часов", "ชั่วโมง", "小时", "小時", "시간", "時間", "hora", "horas", "stunde", "stunden" -> "hour";
-                case "tuần", "tuan", "week", "weeks", "semaine", "semaines", "неделя", "неделю", "недели", "недель", "สัปดาห์", "อาทิตย์", "周", "週", "주", "週間", "semana", "semanas", "woche", "wochen" -> "week";
-                case "tháng", "thang", "month", "months", "mois", "месяц", "месяца", "месяцев", "เดือน", "个月", "個月", "개월", "달", "か月", "ヶ月", "カ月", "mes", "meses", "mês", "monat", "monate", "monaten" -> "month";
+                case "ngày", "ngay", "day", "days", "jour", "jours", "день", "дня", "дней", "วัน", "天", "일", "日", "日間", "día", "días", "dia", "dias", "tag", "tage", "tagen", "giorno", "giorni" -> "day";
+                case "giờ", "gio", "hour", "hours", "heure", "heures", "час", "часа", "часов", "ชั่วโมง", "小时", "小時", "시간", "時間", "hora", "horas", "stunde", "stunden", "ora", "ore" -> "hour";
+                case "tuần", "tuan", "week", "weeks", "semaine", "semaines", "неделя", "неделю", "недели", "недель", "สัปดาห์", "อาทิตย์", "周", "週", "주", "週間", "semana", "semanas", "woche", "wochen", "settimana", "settimane" -> "week";
+                case "tháng", "thang", "month", "months", "mois", "месяц", "месяца", "месяцев", "เดือน", "个月", "個月", "개월", "달", "か月", "ヶ月", "カ月", "mes", "meses", "mês", "monat", "monate", "monaten", "mese", "mesi" -> "month";
                 case "go", "гб" -> "gb";
                 case "mo", "мб" -> "mb";
                 case "to", "тб" -> "tb";
@@ -446,6 +454,7 @@ public class BilingualReplyService {
             case "es-ES" -> localizedMessage(SPANISH, "translationFailed");
             case "pt-PT" -> localizedMessage(PORTUGUESE, "translationFailed");
             case "de-DE" -> localizedMessage(GERMAN, "translationFailed");
+            case "it-IT" -> localizedMessage(ITALIAN, "translationFailed");
             case "ru-RU" -> localizedMessage(RUSSIAN, "translationFailed");
             case "th-TH" -> localizedMessage(THAI, "translationFailed");
             default -> "Mình chưa thể dịch chính xác câu trả lời này. Bạn vui lòng thử lại hoặc liên hệ hỗ trợ.";

@@ -25,12 +25,31 @@ final class LocalLanguageDetector {
             "meu", "minha", "meus", "minhas", "com", "em", "sem", "ou", "nao", "sao",
             "voce", "voces", "isto", "isso"
     );
+    private static final Set<String> ITALIAN_ROMANCE_TOKENS = Set.of(
+            "il", "gli", "dello", "della", "degli", "delle", "allo", "alla", "agli", "alle",
+            "dal", "dallo", "dalla", "dai", "dagli", "dalle", "nel", "nello", "nella", "nei", "negli", "nelle",
+            "sul", "sullo", "sulla", "sui", "sugli", "sulle", "anche",
+            "questo", "questa", "questi", "queste", "quello", "quella", "quelli", "quelle",
+            "molto", "molti", "molte", "tutto", "tutti", "tutte", "oppure", "invece", "senza", "dopo",
+            "sono", "abbiamo", "avete", "hanno"
+    );
+    private static final Set<String> FRENCH_ROMANCE_TOKENS = Set.of(
+            "le", "les", "des", "du", "au", "aux", "et", "est", "sont", "avec", "sans", "pour", "dans",
+            "vous", "nous", "je", "votre", "notre", "mon", "mes", "vos", "nos",
+            "ce", "cette", "ces", "qui", "quoi", "comment", "pourquoi", "combien",
+            "quel", "quelle", "quels", "quelles", "oui", "merci", "bonjour", "bonsoir", "salut",
+            "forfait", "forfaits", "donnees", "reglages"
+    );
     private static final Pattern IBERIAN_SPANISH_SPELLING = Pattern.compile(
             "(?<![\\p{L}\\p{N}])(?:\\p{L}+(?:ci[oó]n|ciones|si[oó]n|siones)|\\p{L}*ll\\p{L}+)(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
     private static final Pattern IBERIAN_PORTUGUESE_SPELLING = Pattern.compile(
             "(?<![\\p{L}\\p{N}])\\p{L}+(?:lh|nh)\\p{L}+(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
+    );
+    private static final Pattern ITALIAN_SPELLING = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])\\p{L}+(?:zione|zioni|aggio|aggi|ezza|ezze)(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
     );
 
@@ -44,7 +63,8 @@ final class LocalLanguageDetector {
 
     private static final class LatinHolder {
         private static final LanguageDetector DETECTOR = LanguageDetectorBuilder.fromLanguages(
-                Language.VIETNAMESE, Language.ENGLISH, Language.FRENCH, Language.SPANISH, Language.PORTUGUESE, Language.GERMAN)
+                Language.VIETNAMESE, Language.ENGLISH, Language.FRENCH, Language.SPANISH,
+                Language.PORTUGUESE, Language.GERMAN, Language.ITALIAN)
                 .withMinimumRelativeDistance(0.18).build();
     }
 
@@ -56,6 +76,7 @@ final class LocalLanguageDetector {
             case "es-ES" -> ReplyLanguages.spanishEnabled() ? "es-ES" : null;
             case "pt-PT" -> ReplyLanguages.portugueseEnabled() ? "pt-PT" : null;
             case "de-DE" -> ReplyLanguages.germanEnabled() ? "de-DE" : null;
+            case "it-IT" -> ReplyLanguages.italianEnabled() ? "it-IT" : null;
             default -> raw;
         };
     }
@@ -67,25 +88,45 @@ final class LocalLanguageDetector {
         return switch (language) {
             case VIETNAMESE -> "vi";
             case ENGLISH -> "en";
-            case FRENCH -> "fr-FR";
+            case FRENCH -> resolveFrenchOrItalian(sample);
             case GERMAN -> "de-DE";
-            case SPANISH, PORTUGUESE -> resolveIberian(sample, language);
-            case UNKNOWN -> disambiguateIberian(sample);
+            case SPANISH, PORTUGUESE, ITALIAN -> resolveRomance(sample, language);
+            case UNKNOWN -> disambiguateRomance(sample);
             default -> null;
         };
     }
 
-    private static String resolveIberian(String sample, Language detected) {
+    private static String resolveFrenchOrItalian(String sample) {
+        Set<String> tokens = foldedTokens(sample);
+        long frScore = tokens.stream().filter(FRENCH_ROMANCE_TOKENS::contains).count();
+        long itScore = italianScore(sample, tokens);
+        boolean itOrtho = ItalianLanguage.hasItalianOrthographicCue(sample);
+        if ((itOrtho && frScore == 0) || (itScore >= 2 && frScore == 0)) {
+            return "it-IT";
+        }
+        return "fr-FR";
+    }
+
+    private static String resolveRomance(String sample, Language detected) {
         boolean esOrtho = SpanishLanguage.hasOrthographicCue(sample);
         boolean ptOrtho = PortugueseLanguage.hasPortugueseOrthographicCue(sample);
-        if (esOrtho && !ptOrtho) return "es-ES";
-        if (ptOrtho && !esOrtho) return "pt-PT";
+        boolean itOrtho = ItalianLanguage.hasItalianOrthographicCue(sample);
+        if (esOrtho && !ptOrtho && !itOrtho) return "es-ES";
+        if (ptOrtho && !esOrtho && !itOrtho) return "pt-PT";
+        if (itOrtho && !esOrtho && !ptOrtho) return "it-IT";
         Set<String> tokens = foldedTokens(sample);
         long esScore = iberianSpanishScore(sample, tokens);
         long ptScore = iberianPortugueseScore(sample, tokens);
-        if (esScore > ptScore) return "es-ES";
-        if (ptScore > esScore) return "pt-PT";
-        return detected == Language.SPANISH ? "es-ES" : "pt-PT";
+        long itScore = italianScore(sample, tokens);
+        if (itScore > esScore && itScore > ptScore) return "it-IT";
+        if (esScore > ptScore && esScore > itScore) return "es-ES";
+        if (ptScore > esScore && ptScore > itScore) return "pt-PT";
+        return switch (detected) {
+            case SPANISH -> "es-ES";
+            case PORTUGUESE -> "pt-PT";
+            case ITALIAN -> "it-IT";
+            default -> null;
+        };
     }
 
     static long iberianSpanishScore(String sample, Set<String> tokens) {
@@ -102,13 +143,21 @@ final class LocalLanguageDetector {
         return score;
     }
 
+    static long italianScore(String sample, Set<String> tokens) {
+        long score = ItalianLanguage.countCues(tokens)
+                + tokens.stream().filter(ITALIAN_ROMANCE_TOKENS::contains).count();
+        if (ITALIAN_SPELLING.matcher(sample).find()) score++;
+        return score;
+    }
+
     static boolean hasIberianCandidate(String text) {
         if (text == null || text.isBlank()) return false;
         String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
         return LatinHolder.DETECTOR.computeLanguageConfidenceValues(sample).entrySet().stream()
                 .sorted(Map.Entry.<Language, Double>comparingByValue().reversed())
                 .limit(2)
-                .anyMatch(e -> e.getKey() == Language.SPANISH || e.getKey() == Language.PORTUGUESE);
+                .anyMatch(e -> e.getKey() == Language.SPANISH || e.getKey() == Language.PORTUGUESE
+                        || e.getKey() == Language.ITALIAN);
     }
 
     static String confirmTargetLatin(String text, String targetCode) {
@@ -123,16 +172,24 @@ final class LocalLanguageDetector {
         Set<String> tokens = foldedTokens(sample);
         long esScore = iberianSpanishScore(sample, tokens);
         long ptScore = iberianPortugueseScore(sample, tokens);
+        long itScore = italianScore(sample, tokens);
         return switch (targetCode) {
             case "pt-PT" -> winner == Language.PORTUGUESE
                     && !SpanishLanguage.hasOrthographicCue(sample)
-                    && esScore <= ptScore
+                    && !ItalianLanguage.hasItalianOrthographicCue(sample)
+                    && esScore <= ptScore && itScore <= ptScore
                     ? "pt-PT" : null;
             case "es-ES" -> winner == Language.SPANISH
                     && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)
-                    && ptScore <= esScore
+                    && !ItalianLanguage.hasItalianOrthographicCue(sample)
+                    && ptScore <= esScore && itScore <= esScore
                     ? "es-ES" : null;
-            case "fr-FR" -> winner == Language.FRENCH ? "fr-FR" : null;
+            case "it-IT" -> winner == Language.ITALIAN
+                    && !SpanishLanguage.hasOrthographicCue(sample)
+                    && !PortugueseLanguage.hasPortugueseOrthographicCue(sample)
+                    && esScore <= itScore && ptScore <= itScore
+                    ? "it-IT" : null;
+            case "fr-FR" -> winner == Language.FRENCH && !ItalianLanguage.hasItalianOrthographicCue(sample) ? "fr-FR" : null;
             case "de-DE" -> winner == Language.GERMAN ? "de-DE" : null;
             default -> null;
         };
@@ -148,7 +205,7 @@ final class LocalLanguageDetector {
         return cleaned.isEmpty() ? Set.of() : Set.copyOf(List.of(cleaned.split(" +")));
     }
 
-    private static String disambiguateIberian(String sample) {
+    private static String disambiguateRomance(String sample) {
         var top = LatinHolder.DETECTOR.computeLanguageConfidenceValues(sample).entrySet().stream()
                 .sorted(Map.Entry.<Language, Double>comparingByValue().reversed())
                 .limit(3)
@@ -156,20 +213,38 @@ final class LocalLanguageDetector {
         if (top.size() < 2) return null;
         Language first = top.get(0).getKey();
         Language second = top.get(1).getKey();
-        boolean iberianPair = (first == Language.SPANISH && second == Language.PORTUGUESE)
-                || (first == Language.PORTUGUESE && second == Language.SPANISH);
-        if (!iberianPair) return null;
         if (top.get(0).getValue() + top.get(1).getValue() < 0.50) return null;
+        boolean frenchItalianPair = (first == Language.FRENCH && second == Language.ITALIAN)
+                || (first == Language.ITALIAN && second == Language.FRENCH);
+        if (frenchItalianPair) {
+            Set<String> tokens = foldedTokens(sample);
+            long frScore = tokens.stream().filter(FRENCH_ROMANCE_TOKENS::contains).count();
+            long itScore = italianScore(sample, tokens);
+            boolean itOrtho = ItalianLanguage.hasItalianOrthographicCue(sample);
+            if ((itOrtho && frScore == 0) || itScore > frScore) return "it-IT";
+            if (!itOrtho && frScore > itScore) return "fr-FR";
+            return null;
+        }
+        boolean romanceTriple = isIberianOrItalian(first) && isIberianOrItalian(second);
+        if (!romanceTriple) return null;
         boolean esOrtho = SpanishLanguage.hasOrthographicCue(sample);
         boolean ptOrtho = PortugueseLanguage.hasPortugueseOrthographicCue(sample);
-        if (esOrtho && !ptOrtho) return "es-ES";
-        if (ptOrtho && !esOrtho) return "pt-PT";
+        boolean itOrtho = ItalianLanguage.hasItalianOrthographicCue(sample);
+        if (esOrtho && !ptOrtho && !itOrtho) return "es-ES";
+        if (ptOrtho && !esOrtho && !itOrtho) return "pt-PT";
+        if (itOrtho && !esOrtho && !ptOrtho) return "it-IT";
         Set<String> tokens = foldedTokens(sample);
         long esScore = iberianSpanishScore(sample, tokens);
         long ptScore = iberianPortugueseScore(sample, tokens);
-        if (esScore > ptScore) return "es-ES";
-        if (ptScore > esScore) return "pt-PT";
+        long itScore = italianScore(sample, tokens);
+        if (itScore > esScore && itScore > ptScore) return "it-IT";
+        if (esScore > ptScore && esScore > itScore) return "es-ES";
+        if (ptScore > esScore && ptScore > itScore) return "pt-PT";
         return null;
+    }
+
+    private static boolean isIberianOrItalian(Language language) {
+        return language == Language.SPANISH || language == Language.PORTUGUESE || language == Language.ITALIAN;
     }
 
     static String detectLatinForInput(String text) {
@@ -178,12 +253,16 @@ final class LocalLanguageDetector {
         if (text == null || text.isBlank()) return null;
         String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
         if (LatinHolder.DETECTOR.detectLanguageOf(sample) != Language.UNKNOWN) return null;
-        var confidences = LatinHolder.DETECTOR.computeLanguageConfidenceValues(sample);
-        boolean coreLatinInTopTwo = confidences.entrySet().stream()
+        var top = LatinHolder.DETECTOR.computeLanguageConfidenceValues(sample).entrySet().stream()
                 .sorted(java.util.Map.Entry.<Language, Double>comparingByValue().reversed())
                 .limit(2)
-                .anyMatch(e -> e.getKey() == Language.ENGLISH || e.getKey() == Language.VIETNAMESE);
-        return coreLatinInTopTwo ? detect(sample) : null;
+                .toList();
+        if (top.isEmpty()) return null;
+        Language first = top.get(0).getKey();
+        if (first != Language.ENGLISH && first != Language.VIETNAMESE) {
+            return null;
+        }
+        return detect(sample);
     }
 
     static boolean isFrench(String text) {
@@ -200,6 +279,10 @@ final class LocalLanguageDetector {
 
     static boolean isGerman(String text) {
         return ReplyLanguages.germanEnabled() && "de-DE".equals(detectLatin(text));
+    }
+
+    static boolean isItalian(String text) {
+        return ReplyLanguages.italianEnabled() && "it-IT".equals(detectLatin(text));
     }
 
     static String detect(String text) {
