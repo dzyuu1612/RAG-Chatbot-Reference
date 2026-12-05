@@ -310,7 +310,7 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
-    void preservesRateLimitContractAndExistingFallbackBehaviorForViEnZhKoJa() {
+    void emitsContentLanguageAndPreservesRateLimitContractForViEnZhKoJa() {
         for (String locale : List.of("vi", "en", "zh-CN", "ko-KR", "ja-JP")) {
             for (String code : List.of("RAG_RATE_LIMITED", "WIDGET_RATE_LIMITED")) {
                 var request = new MockHttpServletRequest("POST", "/api/rag/ask");
@@ -318,7 +318,7 @@ class GlobalExceptionHandlerTest {
                 var response = handler.handleApiException(
                         new ApiException(HttpStatus.TOO_MANY_REQUESTS, code, "original-vi", 42L), request);
                 assertThat(response.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-                assertThat(response.getHeaders()).doesNotContainKey(HttpHeaders.CONTENT_LANGUAGE);
+                assertThat(response.getHeaders().getFirst(HttpHeaders.CONTENT_LANGUAGE)).isEqualTo(locale);
                 assertThat(response.getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("42");
                 assertThat(response.getBody().code()).isEqualTo(code);
                 if ("vi".equals(locale)) {

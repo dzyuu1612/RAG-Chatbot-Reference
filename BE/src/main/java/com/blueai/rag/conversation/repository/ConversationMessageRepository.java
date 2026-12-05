@@ -1,8 +1,10 @@
 package com.blueai.rag.conversation.repository;
 
 import com.blueai.rag.conversation.model.ConversationMessage;
+import com.blueai.rag.conversation.model.MessageEvidence;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -52,6 +54,19 @@ public interface ConversationMessageRepository extends JpaRepository<Conversatio
             """)
     Optional<ConversationMessage> findByIdAndConversation_Owner_Id(
             @Param("messageId") String messageId, @Param("ownerId") String ownerId
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update ConversationMessage message
+            set message.evidence = :evidence
+            where message.id = :messageId
+              and message.conversation.id = :conversationId
+            """)
+    int updateEvidence(
+            @Param("conversationId") String conversationId,
+            @Param("messageId") String messageId,
+            @Param("evidence") MessageEvidence evidence
     );
 
     void deleteByConversation_Id(String conversationId);

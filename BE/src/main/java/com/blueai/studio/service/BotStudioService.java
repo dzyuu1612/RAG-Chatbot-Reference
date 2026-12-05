@@ -10,32 +10,47 @@ import com.blueai.rag.chat.service.BilingualReplyService;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.rag.document.model.DocumentStatus;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import com.blueai.studio.dto.BotStudioDtos.BotConfigurationResponse;
+import com.blueai.studio.dto.BotStudioDtos.BotSessionDetailResponse;
+import com.blueai.studio.dto.BotStudioDtos.BotSessionSummaryResponse;
+import com.blueai.studio.dto.BotStudioDtos.BotSessionTurnResponse;
 import com.blueai.studio.dto.BotStudioDtos.BotSummaryResponse;
 import com.blueai.studio.dto.BotStudioDtos.CreateBotRequest;
 import com.blueai.studio.dto.BotStudioDtos.CustomizationInput;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
 import com.blueai.studio.dto.BotStudioDtos.PreviewRequest;
 import com.blueai.studio.dto.BotStudioDtos.PublishResponse;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeResponse;
 import com.blueai.studio.dto.BotStudioDtos.SaveConfigurationRequest;
 import com.blueai.studio.model.Bot;
 import com.blueai.studio.model.BotCreationTemplate;
 import com.blueai.studio.model.BotRelease;
+import com.blueai.studio.model.BotSession;
 import com.blueai.studio.model.BotStatus;
+import com.blueai.studio.model.BotTurn;
 import com.blueai.studio.repository.BotDialogNodeRepository;
 import com.blueai.studio.repository.BotEntityDefinitionRepository;
 import com.blueai.studio.repository.BotEntityValueRepository;
 import com.blueai.studio.repository.BotIntentRepository;
 import com.blueai.studio.repository.BotReleaseRepository;
 import com.blueai.studio.repository.BotRepository;
+import com.blueai.studio.repository.BotSessionRepository;
+import com.blueai.studio.repository.BotTurnRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -51,6 +66,8 @@ public class BotStudioService {
     private final PublishedBotApiService publishedApi;
     private final BotStudioSnapshotMapper snapshotMapper;
     private final BotStudioConfigurationManager configurationManager;
+    private final BotSessionRepository sessionRepository;
+    private final BotTurnRepository turnRepository;
 
     public BotStudioService(
             UserRepository userRepository,
@@ -66,6 +83,28 @@ public class BotStudioService {
             RagDocumentRepository documentRepository,
             PublishedBotApiService publishedApi
     ) {
+        this(userRepository, botRepository, intentRepository, entityRepository, entityValueRepository,
+                dialogNodeRepository, releaseRepository, runtimeService, ragChatService, objectMapper,
+                documentRepository, publishedApi, null, null);
+    }
+
+    @Autowired
+    public BotStudioService(
+            UserRepository userRepository,
+            BotRepository botRepository,
+            BotIntentRepository intentRepository,
+            BotEntityDefinitionRepository entityRepository,
+            BotEntityValueRepository entityValueRepository,
+            BotDialogNodeRepository dialogNodeRepository,
+            BotReleaseRepository releaseRepository,
+            DialogRuntimeService runtimeService,
+            RagChatService ragChatService,
+            ObjectMapper objectMapper,
+            RagDocumentRepository documentRepository,
+            PublishedBotApiService publishedApi,
+            BotSessionRepository sessionRepository,
+            BotTurnRepository turnRepository
+    ) {
         this.userRepository = userRepository;
         this.botRepository = botRepository;
         this.releaseRepository = releaseRepository;
@@ -73,6 +112,8 @@ public class BotStudioService {
         this.objectMapper = objectMapper;
         this.documentRepository = documentRepository;
         this.publishedApi = publishedApi;
+        this.sessionRepository = sessionRepository;
+        this.turnRepository = turnRepository;
         this.snapshotMapper = new BotStudioSnapshotMapper(
                 intentRepository, entityRepository, entityValueRepository, dialogNodeRepository, objectMapper);
         this.configurationManager = new BotStudioConfigurationManager(
@@ -120,6 +161,140 @@ public class BotStudioService {
     @Transactional(readOnly = true)
     public BotConfigurationResponse get(String ownerId, String botId) {
         return configuration(requireOwnedBot(ownerId, botId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<BotSessionSummaryResponse> listSessions(String ownerId, String botId, int limit) {
+        if (limit < 1 || limit > 100) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_SESSION_LIMIT", "limit must be between 1 and 100.");
+        }
+        Bot bot = requireOwnedBot(ownerId, botId);
+        List<BotSession> sessions = sessionRepository.findByBot_IdOrderByUpdatedAtDescIdDesc(
+                bot.getId(), PageRequest.of(0, limit));
+        if (sessions.isEmpty()) {
+            return List.of();
+        }
+        List<String> sessionIds = sessions.stream().map(BotSession::getId).toList();
+        Map<String, List<BotTurn>> turnsBySession = new HashMap<>();
+        for (BotTurn turn : turnRepository.findBySession_IdInOrderByCreatedAtAscIdAsc(sessionIds)) {
+            turnsBySession.computeIfAbsent(turn.getSession().getId(), ignored -> new ArrayList<>()).add(turn);
+        }
+        return sessions.stream()
+                .map(session -> toSessionSummary(session, turnsBySession.getOrDefault(session.getId(), List.of())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public BotSessionDetailResponse getSession(String ownerId, String botId, String sessionId) {
+        Bot bot = requireOwnedBot(ownerId, botId);
+        BotSession session = sessionRepository.findByIdAndBot_Id(sessionId, bot.getId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+        List<BotTurn> turns = turnRepository.findBySession_IdOrderByCreatedAtAscIdAsc(session.getId());
+        BotRuntimeService.WidgetState state = parseSessionState(session);
+        List<BotSessionTurnResponse> turnResponses = toTurnResponses(state, turns);
+        int fallbackCount = (int) turnResponses.stream().filter(BotSessionTurnResponse::fallback).count();
+        int positiveCount = (int) turnResponses.stream().filter(turn -> "up".equals(turn.feedback())).count();
+        int negativeCount = (int) turnResponses.stream().filter(turn -> "down".equals(turn.feedback())).count();
+        return new BotSessionDetailResponse(
+                session.getId(),
+                session.getReleaseId(),
+                resolveSessionLanguage(state),
+                session.getTurnCount(),
+                fallbackCount,
+                positiveCount,
+                negativeCount,
+                session.getCreatedAt(),
+                session.getUpdatedAt(),
+                session.getExpiresAt(),
+                turnResponses
+        );
+    }
+
+    private BotSessionSummaryResponse toSessionSummary(BotSession session, List<BotTurn> turns) {
+        BotRuntimeService.WidgetState state = parseSessionState(session);
+        List<BotSessionTurnResponse> turnResponses = toTurnResponses(state, turns);
+        int fallbackCount = (int) turnResponses.stream().filter(BotSessionTurnResponse::fallback).count();
+        int positiveCount = (int) turnResponses.stream().filter(turn -> "up".equals(turn.feedback())).count();
+        int negativeCount = (int) turnResponses.stream().filter(turn -> "down".equals(turn.feedback())).count();
+        String lastUserMessage = null;
+        for (int i = turnResponses.size() - 1; i >= 0; i--) {
+            String candidate = turnResponses.get(i).userMessage();
+            if (candidate != null && !candidate.isBlank()) {
+                lastUserMessage = candidate;
+                break;
+            }
+        }
+        return new BotSessionSummaryResponse(
+                session.getId(),
+                session.getReleaseId(),
+                resolveSessionLanguage(state),
+                session.getTurnCount(),
+                fallbackCount,
+                positiveCount,
+                negativeCount,
+                lastUserMessage,
+                session.getCreatedAt(),
+                session.getUpdatedAt(),
+                session.getExpiresAt()
+        );
+    }
+
+    private BotRuntimeService.WidgetState parseSessionState(BotSession session) {
+        try {
+            return BotRuntimeService.readWidgetState(objectMapper, session.getStateJson());
+        } catch (ApiException exception) {
+            return new BotRuntimeService.WidgetState(null, List.of(), Map.of(), Map.of());
+        }
+    }
+
+    private List<BotSessionTurnResponse> toTurnResponses(BotRuntimeService.WidgetState state, List<BotTurn> turns) {
+        List<LlmChatMessage> historyUsers = state.history().stream()
+                .filter(item -> "user".equals(item.role()))
+                .toList();
+        int historyCursor = 0;
+        List<BotSessionTurnResponse> result = new ArrayList<>(turns.size());
+        for (BotTurn turn : turns) {
+            RuntimeMessageResponse parsed = readTurnResponse(turn);
+            var output = parsed == null ? null : parsed.result();
+            String userMessage = state.userMessages().get(turn.getRequestId());
+            if (userMessage == null && turn.getRequestDigest() != null) {
+                for (int i = historyCursor; i < historyUsers.size(); i++) {
+                    String candidate = historyUsers.get(i).content();
+                    if (candidate != null && BotRuntimeService.sha256Hex(candidate).equals(turn.getRequestDigest())) {
+                        userMessage = candidate;
+                        historyCursor = i + 1;
+                        break;
+                    }
+                }
+            }
+            AnswerStatus status = output == null ? AnswerStatus.ANSWERED : output.answerStatus();
+            boolean fallback = output != null && (output.fallback()
+                    || status == AnswerStatus.SAFE_FALLBACK
+                    || status == AnswerStatus.INSUFFICIENT_EVIDENCE);
+            result.add(new BotSessionTurnResponse(
+                    turn.getRequestId(),
+                    userMessage,
+                    output == null ? null : output.message(),
+                    fallback,
+                    status,
+                    state.feedback().get(turn.getRequestId()),
+                    turn.getCreatedAt()
+            ));
+        }
+        return List.copyOf(result);
+    }
+
+    private RuntimeMessageResponse readTurnResponse(BotTurn turn) {
+        try {
+            return objectMapper.readValue(turn.getResponseJson(), RuntimeMessageResponse.class);
+        } catch (JsonProcessingException exception) {
+            return null;
+        }
+    }
+
+    private static String resolveSessionLanguage(BotRuntimeService.WidgetState state) {
+        String code = state.dialogContext() == null ? null : state.dialogContext().replyLanguage();
+        return code == null || code.isBlank() ? "vi" : ReplyLanguages.canonical(code);
     }
 
     @Transactional

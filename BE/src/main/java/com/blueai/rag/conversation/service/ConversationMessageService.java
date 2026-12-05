@@ -3,8 +3,10 @@ package com.blueai.rag.conversation.service;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.rag.conversation.dto.ConversationMessageResponse;
 import com.blueai.rag.conversation.dto.CreateUserMessageRequest;
+import com.blueai.rag.conversation.dto.MessageFeedbackRequest;
 import com.blueai.rag.conversation.model.Conversation;
 import com.blueai.rag.conversation.model.ConversationMessage;
+import com.blueai.rag.conversation.model.MessageEvidence;
 import com.blueai.rag.conversation.model.MessageRole;
 import com.blueai.rag.conversation.repository.ConversationMessageRepository;
 import com.blueai.rag.conversation.repository.ConversationRepository;
@@ -61,6 +63,52 @@ public class ConversationMessageService {
                 .toList());
         Collections.reverse(messages);
         return messages;
+    }
+
+    @Transactional
+    public ConversationMessageResponse submitFeedback(
+            String ownerId,
+            String conversationId,
+            String messageId,
+            MessageFeedbackRequest request
+    ) {
+        findOwnedConversation(ownerId, conversationId);
+        ConversationMessage message = messageRepository.findByIdAndConversation_Owner_Id(messageId, ownerId)
+                .filter(item -> item.getConversation().getId().equals(conversationId))
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        "MESSAGE_NOT_FOUND",
+                        "Conversation message was not found."
+                ));
+        if (message.getRole() != MessageRole.ASSISTANT) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "FEEDBACK_NOT_SUPPORTED",
+                    "Feedback is only supported on assistant messages."
+            );
+        }
+        String rating = request == null ? null : request.rating();
+        MessageEvidence current = message.getEvidence();
+        MessageEvidence updated = current == null
+                ? new MessageEvidence(List.of(), List.of(), null, rating)
+                : current.withFeedback(rating);
+        int rows = messageRepository.updateEvidence(conversationId, messageId, updated);
+        if (rows == 0) {
+            throw new ApiException(
+                    HttpStatus.NOT_FOUND,
+                    "MESSAGE_NOT_FOUND",
+                    "Conversation message was not found."
+            );
+        }
+        return new ConversationMessageResponse(
+                message.getId(),
+                message.getRole(),
+                message.getContent(),
+                message.getCreatedAt(),
+                updated,
+                message.getAnswerStatus(),
+                rating
+        );
     }
 
     private Conversation findOwnedConversation(String ownerId, String conversationId) {

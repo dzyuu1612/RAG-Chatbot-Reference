@@ -80,7 +80,19 @@ class PublicAnswerTextTest {
             "参考来源：|[S1] guide.docx",
             "出典:|terms.md",
             "参考：|faq.txt",
-            "참고 자료:|pricing.csv"
+            "참고 자료:|pricing.csv",
+            "Références:|guide-fr.pdf",
+            "Fuentes:|guia-es.pdf",
+            "Fontes:|guia-pt.pdf",
+            "Quellen:|anleitung-de.pdf",
+            "Fonti:|guida-it.pdf",
+            "Источники:|manual-ru.pdf",
+            "แหล่งอ้างอิง:|manual-th.pdf",
+            "संदर्भ:|guide-hi.pdf",
+            "ແຫຼ່ງອ້າງອີງ:|guide-lo.pdf",
+            "ប្រភពយោង:|guide-km.pdf",
+            "المصادر:|guide-ar.pdf",
+            "參考資料：|manual-tw.csv"
     })
     void stripsMultilingualSourceAppendicesAndPreservesBusinessParagraphs(String heading, String entry) {
         String raw = "Bật chuyển vùng dữ liệu [S1; S2].\n\n"
