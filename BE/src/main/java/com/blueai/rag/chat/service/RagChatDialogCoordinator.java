@@ -131,6 +131,10 @@ final class RagChatDialogCoordinator {
         return bilingualReplies.dialogReply(result, language, coreEnabled);
     }
 
+    String localizeBuiltIn(String text, ReplyLanguagePolicy.State language) {
+        return bilingualReplies.localize(text, language, false);
+    }
+
     RuntimeResponse localizeCheckoutDialog(RuntimeResponse result, ReplyLanguagePolicy.State language, Boolean coreEnabled,
                                            Map<String, String> verifiedRenderTerms) {
         return bilingualReplies.dialogReply(result, language, coreEnabled, verifiedRenderTerms);

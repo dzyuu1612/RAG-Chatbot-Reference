@@ -130,8 +130,8 @@ class LaoKhmerLanguageUnitTest {
     void resourceBundlesMatchThaiKeysPlaceholdersAndScriptPurity() throws IOException {
         assertBundleParity("com.blueai.rag.chat.messages", "th-TH", "lo-LA", 15);
         assertBundleParity("com.blueai.rag.chat.messages", "th-TH", "km-KH", 15);
-        assertBundleParity("com.blueai.rag.chat.ui_terms", "th-TH", "lo-LA", 14);
-        assertBundleParity("com.blueai.rag.chat.ui_terms", "th-TH", "km-KH", 14);
+        assertBundleParity("com.blueai.rag.chat.ui_terms", "th-TH", "lo-LA", 23);
+        assertBundleParity("com.blueai.rag.chat.ui_terms", "th-TH", "km-KH", 23);
         assertBundleParity("com.blueai.product.labels", "th-TH", "lo-LA", 63);
         assertBundleParity("com.blueai.product.labels", "th-TH", "km-KH", 63);
 

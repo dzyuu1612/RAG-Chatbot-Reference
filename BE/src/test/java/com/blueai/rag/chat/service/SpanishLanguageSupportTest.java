@@ -261,7 +261,7 @@ class SpanishLanguageSupportTest {
 
         var frTerms = loadProps("/com/blueai/rag/chat/ui_terms_fr.properties");
         var esTerms = loadProps("/com/blueai/rag/chat/ui_terms_es.properties");
-        assertThat(esTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(14);
+        assertThat(esTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(23);
     }
 
     @ParameterizedTest

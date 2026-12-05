@@ -37,6 +37,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.io.UncheckedIOException;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,6 +46,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 /**
  * Handles retrieval, source verification, prompt assembly, LLM reply composition, and message persistence.
@@ -54,6 +56,19 @@ final class RagChatReplyBuilder {
     private static final int RETRIEVAL_LIMIT = 6;
     private static final int MAX_SOURCE_CHARACTERS = 3_000;
     private static final int MAX_MEMORY_CHARACTERS = 1_000;
+    private static final Pattern NATURAL_CANCEL_PHRASE = Pattern.compile(
+            "\\b(?:thoi huy|huy khong mua(?: nua)?|thoi khong mua(?: nua)?|khong mua nua|huy mua|huy yeu cau|ket thuc cuoc tro chuyen|ket thuc tro chuyen|ngung tu van|muon huy don|huy don giup|huy don nay|stop buying|cancel my order|cancel this order|cancel request|end conversation|end chat|never\\s?mind|forget it)\\b");
+    private static final Pattern CANCEL_POLICY_QUESTION = Pattern.compile(
+            "\\b(?:chinh sach|dieu kien|quy dinh|phi huy|co duoc|duoc khong|policy|refund|how to|can i|is it possible)\\b");
+    private static final Set<String> EXACT_CANCEL_TOKENS = Set.of("huy", "huy don", "thoi huy", "cancel", "cancel order", "stop", "dung lai");
+    private static final Pattern TRAVEL_OR_ESIM_CUE = Pattern.compile(
+            "\\b(?:esim|sim|bluecom|blu|sku|roaming|hotspot|apn|eid|imei|iccid|smdp|carrier|iphone|android|samsung|xiaomi|oppo|pixel|travel|trip|du lich|tour|flight|may bay|san bay|airport|hotel|khach san|visa|passport|ho chieu|data|gb|mb|tb|goi|cuoc|mang|song|ngay|day|days|tuan|week|weeks|thang|month|months|chuyen di)\\b");
+    private static final Pattern OFF_TOPIC_CODING_OR_NON_TRAVEL = Pattern.compile(
+            "\\b(?:python|javascript|typescript|java|golang|rust|sql|html|css|react|angular|vue|docker|kubernetes|leetcode|sort a list|write code|viet code|lap trinh|algorithm|compiler|recipe|cooking|nau an|cong thuc|bitcoin|crypto|stock market|chung khoan|homework|bai tap|write a poem|viet tho|horoscope|tu vi|lottery|xo so|solve equation|giai phuong trinh|weather tomorrow|weather forecast)\\b");
+    private static final Pattern WEATHER_WORD = Pattern.compile("\\b(?:weather|thoi tiet)\\b");
+    private static final Pattern TRAVEL_VERB_WITH_WEATHER = Pattern.compile("\\b(?:di|du lich|travel|trip|chuyen di|flight|airport|san bay|esim|sim)\\b");
+    private static final Pattern INSUFFICIENT_KB_PHRASE = Pattern.compile(
+            "(?:chưa tìm thấy đủ thông tin trong kho tri thức|kho tri thức không đủ bằng chứng|do not have enough verified information|does not contain enough evidence|insufficient verified information)");
 
     private final ConversationMessageRepository messageRepository;
     private final RagDocumentRepository documentRepository;
@@ -241,23 +256,24 @@ final class RagChatReplyBuilder {
             List<LlmChatMessage> history,
             ReplyLanguagePolicy.State language,
             ProductConversationState state) {
+        ProductConversationState nextState = shouldClearProductStateOnKbTurn(question) ? null : state;
         List<String> allowed = readyPublicDocumentIds(snapshot);
         if (!properties.isConversationalModeEnabled()) {
             if (allowed.isEmpty()) {
                 return new RagChatService.WidgetCoreReply(
-                        GroundedReplyComposer.insufficient(language), state);
+                        GroundedReplyComposer.insufficient(language), nextState);
             }
             List<RagSourceResponse> sources = retrieveWidgetSources(snapshot.ownerId(), question, allowed, false);
             if (sources.isEmpty()) {
                 return new RagChatService.WidgetCoreReply(
-                        GroundedReplyComposer.insufficient(language), state);
+                        GroundedReplyComposer.insufficient(language), nextState);
             }
-            return composeWidgetKbReply(snapshot, question, history, language, state, sources);
+            return composeWidgetKbReply(snapshot, question, history, language, nextState, sources);
         }
         List<RagSourceResponse> sources = allowed.isEmpty()
                 ? List.of()
                 : retrieveWidgetSources(snapshot.ownerId(), question, allowed, true);
-        return composeWidgetKbReply(snapshot, question, history, language, state, sources);
+        return composeWidgetKbReply(snapshot, question, history, language, nextState, sources);
     }
 
     private RagChatService.WidgetCoreReply composeWidgetKbReply(
@@ -278,7 +294,37 @@ final class RagChatReplyBuilder {
         appendWidgetHistory(messages, history);
         messages.add(new LlmChatMessage("user", question));
         GroundedReplyComposer.Reply reply = guardUngroundedReply(composer().compose(messages, language, sources), language, state);
-        return new RagChatService.WidgetCoreReply(reply, state);
+        ProductConversationState nextState = shouldClearProductStateOnKbTurn(question) ? null : state;
+        return new RagChatService.WidgetCoreReply(reply, nextState);
+    }
+
+    static boolean shouldClearProductStateOnKbTurn(String question) {
+        if (question == null || question.isBlank()) {
+            return false;
+        }
+        String folded = Normalizer.normalize(
+                        Normalizer.normalize(question, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT),
+                        Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd')
+                .replaceAll("[^\\p{L}\\p{N}]+", " ")
+                .trim();
+        if (folded.isEmpty()) {
+            return false;
+        }
+        if (EXACT_CANCEL_TOKENS.contains(folded)) {
+            return true;
+        }
+        if (!CANCEL_POLICY_QUESTION.matcher(folded).find() && NATURAL_CANCEL_PHRASE.matcher(folded).find()) {
+            return true;
+        }
+        if (TRAVEL_OR_ESIM_CUE.matcher(folded).find()) {
+            return false;
+        }
+        if (OFF_TOPIC_CODING_OR_NON_TRAVEL.matcher(folded).find()) {
+            return true;
+        }
+        return WEATHER_WORD.matcher(folded).find() && !TRAVEL_VERB_WITH_WEATHER.matcher(folded).find();
     }
 
     OrderSelectionResult composeProductConsultation(
@@ -683,8 +729,8 @@ final class RagChatReplyBuilder {
                 Mandatory checkout rules:
                 1. Include the exact verified SKU and verified price above in your reply. Use ONLY this verified SKU and price; strictly ignore any older, conflicting prices, or DEMO/TEST products mentioned inside retrieved KB documents.
                 2. Do not switch to another plan or present a multi-option menu unless the customer asks to change plans.
-                3. Follow the retrieved KB sales/checkout SOP: confirm the selected plan details, remind the customer to verify eSIM/EID compatibility and unlocked device status if covered in KB, and guide how to proceed with ordering/payment or contact customer support.
-                4. NEVER claim an order has been created, payment has been recorded, stock has been reserved, or an eSIM QR code has been issued.
+                3. Follow the retrieved KB sales/checkout SOP: state clearly that you have noted the selected SKU and package details, remind the customer to verify eSIM/EID compatibility and unlocked device status if covered in KB, and guide the visitor to proceed with payment or contact customer support (Zalo, Hotline, or a live support agent) if help is needed.
+                4. NEVER write "xác nhận đơn hàng", "đơn hàng đã được xác nhận", "order confirmed", or claim an order has been created, payment has been recorded, stock has been reserved, or an eSIM QR code has been issued.
                 """);
         if (sandbox) {
             directive.append("5. SANDBOX WARNING REQUIRED: This product comes from SANDBOX data, NOT a verified production quote. You MUST include the word SANDBOX and explicitly warn the customer that this is SANDBOX data and not a verified production quote.\n");
@@ -878,14 +924,21 @@ final class RagChatReplyBuilder {
             GroundedReplyComposer.Reply reply,
             ReplyLanguagePolicy.State language,
             ProductConversationState state) {
+        if (reply == null) {
+            return null;
+        }
         if (properties.isConversationalModeEnabled()
-                && reply != null
                 && !reply.fallback()
                 && ProductCatalogReplyGuard.containsUnauthorizedSkuToken(reply.text(), allowedSkusFromState(state))) {
             ReplyLanguagePolicy.State safeLang = language == null
                     ? new ReplyLanguagePolicy.State("vi", false)
                     : language;
             return GroundedReplyComposer.safeFallback(safeLang);
+        }
+        if (reply.status() == AnswerStatus.ANSWERED
+                && reply.text() != null
+                && INSUFFICIENT_KB_PHRASE.matcher(reply.text().toLowerCase(Locale.ROOT)).find()) {
+            return new GroundedReplyComposer.Reply(reply.text(), AnswerStatus.INSUFFICIENT_EVIDENCE, reply.repaired());
         }
         return reply;
     }

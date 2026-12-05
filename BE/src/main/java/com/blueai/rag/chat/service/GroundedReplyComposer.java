@@ -3,7 +3,9 @@ package com.blueai.rag.chat.service;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.conversation.model.AnswerStatus;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
@@ -11,7 +13,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -48,6 +52,11 @@ public class GroundedReplyComposer {
                     + "|(?<!" + LATIN_WORD_PART + ")[a-zA-Z]+\\d+[a-zA-Z0-9_-]*(?!" + LATIN_WORD_PART + ")"
                     + "|(?<!" + LATIN_WORD_PART + ")(?:USD|EUR|VND|JPY|CNY|GBP|KRW|AUD|SGD|CAD|THB|RUB|TWD|HKD|MXN|BRL|CHF|INR|LAK|KHR|SAR|AED|QAR|KWD|EGP|MAD|APN|ICCID|EID|IMEI|QR|eSIM|SIM)(?!" + LATIN_WORD_PART + ")"
                     + "|R\\$|[$€£¥₩₫₽฿₹₭៛]|\\d+(?:[.,:/-]\\d+)*(?:[ \\t]*(?:GB|MB|TB|Mbps|kbps)(?!" + LATIN_WORD_PART + "))?");
+    private static final ObjectMapper CATALOG_JSON = new ObjectMapper();
+    private static final Pattern CATALOG_TOKEN_SPLIT = Pattern.compile("[\\s/|(),;:]+");
+    private static final Set<String> CATALOG_STOPWORDS = Set.of(
+            "a", "an", "and", "as", "at", "by", "for", "from", "in", "is", "of", "on", "or", "per", "the", "to", "with",
+            "de", "du", "des", "en", "et", "la", "le", "les", "un", "una", "cho", "va", "cua");
     private final RagCompletionClient completion;
     private final ObjectMapper mapper;
 
@@ -281,13 +290,92 @@ public class GroundedReplyComposer {
         if (sources == null) return List.of();
         for (RagSourceResponse source : sources) {
             if (source == null) continue;
-            if ("PRODUCT_CATALOG".equals(source.sourceType()) && source.filename() != null
-                    && !source.filename().isBlank() && source.filename().length() <= 200
-                    && source.filename().codePoints().noneMatch(Character::isISOControl)) result.add(source.filename());
+            if ("PRODUCT_CATALOG".equals(source.sourceType())) {
+                addCatalogTerms(result, source);
+            }
             if (source.excerpt() == null) continue;
             var identifier = FACT.matcher(source.excerpt());
             while (identifier.find()) if (identifier.group().matches(".*[a-zA-Z].*")) result.add(identifier.group());
         }
         return List.copyOf(result);
+    }
+
+    private static void addCatalogTerms(Set<String> result, RagSourceResponse source) {
+        addCatalogNameAndTokens(result, source.filename());
+        if (isValidCatalogTerm(source.chunkId()) && looksLikeCatalogSku(source.chunkId())) {
+            result.add(source.chunkId());
+            String canonical = canonicalizeSku(source.chunkId());
+            if (!canonical.equals(source.chunkId())) {
+                result.add(canonical);
+            }
+        }
+        String excerpt = source.excerpt();
+        if (excerpt == null) return;
+        String trimmed = excerpt.stripLeading();
+        if (!trimmed.startsWith("{")) return;
+        try {
+            JsonNode node = CATALOG_JSON.readTree(trimmed);
+            if (!node.isObject()) return;
+            String sku = node.path("sku").asText(null);
+            if (isValidCatalogTerm(sku)) {
+                result.add(sku);
+                String canonical = canonicalizeSku(sku);
+                if (!canonical.equals(sku)) result.add(canonical);
+            }
+            addCatalogNameAndTokens(result, node.path("name").asText(null));
+            JsonNode countries = node.path("countryCodes");
+            if (countries.isArray()) {
+                for (JsonNode codeNode : countries) {
+                    String code = codeNode.asText("").trim().toUpperCase(Locale.ROOT);
+                    if (code.isEmpty() || code.length() > 8) continue;
+                    result.add(code);
+                    String displayEn = Locale.of("", code).getDisplayCountry(Locale.ENGLISH);
+                    addCatalogNameAndTokens(result, displayEn);
+                    switch (code) {
+                        case "KR" -> result.add("Korea");
+                        case "GB" -> result.add("UK");
+                        case "US" -> result.add("USA");
+                        case "AE" -> result.add("UAE");
+                        default -> { }
+                    }
+                }
+            }
+            if ("SANDBOX".equalsIgnoreCase(node.path("provenance").path("environment").asText(""))) {
+                result.add("SANDBOX");
+                result.add("Sandbox");
+            }
+            JsonNode networks = node.path("conditions").path("supportedNetworks");
+            if (networks.isArray()) {
+                for (JsonNode net : networks) {
+                    addCatalogNameAndTokens(result, net.asText(null));
+                }
+            }
+            String currency = node.path("currencyCode").asText(null);
+            if (isValidCatalogTerm(currency)) result.add(currency);
+        } catch (JsonProcessingException ignored) {
+        }
+    }
+
+    private static void addCatalogNameAndTokens(Set<String> result, String value) {
+        if (!isValidCatalogTerm(value)) return;
+        result.add(value);
+        for (String token : CATALOG_TOKEN_SPLIT.split(value)) {
+            if (token.length() < 2 || !isValidCatalogTerm(token)) continue;
+            if (CATALOG_STOPWORDS.contains(token.toLowerCase(Locale.ROOT))) continue;
+            result.add(token);
+        }
+    }
+
+    private static boolean isValidCatalogTerm(String value) {
+        return value != null && !value.isBlank() && value.length() <= 200
+                && value.codePoints().noneMatch(Character::isISOControl);
+    }
+
+    private static boolean looksLikeCatalogSku(String value) {
+        return value.indexOf('-') >= 0 || value.chars().anyMatch(ch -> Character.isDigit(ch) || Character.isUpperCase(ch));
+    }
+
+    private static String canonicalizeSku(String sku) {
+        return sku.replaceAll("\\h+-", "-");
     }
 }

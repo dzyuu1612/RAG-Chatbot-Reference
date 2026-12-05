@@ -5,6 +5,8 @@ import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -29,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class GroundedReplyComposerTest {
     private static final ReplyLanguagePolicy.State CHINESE = new ReplyLanguagePolicy.State("zh-CN", false);
     private static final String WRONG = "Please enable data roaming on your phone.";
@@ -343,6 +346,72 @@ class GroundedReplyComposerTest {
         assertThat(fallback.repaired()).isFalse();
         assertThat(insufficient.repaired()).isFalse();
         verifyNoMoreInteractions(completion);
+    }
+
+    @Test
+    void productCatalogTermsProtectNamesCountriesSandboxAndCanonicalSkusAcrossConsultations() {
+        String catalogJson = """
+                {"sku":"BLU-ESIM-04-SOUTH -5D-UNL-BD8ABFB1","name":"South Korea 5Days Unlimited","countryCodes":["KR"],"validityDays":5,"sellingPrice":95000,"currencyCode":"VND","provenance":{"environment":"SANDBOX"},"conditions":{"supportedNetworks":["SK Telecom","KT"]}}
+                """.strip();
+        var catalogSource = new RagSourceResponse(
+                "product:BLU-ESIM-04-SOUTH -5D-UNL-BD8ABFB1",
+                "South Korea 5Days Unlimited",
+                "BLU-ESIM-04-SOUTH -5D-UNL-BD8ABFB1",
+                null,
+                catalogJson,
+                "PRODUCT_CATALOG",
+                "SYNCED");
+        List<String> terms = GroundedReplyComposer.authorizedTerms(List.of(catalogSource));
+        assertThat(terms).contains(
+                "South Korea 5Days Unlimited",
+                "South",
+                "Korea",
+                "South Korea",
+                "KR",
+                "SANDBOX",
+                "BLU-ESIM-04-SOUTH -5D-UNL-BD8ABFB1",
+                "BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1",
+                "SK Telecom");
+
+        List<String> flags = List.of(
+                "blueai.chat.spanish-enabled",
+                "blueai.chat.portuguese-enabled",
+                "blueai.chat.lao-enabled",
+                "blueai.chat.khmer-enabled");
+        Map<String, String> prevFlags = new java.util.LinkedHashMap<>();
+        for (String flag : flags) {
+            prevFlags.put(flag, System.getProperty(flag));
+            System.setProperty(flag, "true");
+        }
+        try {
+            var fr = new ReplyLanguagePolicy.State("fr-FR", false);
+            var ko = new ReplyLanguagePolicy.State("ko-KR", false);
+            var es = new ReplyLanguagePolicy.State("es-ES", false);
+            var pt = new ReplyLanguagePolicy.State("pt-PT", false);
+            var lo = new ReplyLanguagePolicy.State("lo-LA", false);
+            var km = new ReplyLanguagePolicy.State("km-KH", false);
+
+            for (var entry : List.of(
+                    Map.entry(fr, "Pour votre voyage, le forfait South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) coûte 95 000 VND via SK Telecom et KT. Attention : données SANDBOX."),
+                    Map.entry(ko, "South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) 요금제는 SK Telecom 및 KT 망에서 95,000 VND로 이용 가능합니다. (SANDBOX 데이터)"),
+                    Map.entry(es, "Para tu viaje, el plan South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) cuesta 95.000 VND con SK Telecom. Datos SANDBOX."),
+                    Map.entry(pt, "Para a sua viagem, o plano South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) custa 95.000 VND na rede SK Telecom. Dados SANDBOX."),
+                    Map.entry(lo, "ສຳລັບການເດີນທາງຂອງທ່ານ ແພັກເກັດ South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) ລາຄາ 95,000 VND ຜ່ານ SK Telecom. ຂໍ້ມູນ SANDBOX."),
+                    Map.entry(km, "សម្រាប់ដំណើរកម្សាន្តរបស់លោកអ្នក កញ្ចប់ South Korea 5Days Unlimited (BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1) តម្លៃ 95,000 VND លើបណ្តាញ SK Telecom។ ទិន្នន័យ SANDBOX។"))) {
+                var client = mock(RagCompletionClient.class);
+                when(client.complete(MESSAGES)).thenReturn(entry.getValue());
+                var reply = new GroundedReplyComposer(client, mapper).compose(MESSAGES, entry.getKey(), List.of(catalogSource));
+                assertThat(reply.status()).as("lang %s", entry.getKey().code()).isEqualTo(AnswerStatus.ANSWERED);
+                assertThat(reply.repaired()).as("lang %s", entry.getKey().code()).isFalse();
+                verify(client).complete(MESSAGES);
+                verifyNoMoreInteractions(client);
+            }
+        } finally {
+            for (var e : prevFlags.entrySet()) {
+                if (e.getValue() == null) System.clearProperty(e.getKey());
+                else System.setProperty(e.getKey(), e.getValue());
+            }
+        }
     }
 
     private void stubRepair(String candidate, UnaryOperator<String> translation) throws Exception {

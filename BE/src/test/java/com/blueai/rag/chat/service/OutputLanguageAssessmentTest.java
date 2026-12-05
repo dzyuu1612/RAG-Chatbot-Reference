@@ -175,4 +175,18 @@ class OutputLanguageAssessmentTest {
             if (prevRu == null) System.clearProperty(ruFlag); else System.setProperty(ruFlag, prevRu);
         }
     }
+
+    @Test
+    void technicalTermsCarriersAndAppleRegionCodesDoNotTriggerMismatchWhileMixedProseStillFails() {
+        var vi = new ReplyLanguagePolicy.State("vi", false);
+        String viReply = "Bản LL/A, CH/A, VN/A, ZA/A, ZP/A, J/A khác nhau ở khay SIM. "
+                + "Bạn kiểm tra IMEI, SM-DP+ (smdp), FUP, top-up hoặc topup tương tự Airalo, Holafly, Saily, Nomad. "
+                + "Tại Việt Nam có Viettel, VinaPhone, MobiFone; Hàn Quốc dùng SK Telecom, KT; Nhật Bản có NTT Docomo, SoftBank, KDDI; "
+                + "Singapore có Singtel; Thái Lan có AIS, DTAC. Các gói eSIMs hỗ trợ roaming và unlimited (dữ liệu SANDBOX).";
+        assertThat(OutputLanguageAssessment.assess(viReply, vi, List.of())).isEqualTo(MATCH);
+
+        assertThat(OutputLanguageAssessment.assess(
+                "Bản LL/A rất tốt. Please enable your cellular connection now.", vi, List.of()))
+                .isEqualTo(MISMATCH);
+    }
 }

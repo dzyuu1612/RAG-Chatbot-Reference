@@ -15,7 +15,7 @@ public final class OutputLanguageAssessment {
     private static final Pattern HAN_PROSE = Pattern.compile("\\p{IsHan}+");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
-            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|inr|lak|khr|sar|aed|qar|kwd|egp|mad|thb|wifi|wi-fi|5g|4g|lte|3g|2g|sms|otp|hotspot|mbps|kbps|iccid)(?![\\p{IsLatin}\\p{N}_])");
+            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esims?|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|inr|lak|khr|sar|aed|qar|kwd|egp|mad|thb|wifi|wi-fi|5g|4g|lte|3g|2g|sms|otp|hotspot|mbps|kbps|iccid|imei|smdp|sm-dp|fup|top-up|topup|unlimited|sandbox|airalo|holafly|saily|nomad|viettel|vinaphone|mobifone|sk\\h+telecom|kt|ntt\\h+docomo|softbank|kddi|singtel|ais|dtac|(?<!\\bdata\\h)roaming|[a-z]{1,3}/a)(?![\\p{IsLatin}\\p{N}_])");
     private static final Pattern ORPHANED_ARABIC_TATWEEL_PROCLITIC = Pattern.compile(
             "(?<![\\p{L}\\p{M}])(?:ال|[وبلفك])\\u0640(?![\\p{L}\\p{M}])");
     private static final Pattern FRENCH_DATA_UNITS = Pattern.compile(

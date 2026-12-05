@@ -45,6 +45,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 @Service
 public class RagChatService {
@@ -181,6 +183,23 @@ public class RagChatService {
         boolean coreEnabled = activeConfiguration == null
                 || !Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled());
         if (coreEnabled) {
+            if (isPureEmojiOrPunctuation(question)) {
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(dialogContext, language).withProductState(originalProductState)));
+                return replyBuilder.saveAnswer(
+                        conversation, question, localizedRephrase(language), List.of(),
+                        List.of(), AnswerOrigin.CORE, AnswerStatus.NEEDS_DETAILS);
+            }
+            if (isGibberish(question)) {
+                var insufficient = GroundedReplyComposer.insufficient(language);
+                conversation.updateDialogState(dialogCoordinator.writeDialogState(
+                        activeConfiguration,
+                        dialogCoordinator.languageContext(dialogContext, language).withProductState(originalProductState)));
+                return replyBuilder.saveAnswer(
+                        conversation, question, insufficient.text(), List.of(),
+                        List.of(), AnswerOrigin.CORE, AnswerStatus.INSUFFICIENT_EVIDENCE);
+            }
             ProductAdvisor.Grounding product = replyBuilder.products(question, context, originalProductState);
             if (product.isOrderSelection()) {
                 return handleOrderSelectionAsk(
@@ -317,11 +336,14 @@ public class RagChatService {
                         activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
                         language,
                         originalProductState);
+                ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(question)
+                        ? null
+                        : originalProductState;
                 conversation.updateDialogState(dialogCoordinator.writeDialogState(
                         activeConfiguration,
                         dialogCoordinator.languageContext(
                                 dialogResponse == null ? null : dialogResponse.context(), language)
-                                .withProductState(originalProductState)));
+                                .withProductState(nextKbState)));
                 yield replyBuilder.saveAnswer(
                         conversation, question, reply.text(), sources,
                         context.sources(), AnswerOrigin.CORE, reply.status());
@@ -346,6 +368,27 @@ public class RagChatService {
         ProductConversationState originalProductState = request.context() == null ? null : request.context().productState();
         ProductAdvisor.Grounding deferredTier1Comparison = null;
         if (!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+            if (isPureEmojiOrPunctuation(request.message())) {
+                return new RuntimeResponse(
+                        localizedRephrase(language), null, Map.of(), "BlueAI Core",
+                        dialogCoordinator.languageContext(request.context(), language)
+                                .withProductState(originalProductState),
+                        false)
+                        .withTrace(new DialogTrace("CORE", "Bỏ qua gọi AI cho tin nhắn chỉ gồm biểu tượng hoặc dấu câu.", List.of(), Map.of(), null))
+                        .withEvidence(List.of(), List.of())
+                        .withAnswerStatus(AnswerStatus.NEEDS_DETAILS);
+            }
+            if (isGibberish(request.message())) {
+                var insufficient = GroundedReplyComposer.insufficient(language);
+                return new RuntimeResponse(
+                        insufficient.text(), null, Map.of(), "BlueAI Core",
+                        dialogCoordinator.languageContext(request.context(), language)
+                                .withProductState(originalProductState),
+                        true)
+                        .withTrace(new DialogTrace("CORE", "Từ chối đầu vào vô nghĩa không gọi AI.", List.of(), Map.of(), null))
+                        .withEvidence(List.of(), List.of())
+                        .withAnswerStatus(AnswerStatus.INSUFFICIENT_EVIDENCE);
+            }
             List<LlmChatMessage> productHistory = new ArrayList<>();
             base.recentHistory().forEach(item -> productHistory.add(
                     new LlmChatMessage(item.role() == MessageRole.USER ? "user" : "assistant", item.content())));
@@ -488,10 +531,13 @@ public class RagChatService {
                     GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
                             request.message(), context, sources, snapshot.customization(),
                             snapshot.name(), snapshot.customInstructions(), language, originalProductState);
+                    ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(request.message())
+                            ? null
+                            : originalProductState;
                     yield new RuntimeResponse(
                             reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
                             dialogCoordinator.languageContext(result.context(), language)
-                                    .withProductState(originalProductState),
+                                    .withProductState(nextKbState),
                             reply.fallback())
                             .withTrace(new DialogTrace(
                                     "CORE",
@@ -655,6 +701,14 @@ public class RagChatService {
             ProductConversationState state) {
         BilingualReplyService.bindLanguage(language);
         requireActiveUser(snapshot.ownerId());
+        if (isPureEmojiOrPunctuation(question)) {
+            return new WidgetCoreReply(
+                    new GroundedReplyComposer.Reply(localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
+                    state);
+        }
+        if (isGibberish(question)) {
+            return new WidgetCoreReply(GroundedReplyComposer.insufficient(language), state);
+        }
         return replyBuilder.composeWidgetTurn(snapshot, question, history, language, state);
     }
 
@@ -705,6 +759,9 @@ public class RagChatService {
             return ProductCatalogToolAgent.Resolution.passToKb();
         }
         requireActiveUser(snapshot.ownerId());
+        if (isPureEmojiOrPunctuation(question) || isGibberish(question)) {
+            return ProductCatalogToolAgent.Resolution.passToKb();
+        }
         return replyBuilder.resolveTier3CatalogFallback(question, history, true, originalState);
     }
 
@@ -727,7 +784,67 @@ public class RagChatService {
             ProductConversationState state) {
         BilingualReplyService.bindLanguage(language);
         requireActiveUser(snapshot.ownerId());
+        if (isPureEmojiOrPunctuation(question)) {
+            return new WidgetCoreReply(
+                    new GroundedReplyComposer.Reply(localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
+                    state);
+        }
+        if (isGibberish(question)) {
+            return new WidgetCoreReply(GroundedReplyComposer.insufficient(language), state);
+        }
         return replyBuilder.composeWidgetKbOnly(snapshot, question, history, language, state);
+    }
+
+    private static final Pattern KEYBOARD_SMASH = Pattern.compile(
+            "(?i)(?:asdf|sdfg|dfgh|fghj|ghjk|hjkl|qwer|wert|erty|rtyu|tyui|yuio|uiop|zxcv|xcvb|cvbn|vbnm|qazw|wsxe)");
+    private static final Pattern REPEATED_LETTER = Pattern.compile("(?i)([a-z])\\1{4,}");
+    private static final Pattern CONSONANT_RUN = Pattern.compile("(?i)[bcdfghjklmnpqrstvwxz]{6,}");
+    private static final Pattern LATIN_WORD = Pattern.compile("[A-Za-z]+");
+    private static final Set<String> SHORT_KNOWN_LATIN_TOKENS = Set.of(
+            "ok", "okay", "hi", "hey", "hello", "sim", "esim", "apn", "eid", "imei", "qr",
+            "ios", "vip", "pro", "max", "usd", "vnd", "gb", "mb", "tb", "sms", "otp", "fup", "yes", "no");
+
+    static boolean isPureEmojiOrPunctuation(String text) {
+        return text != null && !text.isBlank()
+                && text.codePoints().noneMatch(cp -> Character.isLetter(cp) || Character.isDigit(cp));
+    }
+
+    static boolean isGibberish(String text) {
+        if (text == null || text.isBlank() || isPureEmojiOrPunctuation(text)) {
+            return false;
+        }
+        if (text.codePoints().anyMatch(cp -> Character.isLetter(cp)
+                && Character.UnicodeScript.of(cp) != Character.UnicodeScript.LATIN)) {
+            return false;
+        }
+        if (EXPLICIT_SKU_TOKEN.matcher(text).find() || text.contains("*#06#")) {
+            return false;
+        }
+        if (LocalLanguageDetector.detect(text) != null || LocalLanguageDetector.detectLatin(text) != null) {
+            return false;
+        }
+        var matcher = LATIN_WORD.matcher(text);
+        List<String> words = new ArrayList<>();
+        while (matcher.find()) {
+            words.add(matcher.group().toLowerCase(Locale.ROOT));
+        }
+        if (words.isEmpty()) {
+            return false;
+        }
+        if (words.stream().anyMatch(SHORT_KNOWN_LATIN_TOKENS::contains)) {
+            return false;
+        }
+        if (KEYBOARD_SMASH.matcher(text).find() || REPEATED_LETTER.matcher(text).find()) {
+            return true;
+        }
+        return words.stream().anyMatch(word ->
+                (word.length() >= 7 && word.chars().noneMatch(ch -> "aeiouy".indexOf(ch) >= 0))
+                        || CONSONANT_RUN.matcher(word).find());
+    }
+
+    private String localizedRephrase(ReplyLanguagePolicy.State language) {
+        return dialogCoordinator.localizeBuiltIn(
+                "Mình chưa hiểu yêu cầu này. Bạn thử diễn đạt theo cách khác nhé.", language);
     }
 
     private RagAnswerResponse handleOrderSelectionAsk(
