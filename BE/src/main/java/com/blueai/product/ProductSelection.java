@@ -96,10 +96,29 @@ final class ProductSelection {
             "\\b(?:oder|wenn|falls)\\b.*\\b(?:" + GERMAN_ORDINAL_WORD + "|tarif|paket|option|gunstig\\p{L}*|billig\\p{L}*|teu\\p{L}*)\\b"
                     + "|\\b(?:" + GERMAN_ORDINAL_WORD + ")\\b.*\\b(?:und|oder)\\s+(?:d(?:er|ie|as|en)\\s+)?(?:" + GERMAN_ORDINAL_WORD + ")\\b");
 
-    private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)|(?:dos|dois|duas|2|tres|3|cuatro|quatro|4|cinco|5|seis|6)\\s+(?:primer[oa]s\\s+|primeir[oa]s\\s+)?(?:paquetes|planes|opciones|pacotes|planos|opcoes)|(?:zwei|2|drei|3|vier|4|funf|fuenf|5|sechs|6)\\s+(?:ersten?\\s+)?(?:tarife|pakete|optionen|angebote)");
+    private static final String ITALIAN_ORDINAL_WORD =
+            "prim[oa]|second[oa]|terz[oa]|quart[oa]|quint[oa]|sest[oa]";
+    private static final Pattern ITALIAN_ORDINAL = Pattern.compile(
+            "(?:\\b(?:il|la|lo|l['’])\\s*)?\\b(" + ITALIAN_ORDINAL_WORD + ")\\b(?:\\s+(?:piano|pacchetto|tariffa|opzione|offerta|esim|e-?sim))?(?!\\s*(?:giorn[oi]|settiman[ae]|mes[ei]|gb|mb|tb|giga(?:bytes?)?|mega(?:bytes?)?|eur|chf|usd|gbp|vnd|euros?|franchi|franco|dollar[io]|sterlin[ae])\\b)"
+                    + "|\\b(?:piano|pacchetto|tariffa|opzione)\\s*(?:numero|num\\.?|n\\.?|#)?\\s*([1-6])\\b(?!\\s*(?:giorn[oi]|settiman[ae]|mes[ei]|gb|mb|tb|giga(?:bytes?)?|mega(?:bytes?)?|eur|chf|usd|gbp|vnd|euros?|franchi|franco|dollar[io]|sterlin[ae])\\b)");
+    private static final Pattern ITALIAN_PRICE_CHOICE = Pattern.compile(
+            "\\b(?:prendo|scelgo|compro|acquisto|ordino|voglio|vorrei|mi\\s+prendo|confermo)\\s+(?:(?:il|la|lo|l['’])\\s*(?:(?:piano|pacchetto|tariffa|opzione|esim)\\s+)?|quell[oa]\\s+)(?:da|di|per|a)\\s+(?=[\\d$€¥]|(?:vnd|usd|eur|chf|sfr|gbp|cny|jpy|krw|mxn|brl)\\h*)(.*)$");
+    private static final Pattern ITALIAN_REFUSAL = Pattern.compile(
+            "\\bnon\\s+(?:(?:lo|la|li|le|mi|ci|ne)\\s+)*(?:prendo|scelgo|compro|acquisto|ordino|voglio|vorrei|confermo|seleziono)\\b"
+                    + "|\\bnon\\s+(?:desidero|voglio|intendo)\\s+(?:acquistare|comprare|ordinare|scegliere|confermare|prendere)\\b");
+    private static final Pattern ITALIAN_QUESTION = Pattern.compile(
+            "\\b(?:posso|potrei|si\\s+puo|e\\s+possibile|qual\\s*e|quale|quali|che|quanto|quanta|quanti)\\b.*\\?$");
+    private static final Pattern ITALIAN_UNCONFIRMED_CHOICE = Pattern.compile(
+            "\\b(?:il|la|lo|l['’]|un|una|uno|piano|pacchetto|tariffa|opzione|" + ITALIAN_ORDINAL_WORD + "|economic[oa]|conveniente|car[oa]|costos[oa])\\b.{0,20}\\b(?:o|oppure)\\b.*\\b(?:" + ITALIAN_ORDINAL_WORD + "|piano|pacchetto|tariffa|opzione|economic[oa]|conveniente|car[oa]|costos[oa])\\b"
+                    + "|\\b(?:o|oppure)\\s+(?:il|la|lo|l['’])\\s*(?:" + ITALIAN_ORDINAL_WORD + "|piano|pacchetto|tariffa|opzione|pi[uù]\\s+(?:economic[oa]|car[oa]))\\b"
+                    + "|\\boppure\\b.*\\b(?:" + ITALIAN_ORDINAL_WORD + "|piano|pacchetto|tariffa|opzione|economic[oa]|car[oa]|costos[oa])\\b"
+                    + "|\\bse\\b.*\\b(?:" + ITALIAN_ORDINAL_WORD + "|piano|pacchetto|tariffa|opzione|economic[oa]|car[oa]|costos[oa])\\b"
+                    + "|\\b(?:" + ITALIAN_ORDINAL_WORD + ")\\b.*\\b(?:e|o|oppure)\\s+(?:il|la|lo|l['’])\\s*(?:" + ITALIAN_ORDINAL_WORD + ")\\b");
+
+    private static final Pattern PLURAL_CHOICE=Pattern.compile("(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|first\\s+(?:two|three)|two|three)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?)|(?:dos|dois|duas|2|tres|3|cuatro|quatro|4|cinco|5|seis|6)\\s+(?:primer[oa]s\\s+|primeir[oa]s\\s+)?(?:paquetes|planes|opciones|pacotes|planos|opcoes)|(?:zwei|2|drei|3|vier|4|funf|fuenf|5|sechs|6)\\s+(?:ersten?\\s+)?(?:tarife|pakete|optionen|angebote)|(?:due|2|tre|3|quattro|4|cinque|5|sei|6)\\s+(?:prim[ei]\\s+)?(?:piani|pacchetti|tariffe|opzioni|offerte)");
     private static final Pattern SET_MEMBERSHIP_PLURAL = Pattern.compile(
-            "\\b(?:trong|cua|giua|tu|out\\s+of|from|of|among|between|(?:de|entre)\\s+(?:los|las|estos|estas|esos|esas|os|as|estes|estas|esses|essas)|aus\\s+(?:diesen|den)|das|dos)\\s+(?:(?:tat\\s+ca|all|the|these|those|may|cac|nhung)\\s+)*"
-                    + "(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|two|three|dos|dois|duas|tres|cuatro|quatro|cinco|seis|zwei|drei|vier|funf|fuenf)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?|paquetes|planes|opciones|pacotes|planos|opcoes|tarife|pakete|optionen|angebote)");
+            "\\b(?:trong|cua|giua|tu|out\\s+of|from|of|among|between|(?:de|entre)\\s+(?:los|las|estos|estas|esos|esas|os|as|estes|estas|esses|essas)|(?:tra|di|fra)\\s+(?:i|le|questi|queste|quei|quelle)|aus\\s+(?:diesen|den)|das|dos)\\s+(?:(?:tat\\s+ca|all|the|these|those|may|cac|nhung)\\s+)*"
+                    + "(?:hai|2|ba|3|bon|4|nam|5|sau|6|nhung|cac|two|three|dos|dois|duas|tres|cuatro|quatro|cinco|seis|zwei|drei|vier|funf|fuenf|due|tre|quattro|cinque|sei)\\s+(?:goi|cai|san pham|lua chon|options?|plans?|packages?|paquetes|planes|opciones|pacotes|planos|opcoes|tarife|pakete|optionen|angebote|piani|pacchetti|tariffe|opzioni|offerte)");
     private static final Pattern ORDINAL=Pattern.compile("(?:(?:goi|cai|lua chon|san pham)\\s*(?:(dau)(?:\\s+tien)?|(?:thu|so)?\\s*(mot|nhat|hai|ba|bon|tu|nam|sau|\\d{1,2}))|(?:(?<![a-z0-9])so\\s*(\\d{1,2})(?![a-z0-9.]))|(?:the\\s+)?(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th)?)\\s+(?:option|plan|package|one)|(?:option|plan|package)\\s*(?:number|no\\.?|#)?\\s*(\\d{1,2})|第\\s*([一二三四五六两兩\\d]{1,2})\\s*(?:个|個|款|种|種)?(?:套餐|方案)?)");
     private static final Pattern LIST_ITEM=Pattern.compile("(?m)^- ([A-Za-z0-9][A-Za-z0-9 ._-]{0,159}) — ");
     private static final Pattern SKU_CODE=Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159}|[a-z][a-z0-9]{1,31}(?=[a-z0-9-]*\\d)(?:-[a-z0-9]{1,32}){1,6}(?![a-z0-9-]))");
@@ -112,6 +131,7 @@ final class ProductSelection {
             +"|\\b(?:(?:el|la|o|a)\\s+)?mais\\s+(?:barat[oa]|economic[oa])\\b|\\b(?:o|a)\\s+de\\s+menor\\s+preco\\b|\\bpreco\\s+mais\\s+baixo\\b"
             +"|\\b(?:(?:el|la)\\s+)?mas\\s+(?:barat[oa]|economic[oa])\\b|\\b(?:el|la)\\s+de\\s+menor\\s+precio\\b|\\bprecio\\s+mas\\s+bajo\\b"
             +"|\\b(?:g(?:u|ue)nstigste[nrs]?|billigste[nrs]?|preiswerteste[nrs]?|am\\s+g(?:u|ue)nstigsten|am\\s+billigsten|niedrigster\\s+preis)\\b"
+            +"|\\b(?:(?:il|la)\\s+)?(?:pi[uù]\\s+(?:economic[oa]|conveniente|a\\s+buon\\s+mercato)|meno\\s+car[oa]|prezzo\\s+(?:pi[uù]\\s+)?basso)\\b"
             +"|ถูกที่สุด|ถูกสุด|ราคาถูกที่สุด|ราคาต่ำที่สุด|ราคาต่ำสุด|ประหยัดที่สุด");
     private static final Pattern HIGHEST_DATA_PREFERENCE=Pattern.compile(
             "\\b(?:highest\\s+data|most\\s+data|largest\\s+data|biggest\\s+data|max(?:imum)?\\s+data)\\b"
@@ -122,6 +142,7 @@ final class ProductSelection {
             +"|\\b(?:(?:el|la|o|a)\\s+)?(?:com\\s+)?mais\\s+(?:dados|gigas|capacidade)\\b|\\bmaior\\s+(?:quantidade|volume)\\s+de\\s+dados\\b"
             +"|\\b(?:(?:el|la)\\s+)?(?:con\\s+)?mas\\s+(?:datos|gigas|capacidad)\\b|\\bmayor\\s+(?:cantidad|volumen)\\s+de\\s+datos\\b"
             +"|\\b(?:meiste[ns]?\\s+(?:daten|datenvolumen|gb|gigabytes?)|gr(?:o|oe)sstes?\\s+datenvolumen|maximales?\\s+datenvolumen|mit\\s+dem\\s+meisten\\s+datenvolumen)\\b"
+            +"|\\b(?:(?:il|la)\\s+)?(?:con\\s+pi[uù]\\s+(?:dati|giga)|pi[uù]\\s+(?:dati|giga)|maggior\\s+(?:quantit[aà]\\s+di\\s+dati|volume\\s+di\\s+dati|numero\\s+di\\s+giga)|massimo\\s+(?:di\\s+dati|volume\\s+dati))\\b"
             +"|(?:เน็ต|ดาต้า|อินเทอร์เน็ต|ข้อมูล)(?:เยอะ|มาก|สูง)ที่สุด|(?:ได้)?(?:เน็ต|ดาต้า|ข้อมูล)เยอะสุด|ปริมาณข้อมูลมากที่สุด");
     private static final Pattern HIGHEST_PRICE_PREFERENCE = Pattern.compile(
             "\\b(?:most\\s+expensive|highest\\s+price|priciest|top\\s+price)\\b"
@@ -133,6 +154,7 @@ final class ProductSelection {
             + "|\\b(?:(?:el|la|o|a)\\s+)?mais\\s+car[oa]\\b|\\b(?:o|a)\\s+de\\s+maior\\s+preco\\b|\\bpreco\\s+mais\\s+alto\\b"
             + "|\\b(?:(?:el|la)\\s+)?mas\\s+car[oa]\\b|\\b(?:el|la)\\s+de\\s+mayor\\s+precio\\b|\\bprecio\\s+mas\\s+alto\\b"
             + "|\\b(?:teuerste[nrs]?|am\\s+teuersten|h(?:o|oe)chster\\s+preis)\\b"
+            + "|\\b(?:(?:il|la)\\s+)?(?:pi[uù]\\s+(?:car[oa]|costos[oa])|prezzo\\s+(?:pi[uù]\\s+)?alto)\\b"
             + "|แพงที่สุด|แพงสุด|ราคาแพงที่สุด|ราคาแพงสุด|ราคาสูงสุด|ราคาสูงที่สุด");
     private static final Pattern DEICTIC_THIS_PLAN=Pattern.compile(
             "\\b(?:goi\\s+nay|goi\\s+do|cai\\s+nay|cai\\s+do|loai\\s+nay|loai\\s+do|lua\\s+chon\\s+nay)\\b"
@@ -140,7 +162,8 @@ final class ProductSelection {
             +"|\\b(?:celui[- ]ci|celui[- ]la|ce forfait|cette offre)\\b"
             +"|\\b(?:(?:est[ea]|es[ea]|ess[ea])\\s+(?:plan|plano|paquete|pacote|opcion|opcao|esim|oferta)|est[ea]\\s+mesm[oa]|(?:fico\\s+com|escolho|levo|compro|quero|da-?me|pode\\s+ser)\\s+(?:est[ea]|ess[ea]))\\b"
             +"|\\b(?:(?:est[ea]|es[ea])\\s+(?:plan|paquete|opcion|esim|oferta)|est[ea]\\s+mism[oa]|(?:me\\s+quedo\\s+con|quiero|elijo|tomo|me\\s+llevo|compro|dame|ponme)\\s+est[ea])\\b"
-            +"|\\b(?:dies(?:e[rnms]?)\\s+(?:tarif|paket|option|esim|angebot)|(?:ich\\s+)?(?:nehme|wahle|bestelle|kaufe|mochte|will)\\s+dies(?:e[nms]?)|genau\\s+dies(?:e[nms]?))\\b|这个|這個|这款|這款|这一款|這一款|那个|那個|那款|這個方案|這方案|那個方案|那方案"
+            +"|\\b(?:dies(?:e[rnms]?)\\s+(?:tarif|paket|option|esim|angebot)|(?:ich\\s+)?(?:nehme|wahle|bestelle|kaufe|mochte|will)\\s+dies(?:e[nms]?)|genau\\s+dies(?:e[nms]?))\\b"
+            +"|\\b(?:quest[oa]\\s+(?:piano|pacchetto|tariffa|opzione|esim|offerta)|(?:prendo|scelgo|compro|acquisto|voglio|vorrei|confermo)\\s+quest[oa])\\b|这个|這個|这款|這款|这一款|這一款|那个|那個|那款|這個方案|這方案|那個方案|那方案"
             +"|이걸로|이걸|이것|이\\s*요금제|이\\s*상품|그걸로|그\\s*요금제|그\\s*상품"
             +"|これに|これを|このプラン|これにする|これにしま|この商品|それに|それを|そのプラン");
     private static final Pattern EXPLICIT_CLOSE_VERB=Pattern.compile(
@@ -149,6 +172,7 @@ final class ProductSelection {
             +"|\\b(?:confirm(?:o|ar)\\s+(?:el\\s+|mi\\s+|est[ea]\\s+)?(?:pedido|plan|paquete|opcion|compra)|(?:hacer|realizar)\\s+(?:el\\s+)?pedido|pasar\\s+a\\s+comprar)\\b"
             +"|\\b(?:confirm(?:o|ar)\\s+(?:o\\s+|meu\\s+|est[ea]\\s+)?(?:pedido|plano|pacote|opcao|compra)|(?:fazer|realizar|fechar|finalizar)\\s+(?:o\\s+)?pedido|avancar\\s+para\\s+a\\s+compra)\\b"
             +"|\\b(?:bestellung\\s+(?:aufgeben|abschliessen|bestatigen)|jetzt\\s+(?:bestellen|kaufen)|ich\\s+bestatige\\s+(?:die\\s+bestellung|den\\s+tarif|diesen\\s+tarif|meine\\s+auswahl)|(?:tarif|paket|auswahl|bestellung)\\s+bestatigen)\\b"
+            +"|\\b(?:conferm(?:o|are)\\s+(?:l['’]|il\\s+|la\\s+|il\\s+mio\\s+|quest[oa]\\s+)?(?:ordine|piano|pacchetto|tariffa|opzione|scelta|acquisto)|(?:effettuare|fare|completare|concludere|inviare)\\s+(?:l['’]|un\\s+)?ordine|ordino\\s+(?:ora|subito)|procedi(?:amo)?\\s+(?:con\\s+)?(?:l['’]|all['’])(?:ordine|acquisto))\\b"
             +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單|確認下單|立即订购|立即訂購|就订这|就訂這|就选这|就選這|就买这|就買這|訂這個|選這個|買這個|就要這個"
             +"|주문할게|주문하겠|주문하고\\s*싶|주문할래|주문\\s*(?:해\\s*주|진행|확정)|이걸로\\s*(?:할게|주세|구매|주문|결정)|(?:요금제|상품)으로\\s*(?:할게|주세|주문)"
             +"|\\b(?:je confirme (?:la commande|mon choix)|je passe commande)\\b|注文したい|注文します|注文お願い|申し込|これに(?:します|する|決めた)|この(?:プラン|商品)に(?:します|する)|購入したい|購入します");
@@ -158,6 +182,7 @@ final class ProductSelection {
             +"|\\b(?:cuanto\\s+(?:cuesta|vale)|cual\\s+es\\s+el\\s+precio|que\\s+precio\\s+tiene|mas\\s+(?:detalles|informacion)|detalles\\s+(?:de|del)|comparar)\\b"
             +"|\\b(?:quanto\\s+(?:custa|vale)|qual\\s+e\\s+o\\s+preco|que\\s+preco\\s+tem|mais\\s+(?:detalhes|informacoes)|detalhes\\s+(?:de|do|da)|comparar)\\b"
             +"|\\b(?:wie\\s*viel\\s+kostet|was\\s+kostet|wie\\s+hoch\\s+ist\\s+der\\s+preis|preis\\s+(?:fur|fuer|von)|mehr\\s+(?:details|informationen)|details\\s+(?:zu|uber)|vergleichen)\\b"
+            +"|\\b(?:quanto\\s+(?:costa|viene)|qual\\s*e\\s+il\\s+prezzo|che\\s+prezzo\\s+ha|prezzo\\s+(?:di|del|della)|maggiori\\s+(?:dettagli|informazioni)|dettagli\\s+(?:su|di|del)|confronta(?:re)?)\\b"
             +"|价格是多少|價格是多少|多少钱|多少錢|什么价格|什麼價格|價錢|怎么卖|怎麼賣|哪款|哪个|哪個|哪個方案|什麼方案|這個方案|详情|詳情|详细|詳細|比较|比較|呢[？?]?$"
             +"|가격이\\s*얼마|가격은\\s*얼마|얼마인가요|얼마예요|얼마에요|가격\\s*알려|상세\\s*정보|자세히|어떤\\s*(?:요금제|상품)|뭐가\\s*(?:제일|가장)|비교"
             +"|\\b(?:combien coute|quel est le prix|comparer|prix de ce forfait)\\b|価格を教えて|いくらです|料金を教えて|値段を教えて|詳細を教えて|詳しく|どのプラン|どれが|比較|について教えて");
@@ -168,6 +193,9 @@ final class ProductSelection {
     private static final Pattern GERMAN_POLITE_OPTION = Pattern.compile(
             "^(?:(?:d(?:er|ie|as|en))\\s+)?(?:" + GERMAN_ORDINAL_WORD + ")\\s+(?:tarif|paket|option|esim),?\\s+(?:bitte|danke|vielen\\s+dank)[.!]*$"
                     + "|^(?:tarif|paket|option)\\s*(?:nr\\.?|nummer|#)?\\s*[1-6],?\\s+(?:bitte|danke|vielen\\s+dank)[.!]*$");
+    private static final Pattern ITALIAN_POLITE_OPTION = Pattern.compile(
+            "^(?:(?:il|la|lo|l['’])\\s*)?(?:" + ITALIAN_ORDINAL_WORD + ")\\s+(?:piano|pacchetto|tariffa|opzione|esim),?\\s+(?:per\\s+favore|per\\s+cortesia|grazie(?:\\s+mille)?)[.!]*$"
+                    + "|^(?:piano|pacchetto|tariffa|opzione)\\s*(?:numero|num\\.?|n\\.?|#)?\\s*[1-6],?\\s+(?:per\\s+favore|per\\s+cortesia|grazie(?:\\s+mille)?)[.!]*$");
     private static final Pattern FRENCH_REFUSAL = Pattern.compile(
             "\\bn(?:e\\s+(?:(?:le|la|les|m['’]|t['’]|vous|nous|en|y)\\s+|l['’])?|['’])"
                     + "(?:prends|prenez|choisis|choisissez|commande|commandez|confirme|confirmez|passe|passez|achete|achetez|veux|voulez|souhaite|souhaitez|vais|allez)\\s+"
@@ -180,22 +208,24 @@ final class ProductSelection {
             +"|\\b(?:quiero|quisiera|me\\s+gustaria|elijo|elegir|selecciono|seleccionar|escojo|escoger|tomo|tomar|llevo|llevar|me\\s+llevo|me\\s+quedo\\s+con|compro|comprar|pido|pedir|ordenar|ordeno|confirmo|confirmar|dame|ponme)\\b"
             +"|\\b(?:quero|queria|gostaria|escolho|escolher|seleciono|selecionar|levo|levar|fico\\s+com|ficar\\s+com|compro|comprar|peco|pedir|encomendo|encomendar|confirmo|confirmar|da-?me|manda)\\b"
             +"|\\b(?:nehme|nehmen|wahle|wahlen|auswahlen|kaufe|kaufen|bestelle|bestellen|buche|buchen|bestatige|bestatigen|mochte|h(?:a|ae)tte\\s+gern(?:e)?|ich\\s+will)\\b"
+            +"|\\b(?:prendo|prendere|scelgo|scegliere|seleziono|selezionare|compro|comprare|acquisto|acquistare|ordino|ordinare|confermo|confermare|voglio|vorrei|preferisco|scelga)\\b"
             +"|我要|我选|我選|(?:^|[\\s，,。])選(?!項)|我买|我買|选择|選擇|选用|選用|购买|購買|买|買|订购|訂購|预订|預訂|拿|就用|就这|就這"
             +"|주세|할게|하겠|할래|선택|고르|골라|구매|주문|살게|사겠|사고\\s*싶|원해|원합|필요"
             +"|\\b(?:prends|prendre|choisis|choisir|achete|acheter|commande|commander|confirme)\\b|くださ|頂|いただ|選び|選ん|選択|購入|買|注文|申し込|欲し|ほし|にしま|にする|がいい|でお願い");
 
     private static final Pattern BARE_ORDER_CLOSE=Pattern.compile(
-            "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|si|sim|vale|de\\s+acuerdo|de\\s+acordo|entonces|entao|combinado|certo|por\\s+favor|yo|eu|ja|einverstanden|gut|dann|bitte|ich|我要|我想|请|請|我|네|예|그럼|はい|じゃ|では|да|хорошо|тогда|пожалуйста|я)\\s*)*"
+            "^(?:(?:ok|okay|vang|da|roi|u|minh|toi|em|cho\\s+(?:minh|toi)|vui\\s+long|i(?:'ll|\\s+will)?|please|let'?s|we|si|sim|vale|de\\s+acuerdo|de\\s+acordo|entonces|entao|combinado|certo|por\\s+favor|yo|eu|ja|einverstanden|gut|dann|bitte|ich|va\\s+bene|d['’ ]accordo|allora|perfetto|per\\s+favore|io|我要|我想|请|請|我|네|예|그럼|はい|じゃ|では|да|хорошо|тогда|пожалуйста|я)\\s*)*"
             +"(?:chot(?:\\s+(?:don|luon|nha|nhe|di|a))?|dat\\s*(?:mua|hang|don)(?:\\s+luon)?|len\\s*don"
             +"|place\\s+(?:an\\s+|the\\s+|my\\s+)?order|confirm\\s+(?:the\\s+|my\\s+)?order|checkout"
             +"|confirm(?:o|ar)\\s+(?:el\\s+|mi\\s+)?pedido|(?:hacer|realizar)\\s+(?:el\\s+)?pedido"
             +"|confirm(?:o|ar)\\s+(?:o\\s+|meu\\s+)?pedido|(?:fazer|realizar|fechar|finalizar)\\s+(?:o\\s+)?pedido"
             +"|bestellung\\s+(?:aufgeben|abschliessen|bestatigen)|ich\\s+bestelle|jetzt\\s+bestellen|bestatige\\s+(?:die\\s+)?bestellung"
+            +"|conferm(?:o|are)\\s+(?:l['’]|il\\s+mio\\s+)?ordine|(?:effettuare|fare|concludere|inviare)\\s+(?:l['’])?ordine|ordino\\s+(?:ora|subito)"
             +"|下单|下單|提交订单|提交訂單|确认订单|確認訂單|確認下單"
             +"|주문할게(?:요)?|주문하겠(?:습니다|어요)?|주문할래(?:요)?|주문해\\s*주세(?:요)?|주문\\s*진행(?:할게요|해\\s*주세요)?"
             +"|注文したい(?:です)?|注文します|注文お願い(?:します)?|申し込みたい(?:です)?|申し込みます|je passe commande|je confirme la commande"
             +"|подтверждаю|оформляю|(?:подтвердить|оформить)\\s+заказ)"
-            +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|por\\s+favor|porfa|gracias|obrigad[oa]|bitte|danke|vielen\\s+dank|jetzt|吧|了|요|ください|お願いします|пожалуйста|ครับ|ค่ะ|คะ|นะ))*"
+            +"(?:\\s*(?:nhe|nha|di|a|luon|giup\\s+(?:minh|toi)|cho\\s+(?:minh|toi)|please|now|por\\s+favor|porfa|gracias|obrigad[oa]|bitte|danke|vielen\\s+dank|jetzt|per\\s+favore|per\\s+cortesia|grazie(?:\\s+mille)?|ora|subito|吧|了|요|ください|お願いします|пожалуйста|ครับ|ค่ะ|คะ|นะ))*"
             +"[!.,? ]*$");
 
     static boolean isBareOrderClose(String text) {
@@ -259,6 +289,18 @@ final class ProductSelection {
             if (budget != null) return new PriceChoice(budget.amount(), budget.currencyCode());
             return (value.amount != null || value.currency != null) ? new PriceChoice(null, null) : null;
         }
+        var italianPrice = ITALIAN_PRICE_CHOICE.matcher(normalized);
+        if (italianPrice.find() && !ITALIAN_REFUSAL.matcher(normalized).find()
+                && !ITALIAN_QUESTION.matcher(normalized).find()
+                && !ITALIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()) {
+            String amountText = ItalianSalesInput.money(normalized);
+            var converted = ITALIAN_PRICE_CHOICE.matcher(amountText);
+            var value = new ProductBudgetInput.State();
+            value.apply(converted.find() ? converted.group(1) : italianPrice.group(1));
+            var budget = value.value();
+            if (budget != null) return new PriceChoice(budget.amount(), budget.currencyCode());
+            return (value.amount != null || value.currency != null) ? new PriceChoice(null, null) : null;
+        }
         if (!RussianSalesInput.enabled(normalized) || !RUSSIAN_CHOICE.matcher(normalized).find()
                 || RUSSIAN_UNCONFIRMED_CHOICE.matcher(normalized).find()) return null;
         var price = RUSSIAN_PRICE_CHOICE.matcher(normalized);
@@ -305,11 +347,13 @@ final class ProductSelection {
             }
         }
         if (FRENCH_REFUSAL.matcher(normalized).find() || SPANISH_REFUSAL.matcher(normalized).find()
-                || PORTUGUESE_REFUSAL.matcher(normalized).find() || GERMAN_REFUSAL.matcher(normalized).find()) return false;
+                || PORTUGUESE_REFUSAL.matcher(normalized).find() || GERMAN_REFUSAL.matcher(normalized).find()
+                || ITALIAN_REFUSAL.matcher(normalized).find()) return false;
         if (!EXPLICIT_CLOSE_VERB.matcher(normalized).find()
                 && (SPANISH_QUESTION.matcher(normalized).find() || SPANISH_UNCONFIRMED_CHOICE.matcher(normalized).find()
                 || PORTUGUESE_QUESTION.matcher(normalized).find() || PORTUGUESE_UNCONFIRMED_CHOICE.matcher(normalized).find()
-                || GERMAN_QUESTION.matcher(normalized).find() || GERMAN_UNCONFIRMED_CHOICE.matcher(normalized).find())) {
+                || GERMAN_QUESTION.matcher(normalized).find() || GERMAN_UNCONFIRMED_CHOICE.matcher(normalized).find()
+                || ITALIAN_QUESTION.matcher(normalized).find() || ITALIAN_UNCONFIRMED_CHOICE.matcher(normalized).find())) {
             return false;
         }
         if (RussianSalesInput.enabled(normalized)) {
@@ -322,7 +366,8 @@ final class ProductSelection {
         }
         if (EXPLICIT_CLOSE_VERB.matcher(normalized).find() || SPANISH_POLITE_OPTION.matcher(normalized).matches()
                 || PORTUGUESE_POLITE_OPTION.matcher(normalized).matches()
-                || GERMAN_POLITE_OPTION.matcher(normalized).matches()) return true;
+                || GERMAN_POLITE_OPTION.matcher(normalized).matches()
+                || ITALIAN_POLITE_OPTION.matcher(normalized).matches()) return true;
         if (PURE_PRICE_OR_INFO_QUESTION.matcher(normalized).find() || ProductQueryParser.isSupportQuery(normalized)) return false;
         if (!ORDER_SELECTION_VERB.matcher(normalized).find()) return false;
         return isDeicticThisPlan(text)
@@ -390,6 +435,18 @@ final class ProductSelection {
                 default -> 6;
             };
         }
+        var italian = ITALIAN_ORDINAL.matcher(withoutSetContext);
+        if (italian.find()) {
+            if (italian.group(2) != null) return Integer.valueOf(italian.group(2));
+            return switch (italian.group(1)) {
+                case "primo", "prima" -> 1;
+                case "secondo", "seconda" -> 2;
+                case "terzo", "terza" -> 3;
+                case "quarto", "quarta" -> 4;
+                case "quinto", "quinta" -> 5;
+                default -> 6;
+            };
+        }
         var french=Pattern.compile("\\b(?:le\\s+(premier|deuxieme|second|troisieme|quatrieme|cinquieme|sixieme)(?:\\s+forfait)?"
                 + "|(?:forfait|option)\\s*(?:numero\\s*)?([1-6]))\\b(?!\\s*(?:jours?|semaines?|mois|go|mo|eur)\\b)").matcher(normalized);
         if (french.find()) {
@@ -426,6 +483,7 @@ final class ProductSelection {
                 || com.blueai.rag.chat.service.ReplyLanguages.spanishEnabled() && normalized.contains("planes del catalogo sincronizado")
                 || com.blueai.rag.chat.service.ReplyLanguages.portugueseEnabled() && normalized.contains("planos do catalogo sincronizado")
                 || com.blueai.rag.chat.service.ReplyLanguages.germanEnabled() && normalized.contains("tarife aus dem synchronisierten katalog")
+                || com.blueai.rag.chat.service.ReplyLanguages.italianEnabled() && normalized.contains("piani dal catalogo sincronizzato")
                 || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("пакеты из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("แพ็กเกจจากแค็ตตาล็อกที่ซิงค์แล้ว")
                 || com.blueai.rag.chat.service.ReplyLanguages.traditionalChineseEnabled()
@@ -439,6 +497,7 @@ final class ProductSelection {
                 || com.blueai.rag.chat.service.ReplyLanguages.spanishEnabled() && normalized.contains("ha seleccionado el siguiente plan esim del catalogo sincronizado")
                 || com.blueai.rag.chat.service.ReplyLanguages.portugueseEnabled() && normalized.contains("selecionou o seguinte plano esim do catalogo sincronizado")
                 || com.blueai.rag.chat.service.ReplyLanguages.germanEnabled() && normalized.contains("sie haben folgenden esim-tarif aus dem synchronisierten katalog ausgewahlt")
+                || com.blueai.rag.chat.service.ReplyLanguages.italianEnabled() && normalized.contains("ha selezionato il seguente piano esim dal catalogo sincronizzato")
                 || com.blueai.rag.chat.service.ReplyLanguages.russianEnabled() && normalized.contains("вы выбрали следующий пакет esim из синхронизированного каталога")
                 || com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled() && normalized.contains("คุณเลือกแพ็กเกจ esim ต่อไปนี้")
                 || com.blueai.rag.chat.service.ReplyLanguages.traditionalChineseEnabled()
