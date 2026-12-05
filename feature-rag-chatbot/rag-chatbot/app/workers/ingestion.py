@@ -1,18 +1,26 @@
 """Document polling, claim fencing, result reporting and worker telemetry."""
 
 import asyncio
+import inspect
 import logging
 import os
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 
 import httpx
 
 from app.services.document_parser import extract_text
+from app.services.embedding_usage import EmbeddingRateLimitError, _is_rate_limit_error
 
 LOGGER = logging.getLogger("blueai.rag.ingestion")
 
-Indexer = Callable[[str, str, str, str, str, int, int], int]
+Indexer = Callable[..., int]
+_HEARTBEAT_INTERVAL_SECONDS = 60.0
+
+
+class StaleDocumentClaimError(RuntimeError):
+    """Raised when the Java API reports that the worker's claim lease is no longer valid."""
 
 # Set by the web app right after an upload so chunking starts immediately instead of
 # waiting for the next poll. The pull model itself is unchanged: the loop still claims.
@@ -77,6 +85,8 @@ async def _sleep_or_trigger(delay: float) -> None:
 
 def _safe_failure_reason(error: Exception) -> str:
     """Return bounded public diagnostics, never provider bodies, URLs or credentials."""
+    if isinstance(error, EmbeddingRateLimitError):
+        return "AI embedding rate limit exceeded. Please retry later or split large files."
     if isinstance(error, httpx.TimeoutException):
         return "Document service timed out."
     if isinstance(error, httpx.ConnectError):
@@ -87,7 +97,61 @@ def _safe_failure_reason(error: Exception) -> str:
         return f"Document service returned HTTP {error.response.status_code}."
     if isinstance(error, (ValueError, UnicodeError)):
         return "Document format or content is invalid."
+    if _is_rate_limit_error(error):
+        return "AI embedding rate limit exceeded. Please retry later or split large files."
     return "Document processing failed."
+
+
+def _accepts_heartbeat(indexer: Callable[..., int]) -> bool:
+    try:
+        parameters = inspect.signature(indexer).parameters
+    except (TypeError, ValueError):
+        return False
+    return "heartbeat" in parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+
+
+def _build_heartbeat(
+    base_url: str, document_id: str, attempt_headers: dict[str, str]
+) -> Callable[[], None]:
+    last_sent = time.monotonic()
+
+    def heartbeat() -> None:
+        nonlocal last_sent
+        now = time.monotonic()
+        if now - last_sent < _HEARTBEAT_INTERVAL_SECONDS:
+            return
+        last_sent = now
+        try:
+            response = httpx.post(
+                f"{base_url}/api/v1/internal/documents/{document_id}/heartbeat",
+                headers=attempt_headers,
+                timeout=10,
+                follow_redirects=False,
+            )
+        except httpx.RequestError as error:
+            LOGGER.warning(
+                "Document %s heartbeat failed (%s)",
+                document_id,
+                type(error).__name__,
+            )
+            return
+        if response.status_code == 409:
+            raise StaleDocumentClaimError("Document processing claim is stale.")
+        if response.status_code == 404:
+            return
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            LOGGER.warning(
+                "Document %s heartbeat returned HTTP %s",
+                document_id,
+                error.response.status_code,
+            )
+
+    return heartbeat
 
 
 async def run_worker_once(
@@ -130,6 +194,8 @@ async def run_worker_once(
             )
             if not text.strip():
                 raise ValueError("Document contains no extractable text.")
+            heartbeat = _build_heartbeat(base_url, document_id, attempt_headers)
+            indexer_kwargs = {"heartbeat": heartbeat} if _accepts_heartbeat(indexer) else {}
             chunk_count = await asyncio.to_thread(
                 indexer,
                 document_id,
@@ -139,6 +205,7 @@ async def run_worker_once(
                 text,
                 document["requestedChunkSize"],
                 document["requestedChunkOverlap"],
+                **indexer_kwargs,
             )
             result = {
                 "attemptId": attempt_id,
@@ -146,6 +213,9 @@ async def run_worker_once(
                 "producedChunkCount": chunk_count,
             }
             LOGGER.info("Indexed document %s into %s chunks", document_id, chunk_count)
+        except StaleDocumentClaimError:
+            LOGGER.info("Skipping stale document claim %s", document_id)
+            continue
         except Exception as exception:
             if (
                 isinstance(exception, httpx.HTTPStatusError)
@@ -159,7 +229,12 @@ async def run_worker_once(
                 "status": "FAILED",
                 "failureReason": reason,
             }
-            LOGGER.warning("Document %s failed: %s", document_id, reason)
+            LOGGER.warning(
+                "Document %s failed (%s): %s",
+                document_id,
+                type(exception).__name__,
+                reason,
+            )
         result_response = await client.patch(
             f"{base_url}/api/v1/internal/documents/{document_id}/result",
             headers=attempt_headers,

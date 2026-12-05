@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from langchain_community.vectorstores import FAISS
@@ -118,6 +119,7 @@ class FaissRepository:
         text: str,
         chunk_size: int,
         chunk_overlap: int,
+        heartbeat: Callable[[], None] | None = None,
     ) -> int:
         chunks = RecursiveCharacterTextSplitter(
             chunk_size=chunk_size,
@@ -144,7 +146,11 @@ class FaissRepository:
         metadatas = [chunk.metadata for chunk in chunks]
         # Embedding is a network call, so it stays outside the lock: ingesting a
         # large document must not block every concurrent search for its duration.
-        vectors = self._embeddings().embed_documents(texts)
+        embeddings = self._embeddings()
+        if heartbeat is not None:
+            vectors = embeddings.embed_documents(texts, on_batch_progress=heartbeat)
+        else:
+            vectors = embeddings.embed_documents(texts)
         with self._lock:
             vectorstore = self._get_vectorstore()
             # Java may retry the same claim after the durable index was saved but

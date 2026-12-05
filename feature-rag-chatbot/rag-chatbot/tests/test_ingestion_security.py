@@ -4,8 +4,9 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from app.workers import ingestion
 from app.services import document_parser
+from app.services.embedding_usage import EmbeddingRateLimitError
+from app.workers import ingestion
 from test_ingestion import FakeClient, FakeResponse
 
 
@@ -126,3 +127,30 @@ class IngestionSecurityTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("HTTP 503", str(logs.output))
             self.assertNotIn("secret-fixture", str(logs.output))
             self.assertNotIn("private-fixture", str(logs.output))
+
+    async def test_embedding_rate_limit_maps_to_safe_reason_and_never_leaks_provider_secrets(self):
+        self.assertEqual(
+            "AI embedding rate limit exceeded. Please retry later or split large files.",
+            ingestion._safe_failure_reason(EmbeddingRateLimitError("https://api.example/?key=secret-fixture 429")),
+        )
+        self.assertEqual(
+            "AI embedding rate limit exceeded. Please retry later or split large files.",
+            ingestion._safe_failure_reason(RuntimeError("429 RESOURCE_EXHAUSTED api_key=private-fixture")),
+        )
+
+        client = FakeClient()
+
+        def rate_limited_indexer(*_args):
+            raise EmbeddingRateLimitError("https://provider.invalid/?key=secret-fixture password=private-fixture")
+
+        with self.assertLogs(ingestion.LOGGER, level="WARNING") as logs:
+            await ingestion.run_worker_once(client, "http://java", "worker-key", rate_limited_indexer)
+        self.assertEqual("FAILED", client.result["status"])
+        self.assertEqual(
+            "AI embedding rate limit exceeded. Please retry later or split large files.",
+            client.result["failureReason"],
+        )
+        self.assertIn("EmbeddingRateLimitError", str(logs.output))
+        self.assertNotIn("secret-fixture", str(client.result) + str(logs.output))
+        self.assertNotIn("private-fixture", str(client.result) + str(logs.output))
+        self.assertNotIn("provider.invalid", str(client.result) + str(logs.output))

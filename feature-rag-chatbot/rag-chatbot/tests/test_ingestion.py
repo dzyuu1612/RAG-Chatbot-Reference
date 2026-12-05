@@ -1,8 +1,13 @@
 import asyncio
 import io
+import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import httpx
+
+from app.repositories.faiss_repository import FaissRepository
 from app.workers import ingestion
 
 
@@ -150,3 +155,66 @@ class IngestionTest(unittest.IsolatedAsyncioTestCase):
         ingestion._record_failure("POST http://auth-api:8080/claim -> HTTP 401")
         self.assertEqual(1, ingestion._state["consecutiveFailures"])
         self.assertIn("401", str(ingestion._state["lastError"]))
+
+    async def test_worker_passes_throttled_heartbeat_and_tolerates_non_409_heartbeat_errors(self):
+        client = FakeClient()
+        hb_calls = []
+
+        def indexer_with_heartbeat(*_args, heartbeat=None):
+            self.assertIsNotNone(heartbeat)
+            heartbeat()  # t=10 (<60s): throttled
+            heartbeat()  # t=65 (>=60s): sends POST
+            heartbeat()  # t=70 (<60s since 65): throttled
+            heartbeat()  # t=130 (>=60s): sends POST (404 ignored)
+            heartbeat()  # t=195 (>=60s): sends POST (RequestError ignored)
+            hb_calls.append("done")
+            return 3
+
+        fake_time = SimpleNamespace(monotonic=Mock(side_effect=[0.0, 10.0, 65.0, 70.0, 130.0, 195.0]))
+        with patch("app.workers.ingestion.time", fake_time), \
+                patch("app.workers.ingestion.httpx.post") as post:
+            post.side_effect = [
+                httpx.Response(204, request=httpx.Request("POST", "http://java/heartbeat")),
+                httpx.Response(404, request=httpx.Request("POST", "http://java/heartbeat")),
+                httpx.ConnectError("network blip"),
+            ]
+            count = await ingestion.run_worker_once(client, "http://java", "worker-key", indexer_with_heartbeat)
+        self.assertEqual(1, count)
+        self.assertEqual(["done"], hb_calls)
+        self.assertEqual(3, post.call_count)
+        self.assertEqual("http://java/api/v1/internal/documents/doc-1/heartbeat", post.call_args_list[0].args[0])
+        self.assertEqual("attempt-1", post.call_args_list[0].kwargs["headers"]["X-Worker-Attempt-Id"])
+        self.assertEqual({"attemptId": "attempt-1", "status": "READY", "producedChunkCount": 3}, client.result)
+
+    async def test_worker_aborts_on_409_stale_heartbeat_and_skips_result_patch(self):
+        client = FakeClient()
+
+        def indexer_with_heartbeat(*_args, heartbeat=None):
+            heartbeat()
+            return 1
+
+        fake_time = SimpleNamespace(monotonic=Mock(side_effect=[0.0, 65.0]))
+        with patch("app.workers.ingestion.time", fake_time), \
+                patch("app.workers.ingestion.httpx.post") as post:
+            post.return_value = httpx.Response(409, request=httpx.Request("POST", "http://java/heartbeat"))
+            count = await ingestion.run_worker_once(client, "http://java", "worker-key", indexer_with_heartbeat)
+        self.assertEqual(1, count)
+        self.assertIsNone(client.result)
+
+    def test_faiss_repository_forwards_heartbeat_only_when_provided(self):
+        repo = FaissRepository()
+        fake_store = Mock()
+        fake_store.docstore = Mock(_dict={})
+        repo._vectorstore = fake_store
+        fake_embeddings = Mock()
+        fake_embeddings.embed_documents.return_value = [[0.1, 0.2]]
+        hb = Mock()
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict("os.environ", {"RAG_INDEX_DIR": directory}), \
+                patch.object(repo, "_embeddings", return_value=fake_embeddings), \
+                patch.object(repo, "_save_vectorstore_atomically"):
+            repo.add_user_document("doc-1", "u1", "USER_DOCUMENT", "a.txt", "hello world", 500, 0)
+            self.assertNotIn("on_batch_progress", fake_embeddings.embed_documents.call_args.kwargs)
+            repo.add_user_document("doc-1", "u1", "USER_DOCUMENT", "a.txt", "hello world", 500, 0, heartbeat=hb)
+            self.assertIs(fake_embeddings.embed_documents.call_args.kwargs["on_batch_progress"], hb)
