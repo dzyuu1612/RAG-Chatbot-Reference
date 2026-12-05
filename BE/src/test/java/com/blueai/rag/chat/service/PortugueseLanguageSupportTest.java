@@ -478,6 +478,22 @@ class PortugueseLanguageSupportTest {
         assertThat(ReplyLanguagePolicy.detect("Je voudrais une connexion mobile économique pour Tokyo")).isEqualTo("fr-FR");
     }
 
+    @Test
+    void portugueseSwitchToGermanRespectsGermanFeatureFlag() {
+        String deFlag = "blueai.chat.german-enabled";
+        String prevDe = System.getProperty(deFlag);
+        System.clearProperty(deFlag);
+        try {
+            assertThat(ReplyLanguagePolicy.resolve("Responde em alemão", new ReplyLanguagePolicy.State("pt-PT", true), List.of()).code())
+                    .isEqualTo("pt-PT");
+            System.setProperty(deFlag, "true");
+            assertThat(ReplyLanguagePolicy.resolve("Responde em alemão", new ReplyLanguagePolicy.State("pt-PT", true), List.of()).code())
+                    .isEqualTo("de-DE");
+        } finally {
+            if (prevDe == null) System.clearProperty(deFlag); else System.setProperty(deFlag, prevDe);
+        }
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = PortugueseLanguageSupportTest.class.getResourceAsStream(path)) {

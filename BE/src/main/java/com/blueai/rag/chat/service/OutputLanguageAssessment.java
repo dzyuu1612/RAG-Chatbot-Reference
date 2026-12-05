@@ -56,6 +56,20 @@ public final class OutputLanguageAssessment {
             "semana", "semanas", "mes", "meses", "giga", "gigas", "mega", "megas");
     private static final Pattern PORTUGUESE_PROSE = Pattern.compile(
             "\\b(?:por favor|ative|ativar|abra|abre|selecione|seleciona|verifique|verifica|confira|digitalize|leia|contacte|contate|entre em contacto|entre em contato|escolha|escolhe|indique|indica|precisa|preciso|pode|posso|pacote|dados|definicoes|configuracoes|nosso|nossa|voce|voces|desative|desativar|adicione|adicionar|reinicie|reiniciar|ligue|conecte|conectar|insira|inserir|moveis|linha|aviao|sinal|obrigado|obrigada|telemovel|celular|ligacoes|conexoes)\\b");
+    private static final Set<String> SHORT_GERMAN = Set.of(
+            "hallo", "guten morgen", "guten tag", "guten abend", "servus", "gruss gott", "gruess gott",
+            "gruezi", "grueezi", "danke", "vielen dank", "bitte", "gerne", "einverstanden", "alles klar",
+            "stimmt", "genau", "entschuldigung", "verstanden", "einstellungen", "aktivierung");
+    private static final Set<String> GERMAN_SHORT_TOKENS = Set.of(
+            "ja", "nein", "ok", "der", "die", "das", "den", "dem", "des",
+            "ein", "eine", "einen", "einem", "einer", "eines",
+            "und", "oder", "aber", "mit", "ohne", "fuer", "fur", "von", "vom", "zu", "zum", "zur",
+            "bei", "nach", "aus", "auf", "in", "im", "an", "am", "um", "ueber", "uber", "unter", "vor",
+            "ist", "sind", "sie", "wir", "ihr", "ich", "du", "es", "nicht", "kein", "keine",
+            "tag", "tage", "tagen", "stunde", "stunden", "woche", "wochen", "monat", "monate", "monaten",
+            "chf", "franken", "sfr");
+    private static final Pattern GERMAN_PROSE = Pattern.compile(
+            "\\b(?:bitte|oeffnen|offnen|aktivieren|deaktivieren|auswaehlen|auswahlen|pruefen|prufen|scannen|kontaktieren|angeben|praezisieren|prazisieren|koennen|konnen|moechten|mochten|brauchen|einstellungen|mobilfunk|datenroaming|flugmodus|verbindungen|netzwerke|datenoptionen|leitung|anleitung|gueltigkeit|gultigkeit|rueckerstattung|ruckerstattung|kundenservice|kundendienst|vielen dank|entschuldigung|verfuegbar|verfugbar|kompatibel|funktioniert|unterstuetzung|unterstutzung|hinzufuegen|hinzufugen|neustarten|verbinden|eingeben|unser|unsere|ihre|ihren|ihrer|ihrem|ihnen|gerne|ueber|fuer|diese|diesen|dieser|dieses)\\b");
     private static final Set<String> SHORT_CHINESE = Set.of(
             "好", "好的", "是", "不是", "可以", "不可以", "谢谢", "謝謝", "抱歉", "已取消",
             "確認", "取消", "不客氣", "了解", "早安", "晚安");
@@ -81,6 +95,7 @@ public final class OutputLanguageAssessment {
         boolean frenchTarget = "fr-FR".equals(language.code());
         boolean spanishTarget = "es-ES".equals(language.code());
         boolean portugueseTarget = "pt-PT".equals(language.code());
+        boolean germanTarget = "de-DE".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
         boolean russianTarget = "ru-RU".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
@@ -117,6 +132,8 @@ public final class OutputLanguageAssessment {
                 String detected;
                 if (VIETNAMESE_GUIDANCE.matcher(normalized).find()) {
                     detected = "vi";
+                } else if (germanTarget && (SHORT_GERMAN.contains(normalized) || GERMAN_SHORT_TOKENS.contains(normalized))) {
+                    detected = "de-DE";
                 } else if (portugueseTarget && (SHORT_PORTUGUESE.contains(normalized) || PORTUGUESE_SHORT_TOKENS.contains(normalized))) {
                     detected = "pt-PT";
                 } else if (spanishTarget && (SHORT_SPANISH.contains(normalized) || SPANISH_SHORT_TOKENS.contains(normalized))) {
@@ -129,11 +146,14 @@ public final class OutputLanguageAssessment {
                     detected = "es-ES";
                 } else if (SHORT_PORTUGUESE.contains(normalized)) {
                     detected = "pt-PT";
-                } else if (portugueseTarget || spanishTarget || frenchTarget
+                } else if (SHORT_GERMAN.contains(normalized)) {
+                    detected = "de-DE";
+                } else if (portugueseTarget || spanishTarget || frenchTarget || germanTarget
                         || FRENCH_PROSE.matcher(normalized).find()
                         || SPANISH_PROSE.matcher(normalized).find()
-                        || PORTUGUESE_PROSE.matcher(normalized).find()) {
-                    detected = (portugueseTarget || spanishTarget || frenchTarget)
+                        || PORTUGUESE_PROSE.matcher(normalized).find()
+                        || GERMAN_PROSE.matcher(normalized).find()) {
+                    detected = (portugueseTarget || spanishTarget || frenchTarget || germanTarget)
                             ? LocalLanguageDetector.detectLatinUnfiltered(sample)
                             : LocalLanguageDetector.detectLatin(sample);
                     if ((spanishTarget && "pt-PT".equals(detected)) || (portugueseTarget && "es-ES".equals(detected))) {
@@ -152,7 +172,7 @@ public final class OutputLanguageAssessment {
                         }
                     }
                     if (detected == null && (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                            || (!frenchTarget && !spanishTarget && !portugueseTarget && isUncapitalizedPhrase(sample)))) {
+                            || (!frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && isUncapitalizedPhrase(sample)))) {
                         detected = LocalLanguageDetector.detect(sample);
                     }
                     if (detected == null && portugueseTarget && PortugueseLanguage.hasPortugueseOrthographicCue(sample)) {
@@ -161,7 +181,10 @@ public final class OutputLanguageAssessment {
                     if (detected == null && spanishTarget && SpanishLanguage.hasOrthographicCue(sample)) {
                         detected = "es-ES";
                     }
-                    if (detected == null && (portugueseTarget || spanishTarget || frenchTarget)) {
+                    if (detected == null && germanTarget && GermanLanguage.hasOrthographicCue(sample)) {
+                        detected = "de-DE";
+                    }
+                    if (detected == null && (portugueseTarget || spanishTarget || frenchTarget || germanTarget)) {
                         detected = LocalLanguageDetector.confirmTargetLatin(sample, language.code());
                     }
                     if (detected == null && (portugueseTarget || spanishTarget)
@@ -183,7 +206,7 @@ public final class OutputLanguageAssessment {
                         }
                     }
                 } else if (ENGLISH_PROSE.matcher(normalized).find() || VIETNAMESE_PROSE.matcher(normalized).find()
-                        || !frenchTarget && !spanishTarget && !portugueseTarget && isUncapitalizedPhrase(sample)) {
+                        || !frenchTarget && !spanishTarget && !portugueseTarget && !germanTarget && isUncapitalizedPhrase(sample)) {
                     detected = LocalLanguageDetector.detect(sample);
                 } else {
                     detected = null;
@@ -253,7 +276,7 @@ public final class OutputLanguageAssessment {
     }
 
     private static String normalize(String text) {
-        return MARKS.matcher(Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD))
+        return MARKS.matcher(Normalizer.normalize(text.toLowerCase(Locale.ROOT).replace("ß", "ss"), Normalizer.Form.NFD))
                 .replaceAll("").replace('đ', 'd');
     }
 

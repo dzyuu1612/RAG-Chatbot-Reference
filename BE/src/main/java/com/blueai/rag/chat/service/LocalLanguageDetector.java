@@ -44,7 +44,7 @@ final class LocalLanguageDetector {
 
     private static final class LatinHolder {
         private static final LanguageDetector DETECTOR = LanguageDetectorBuilder.fromLanguages(
-                Language.VIETNAMESE, Language.ENGLISH, Language.FRENCH, Language.SPANISH, Language.PORTUGUESE)
+                Language.VIETNAMESE, Language.ENGLISH, Language.FRENCH, Language.SPANISH, Language.PORTUGUESE, Language.GERMAN)
                 .withMinimumRelativeDistance(0.18).build();
     }
 
@@ -55,6 +55,7 @@ final class LocalLanguageDetector {
             case "fr-FR" -> ReplyLanguages.frenchEnabled() ? "fr-FR" : null;
             case "es-ES" -> ReplyLanguages.spanishEnabled() ? "es-ES" : null;
             case "pt-PT" -> ReplyLanguages.portugueseEnabled() ? "pt-PT" : null;
+            case "de-DE" -> ReplyLanguages.germanEnabled() ? "de-DE" : null;
             default -> raw;
         };
     }
@@ -67,6 +68,7 @@ final class LocalLanguageDetector {
             case VIETNAMESE -> "vi";
             case ENGLISH -> "en";
             case FRENCH -> "fr-FR";
+            case GERMAN -> "de-DE";
             case SPANISH, PORTUGUESE -> resolveIberian(sample, language);
             case UNKNOWN -> disambiguateIberian(sample);
             default -> null;
@@ -131,6 +133,7 @@ final class LocalLanguageDetector {
                     && ptScore <= esScore
                     ? "es-ES" : null;
             case "fr-FR" -> winner == Language.FRENCH ? "fr-FR" : null;
+            case "de-DE" -> winner == Language.GERMAN ? "de-DE" : null;
             default -> null;
         };
     }
@@ -138,7 +141,7 @@ final class LocalLanguageDetector {
     static Set<String> foldedTokens(String sample) {
         String folded = Normalizer.normalize(
                 LATIN_MARKS.matcher(Normalizer.normalize(
-                        Normalizer.normalize(sample, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT), Normalizer.Form.NFD))
+                        Normalizer.normalize(sample, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT).replace("ß", "ss"), Normalizer.Form.NFD))
                         .replaceAll("").replace('đ', 'd'),
                 Normalizer.Form.NFC);
         String cleaned = NON_WORD.matcher(folded).replaceAll(" ").trim();
@@ -193,6 +196,10 @@ final class LocalLanguageDetector {
 
     static boolean isPortuguese(String text) {
         return ReplyLanguages.portugueseEnabled() && "pt-PT".equals(detectLatin(text));
+    }
+
+    static boolean isGerman(String text) {
+        return ReplyLanguages.germanEnabled() && "de-DE".equals(detectLatin(text));
     }
 
     static String detect(String text) {

@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Accepts a checkout reply only when its monetary amounts agree with the verified catalogue quote. */
 final class CheckoutQuoteText {
-    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|BRL|NT\\$|HK\\$|R\\$|euros?|d[oó]lares?|reais|real|[€$£¥₫₽฿])";
+    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|BRL|CHF|NT\\$|HK\\$|R\\$|euros?|d[oó]lares?|dollars?|reais|real|schweizer\\s+franken|franken|sfr\\.?|[€$£¥₫₽฿])";
     static final Pattern PRICE = Pattern.compile(
             "(?iu)(?<![A-Za-z0-9_.,])(?:(?<prefix>" + CURRENCY + ")\\h*)?"
                     + "(?<amount>(?:\\d{1,3}(?:\\h+\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)*))(?:\\h*(?<suffix>" + CURRENCY + "))?"
@@ -95,17 +95,18 @@ final class CheckoutQuoteText {
 
     static boolean currencyMatches(String token, String currency) {
         if (token == null) return true;
-        return switch (token.toLowerCase(Locale.ROOT)) {
+        return switch (token.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ")) {
             case "€", "euro", "euros" -> "EUR".equals(currency);
             case "£" -> "GBP".equals(currency);
             case "₫" -> "VND".equals(currency);
-            case "$" , "dolar", "dolares", "dólar", "dólares" -> "USD".equals(currency);
+            case "$" , "dolar", "dolares", "dólar", "dólares", "dollar", "dollars" -> "USD".equals(currency);
             case "¥" -> "JPY".equals(currency) || "CNY".equals(currency);
             case "₽" -> "RUB".equals(currency);
             case "฿" -> "THB".equals(currency);
             case "nt$" -> "TWD".equals(currency);
             case "hk$" -> "HKD".equals(currency);
             case "r$", "real", "reais" -> "BRL".equals(currency);
+            case "chf", "franken", "schweizer franken", "sfr", "sfr." -> "CHF".equals(currency);
             default -> token.toUpperCase(Locale.ROOT).equals(currency);
         };
     }

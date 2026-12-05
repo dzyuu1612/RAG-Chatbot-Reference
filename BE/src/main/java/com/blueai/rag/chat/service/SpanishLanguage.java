@@ -64,7 +64,7 @@ public final class SpanishLanguage {
     );
 
     private static final String TARGET_LANGUAGES =
-            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes|portugues)";
+            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes|portugues|aleman)";
 
     private static final String SPANISH_VERBS =
             "(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?"
@@ -177,6 +177,7 @@ public final class SpanishLanguage {
             case "ruso" -> "ru-RU";
             case "tailandes" -> "th-TH";
             case "portugues" -> "pt-PT";
+            case "aleman" -> "de-DE";
             default -> null;
         };
     }

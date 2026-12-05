@@ -86,6 +86,22 @@ class CheckoutQuoteTextTest {
                 .contains("O pacote BR-100 custa 100 BRL.");
         assertThat(CheckoutQuoteText.verified("Total: 100 BRL", brlFact, "100 BRL"))
                 .contains("Total: 100 BRL");
+
+        var chfFact = fact("CH-50", "25.50", "CHF");
+        assertThat(CheckoutQuoteText.verified("Das Paket CH-50 kostet 25,50 CHF.", chfFact, "25,5 CHF"))
+                .contains("Das Paket CH-50 kostet 25,5 CHF.");
+        assertThat(CheckoutQuoteText.verified("Das Paket CH-50 kostet 25.50 Franken.", chfFact, "25,5 CHF"))
+                .contains("Das Paket CH-50 kostet 25,5 CHF.");
+        assertThat(CheckoutQuoteText.verified("Das Paket CH-50 kostet 25,50 Schweizer Franken.", chfFact, "25,5 CHF"))
+                .contains("Das Paket CH-50 kostet 25,5 CHF.");
+        assertThat(CheckoutQuoteText.verified("Das Paket CH-50 kostet 25,50 SFr.", chfFact, "25,5 CHF"))
+                .contains("Das Paket CH-50 kostet 25,5 CHF");
+        assertThat(CheckoutQuoteText.verified("Das Paket CH-50 kostet 25,50 SFr. für 7 Tage.", chfFact, "25,5 CHF"))
+                .contains("Das Paket CH-50 kostet 25,5 CHF für 7 Tage.");
+        assertThat(CheckoutQuoteText.verified("Der Tarif US-7D kostet 19,95 Dollar.", usdFact, "19.95 USD"))
+                .contains("Der Tarif US-7D kostet 19.95 USD.");
+        assertThat(CheckoutQuoteText.verified("Total is 19.95 dollars.", usdFact, "19.95 USD"))
+                .contains("Total is 19.95 USD.");
     }
 
     @Test
@@ -99,6 +115,8 @@ class CheckoutQuoteTextTest {
         assertThat(CheckoutQuoteText.verified("Total: HK$1,200", fact("TW-1200", "1200", "TWD"), "1,200 TWD")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: R$ 100", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: 50 reais", fact("BR-100", "100", "BRL"), "100 BRL")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 25.50 Franken", eurFact, "12.5 EUR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 99,00 CHF", fact("CH-50", "25.50", "CHF"), "25,5 CHF")).isEmpty();
     }
 
     @Test
