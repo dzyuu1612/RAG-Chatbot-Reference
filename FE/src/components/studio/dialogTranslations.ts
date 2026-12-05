@@ -6,6 +6,7 @@ const legacyShortLocales: Record<string, readonly string[]> = {
   'es-ES': ['es'],
   'pt-PT': ['pt', 'pt-BR'],
   'de-DE': ['de', 'de-AT', 'de-CH'],
+  'it-IT': ['it', 'it-CH'],
   'ru-RU': ['ru'],
   'th-TH': ['th'],
   'ko-KR': ['ko'],
