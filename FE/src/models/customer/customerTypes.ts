@@ -260,7 +260,8 @@ export function buildCustomerEmbedSnippet(options: EmbedSnippetOptions): string 
   const titleAttr = options.title?.trim()
     ? `\n  data-title="${escapeHtmlAttr(options.title.trim())}"`
     : '';
-  const consentAttr = options.requireConsent ? '\n  data-require-consent="true"' : '';
+  const shouldRequireConsent = options.requireConsent ?? true;
+  const consentAttr = shouldRequireConsent ? '\n  data-require-consent="true"' : '';
 
   if (options.mode === 'profile') {
     const externalId = escapeHtmlAttr(options.externalId?.trim() || 'CUS-1001');

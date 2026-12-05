@@ -83,6 +83,38 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
   const [showDraftApiKey, setShowDraftApiKey] = React.useState(false);
   const [previewMode, setPreviewMode] = React.useState<'table' | 'json'>('table');
 
+  const tryAutoSplitFullHubCoreUrl = React.useCallback(
+    (rawValue: string, splitWithoutQuery: boolean): boolean => {
+      const currentEndpoint = draft.endpointPath.trim();
+      const isDefaultEndpoint =
+        !currentEndpoint || currentEndpoint === '/' || currentEndpoint === '/api/v1/context';
+      if (!isDefaultEndpoint) return false;
+
+      const trimmed = rawValue.trim();
+      if (!trimmed || (!splitWithoutQuery && !trimmed.includes('?'))) return false;
+      try {
+        const parsed = new URL(trimmed);
+        if (
+          (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+          !parsed.hostname ||
+          parsed.username !== '' ||
+          parsed.password !== '' ||
+          parsed.hash !== ''
+        ) {
+          return false;
+        }
+        const cleanPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+        if (!cleanPath) return false;
+        controller.setHubCoreUrl(parsed.origin);
+        controller.setEndpointPath(`${cleanPath}${parsed.search}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [controller, draft.endpointPath],
+  );
+
   const previewColumns = React.useMemo(() => {
     if (!previewResult || previewResult.filteredDataPreview.length === 0) return [];
     const keys = new Set<string>();
@@ -201,8 +233,16 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
             type="url"
             value={draft.hubCoreUrl}
             disabled={isLoading || isSaving}
-            onChange={event => controller.setHubCoreUrl(event.target.value)}
-            placeholder="https://hubcore.doanhnghiep.vn"
+            onChange={event => {
+              const nextValue = event.target.value;
+              if (!tryAutoSplitFullHubCoreUrl(nextValue, false)) {
+                controller.setHubCoreUrl(nextValue);
+              }
+            }}
+            onBlur={event => {
+              tryAutoSplitFullHubCoreUrl(event.target.value, true);
+            }}
+            placeholder="https://hubcore.doanhnghiep.vn hoặc URL đầy đủ https://.../api/open/v1/esim/packages"
             aria-invalid={Boolean(validationErrors.hubCoreUrl)}
             className={inputClass}
           />
@@ -212,7 +252,7 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
             </p>
           ) : (
             <p className="mt-1.5 text-[11px] text-slate-500">
-              Yêu cầu giao thức <code>https://</code> (hoặc <code>http://localhost</code> / <code>http://127.0.0.1</code> khi phát triển). Không nhúng thông tin tài khoản vào URL.
+              Hỗ trợ nhập Base URL hoặc dán trọn URL API đầy đủ (tự động tách đường dẫn sang Endpoint). Yêu cầu <code>https://</code> (hoặc <code>http://localhost</code> / <code>http://127.0.0.1</code> khi phát triển).
             </p>
           )}
         </div>
@@ -268,7 +308,7 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
               placeholder={
                 savedConfig?.apiKeyConfigured && !draft.clearApiKey
                   ? 'Nhập khoá mới nếu muốn thay thế khoá đã lưu…'
-                  : 'Nhập HubCore API Key bí mật…'
+                  : 'Nhập HubCore API Key bí mật (VD: sk_...)…'
               }
               autoComplete="new-password"
               spellCheck={false}
@@ -285,7 +325,7 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
             </button>
           </div>
           <p className="mt-1.5 text-[11px] text-slate-500">
-            Khoá bí mật chỉ gửi một chiều lên máy chủ khi lưu hoặc kiểm tra kết nối, không bao giờ xuất hiện trong <code>widget.js</code> hay trình duyệt khách truy cập.
+            Hỗ trợ khoá chuẩn <code>apiKey</code> (<code>sk_...</code>), <code>X-Api-Key</code> hoặc <code>Authorization</code>; khoá được mã hoá một chiều phía máy chủ và không bao giờ xuất hiện trong <code>widget.js</code>.
           </p>
         </div>
 
@@ -318,7 +358,7 @@ export const HubCoreConnectorView: React.FC<HubCoreConnectorViewProps> = ({
             value={draft.endpointPath}
             disabled={isLoading || isSaving}
             onChange={event => controller.setEndpointPath(event.target.value)}
-            placeholder="/api/v1/context"
+            placeholder="/api/v1/context hoặc /api/open/v1/esim/packages"
             aria-invalid={Boolean(validationErrors.endpointPath)}
             className={`${inputClass} font-mono`}
           />

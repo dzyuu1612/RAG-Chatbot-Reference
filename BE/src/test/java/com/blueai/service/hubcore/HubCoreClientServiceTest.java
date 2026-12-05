@@ -254,4 +254,91 @@ class HubCoreClientServiceTest {
                 .isEqualTo(1);
         assertThat(receivedHostHeader.get()).isEqualTo("partner-rebind.example:" + port);
     }
+
+    @Test
+    void supportsSafeStaticQueryParamsAndDefaultsBlueSimEsimPackagesPaginationWithApiKeyHeader() {
+        AtomicReference<String> receivedApiKey = new AtomicReference<>();
+        AtomicReference<String> receivedRawQuery = new AtomicReference<>();
+
+        localServer.createContext("/api/open/v1/esim/packages", exchange -> {
+            receivedApiKey.set(exchange.getRequestHeaders().getFirst("apiKey"));
+            receivedRawQuery.set(exchange.getRequestURI().getRawQuery());
+            byte[] response = "{\"code\":200,\"data\":{\"packageList\":[{\"sku\":\"BS-JP-7D\"}]}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(response);
+            }
+        });
+        localServer.start();
+
+        HubCoreProperties props = new HubCoreProperties();
+        props.setAllowLoopbackInDev(true);
+        HubCoreClientService client = new HubCoreClientService(props, objectMapper);
+        String baseUrl = "http://127.0.0.1:" + port;
+
+        // 1. Safe static query parameters are accepted; traversal / fragment / whitespace are rejected
+        assertThat(client.normalizeEndpointPath("/api/open/v1/esim/packages?page=1&size=200"))
+                .isEqualTo("/api/open/v1/esim/packages?page=1&size=200");
+        assertThatThrownBy(() -> client.normalizeEndpointPath("/api/open/v1/esim/packages?page=1#frag"))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> client.normalizeEndpointPath("/api/open/v1/esim/packages?page=1 bad"))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> client.normalizeEndpointPath("/api/open/v1/../admin?page=1"))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> client.normalizeEndpointPath("/api/open/v1/%2e%2e/admin"))
+                .isInstanceOf(ApiException.class);
+
+        // 2. Auto-defaults page=1&size=200 when path ends with /esim/packages and omits page/size
+        var autoPaged = client.fetch(baseUrl, "/api/open/v1/esim/packages", "apiKey",
+                "sk_sandbox_bluesim_secret", "nhật bản", List.of("products"), 3000);
+        assertThat(autoPaged.reachable()).isTrue();
+        assertThat(receivedApiKey.get()).isEqualTo("sk_sandbox_bluesim_secret");
+        assertThat(receivedRawQuery.get())
+                .contains("page=1")
+                .contains("size=200")
+                .contains("q=")
+                .contains("scopes=products");
+
+        // 3. Explicit static page/size on /esim/packages are preserved without duplication
+        var explicitPaged = client.fetch(baseUrl, "/api/open/v1/esim/packages?page=2&size=50", "apiKey",
+                "sk_sandbox_bluesim_secret", null, List.of(), 3000);
+        assertThat(explicitPaged.reachable()).isTrue();
+        assertThat(receivedRawQuery.get()).isEqualTo("page=2&size=50");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::1",
+            "2002:a9fe:a9fe::1",
+            "2002:7f00:0001::1",
+            "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:db8::1",
+            "2001:2::1",
+            "::127.0.0.1",
+            "::169.254.169.254",
+            "fd00:ec2::254",
+            "198.18.0.10",
+            "198.19.255.254"
+    })
+    void blocksIpv6TransitionRangesIpv4CompatibleAddressesBenchmarkingAndAwsImdsEvenForInternalHosts(String blockedIp)
+            throws Exception {
+        HubCoreProperties props = new HubCoreProperties();
+        props.setAllowLoopbackInDev(true);
+        props.setAllowedInternalHosts(List.of("internal-hubcore"));
+        MockEnvironment qaEnv = new MockEnvironment();
+        qaEnv.setActiveProfiles("qa");
+        HubCoreClientService client = new HubCoreClientService(props, objectMapper, qaEnv);
+
+        InetAddress parsed = InetAddress.getByName(blockedIp);
+        assertThatThrownBy(() -> client.validateAddressAllowed(parsed, false))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("HUBCORE_SSRF_BLOCKED"));
+        assertThatThrownBy(() -> client.validateAddressAllowed(parsed, true))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.getCode()).isEqualTo("HUBCORE_SSRF_BLOCKED"));
+    }
 }

@@ -89,14 +89,15 @@ public class HubCoreStudioService {
                     "Vui lòng nhập HubCore Base URL hợp lệ khi bật kết nối HubCore."
             );
         }
+        SplitUrlAndEndpoint split = splitFullUrlIfDefaultEndpoint(rawUrl, request.endpointPath());
         String normalizedUrl = null;
-        if (!rawUrl.isEmpty()) {
-            clientService.validateConfigUrl(rawUrl);
-            normalizedUrl = rawUrl.replaceAll("/+$", "");
+        if (!split.baseUrl().isEmpty()) {
+            clientService.validateConfigUrl(split.baseUrl());
+            normalizedUrl = split.baseUrl().replaceAll("/+$", "");
         }
 
         String authHeaderName = clientService.normalizeAuthHeaderName(request.authHeaderName());
-        String endpointPath = clientService.normalizeEndpointPath(request.endpointPath());
+        String endpointPath = clientService.normalizeEndpointPath(split.endpointPath());
         int maxRecords = validateMaxRecords(request.maxRecords());
         int timeoutMs = validateTimeoutMs(request.timeoutMs());
 
@@ -158,10 +159,16 @@ public class HubCoreStudioService {
         Bot bot = requireOwnedBot(actorId, botId);
         BotHubCoreConfig saved = configRepository.findByBotId(bot.getId()).orElse(null);
 
-        String effectiveUrl = resolveStringOverride(
+        String candidateUrl = resolveStringOverride(
                 request == null ? null : request.hubCoreUrl(),
                 saved == null ? null : saved.getHubCoreUrl()
         );
+        String candidateEndpointPath = resolveStringOverride(
+                request == null ? null : request.endpointPath(),
+                saved == null ? BotHubCoreConfig.DEFAULT_ENDPOINT_PATH : saved.getEndpointPath()
+        );
+        SplitUrlAndEndpoint split = splitFullUrlIfDefaultEndpoint(candidateUrl, candidateEndpointPath);
+        String effectiveUrl = split.baseUrl();
         if (effectiveUrl == null || effectiveUrl.isBlank()) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
@@ -177,12 +184,7 @@ public class HubCoreStudioService {
                         saved == null ? BotHubCoreConfig.DEFAULT_AUTH_HEADER : saved.getAuthHeaderName()
                 )
         );
-        String effectiveEndpointPath = clientService.normalizeEndpointPath(
-                resolveStringOverride(
-                        request == null ? null : request.endpointPath(),
-                        saved == null ? BotHubCoreConfig.DEFAULT_ENDPOINT_PATH : saved.getEndpointPath()
-                )
-        );
+        String effectiveEndpointPath = clientService.normalizeEndpointPath(split.endpointPath());
         int effectiveMaxRecords = request != null && request.maxRecords() != null
                 ? validateMaxRecords(request.maxRecords())
                 : (saved == null ? BotHubCoreConfig.DEFAULT_MAX_RECORDS : filterService.clampMaxRecords(saved.getMaxRecords()));
@@ -257,7 +259,8 @@ public class HubCoreStudioService {
                 effectiveScopes,
                 effectiveAllowedFields,
                 effectiveBlockedFields,
-                effectiveMaxRecords
+                effectiveMaxRecords,
+                sampleQuery
         );
 
         String summaryMessage = "Kết nối HubCore thành công (HTTP " + fetchResult.statusCode()
@@ -368,6 +371,50 @@ public class HubCoreStudioService {
             return overrideValue.trim();
         }
         return fallbackValue;
+    }
+
+    record SplitUrlAndEndpoint(String baseUrl, String endpointPath) {
+    }
+
+    static SplitUrlAndEndpoint splitFullUrlIfDefaultEndpoint(String rawHubCoreUrl, String rawEndpointPath) {
+        String trimmedUrl = rawHubCoreUrl == null ? "" : rawHubCoreUrl.trim();
+        if (trimmedUrl.isEmpty() || !isDefaultOrBlankEndpoint(rawEndpointPath)) {
+            return new SplitUrlAndEndpoint(trimmedUrl, rawEndpointPath);
+        }
+        try {
+            URI parsed = URI.create(trimmedUrl);
+            String scheme = parsed.getScheme();
+            String authority = parsed.getRawAuthority();
+            if (scheme == null || authority == null || authority.isBlank()
+                    || parsed.getRawUserInfo() != null
+                    || parsed.getRawFragment() != null) {
+                return new SplitUrlAndEndpoint(trimmedUrl, rawEndpointPath);
+            }
+            String rawPath = parsed.getRawPath();
+            if (rawPath == null || rawPath.isEmpty() || "/".equals(rawPath)) {
+                return new SplitUrlAndEndpoint(trimmedUrl, rawEndpointPath);
+            }
+            String cleanPath = rawPath.length() > 1 ? rawPath.replaceAll("/+$", "") : rawPath;
+            if (cleanPath.isEmpty() || "/".equals(cleanPath)) {
+                return new SplitUrlAndEndpoint(trimmedUrl, rawEndpointPath);
+            }
+            String rawQuery = parsed.getRawQuery();
+            String splitEndpoint = (rawQuery != null && !rawQuery.isBlank())
+                    ? cleanPath + "?" + rawQuery
+                    : cleanPath;
+            String baseOrigin = scheme + "://" + authority;
+            return new SplitUrlAndEndpoint(baseOrigin, splitEndpoint);
+        } catch (IllegalArgumentException ignored) {
+            return new SplitUrlAndEndpoint(trimmedUrl, rawEndpointPath);
+        }
+    }
+
+    private static boolean isDefaultOrBlankEndpoint(String rawEndpointPath) {
+        if (rawEndpointPath == null || rawEndpointPath.isBlank()) {
+            return true;
+        }
+        String trimmed = rawEndpointPath.trim();
+        return "/".equals(trimmed) || BotHubCoreConfig.DEFAULT_ENDPOINT_PATH.equals(trimmed);
     }
 
     static boolean hasSameOrigin(String candidateUrl, String savedUrl) {

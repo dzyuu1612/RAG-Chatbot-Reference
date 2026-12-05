@@ -7,6 +7,7 @@ import com.blueai.model.rag.conversation.ConversationMessage;
 import com.blueai.model.rag.conversation.MessageRole;
 import com.blueai.model.studio.BotCreationTemplate;
 import com.blueai.repository.auth.UserRepository;
+import com.blueai.repository.customer.CustomerInteractionRepository;
 import com.blueai.repository.rag.conversation.ConversationMessageRepository;
 import com.blueai.repository.rag.conversation.ConversationRepository;
 import com.blueai.service.rag.chat.RagCompletionClient;
@@ -83,6 +84,9 @@ class CustomerRuntimeChatCaptureIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private CustomerInteractionRepository customerInteractionRepository;
 
     @AfterEach
     void cleanCustomerAndAuthChildTables() {
@@ -161,7 +165,7 @@ class CustomerRuntimeChatCaptureIntegrationTest {
         String sessionId1 = session1.path("sessionId").asText();
         String accessToken1 = session1.path("accessToken").asText();
 
-        // Turn 1: Visitor asks about Japan eSIM before providing contact info -> NEW lead
+        // Turn 1: Anonymous contact-free greeting / destination inquiry -> 0 rows written (anti-spam guard)
         mvc.perform(post("/api/v1/runtime/sessions/" + sessionId1 + "/messages")
                         .header("X-Widget-Token", accessToken1)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -173,16 +177,7 @@ class CustomerRuntimeChatCaptureIntegrationTest {
                 .andExpect(status().isOk());
 
         JsonNode listAfterTurn1 = getCustomers();
-        assertThat(listAfterTurn1.path("totalElements").asInt()).isEqualTo(1);
-        JsonNode captured1 = listAfterTurn1.path("items").get(0);
-        String customerId = captured1.path("id").asText();
-        assertThat(captured1.path("leadStatus").asText()).isEqualTo("NEW");
-        assertThat(captured1.path("sourceChannel").asText()).isEqualTo("WIDGET_CHAT");
-        assertThat(captured1.path("sourceBotId").asText()).isEqualTo(botConfig.bot().id());
-        assertThat(captured1.path("sourceSessionId").asText()).isEqualTo(sessionId1);
-        assertThat(captured1.path("sourceUrl").asText()).isEqualTo("https://travelshop.example/japan-esim");
-        assertThat(captured1.path("country").asText()).isEqualTo("Japan");
-        assertThat(captured1.path("messageCount").asInt()).isEqualTo(1);
+        assertThat(listAfterTurn1.path("totalElements").asInt()).isZero();
 
         // Turn 2: Same widget session provides full name, company, email, phone + customerContext -> QUALIFIED
         mvc.perform(post("/api/v1/runtime/sessions/" + sessionId1 + "/messages")
@@ -191,6 +186,7 @@ class CustomerRuntimeChatCaptureIntegrationTest {
                         .content(mapper.writeValueAsString(Map.of(
                                 "requestId", "req-turn-2",
                                 "message", "Tên tôi là Nguyễn Văn Khoa, bên công ty TNHH BlueWave, email khoa.nguyen@bluewave.vn, sđt 0909 888 777",
+                                "sourceUrl", "https://travelshop.example/japan-esim",
                                 "customerContext", Map.of("utmCampaign", "summer_japan_2026")
                         ))))
                 .andExpect(status().isOk());
@@ -198,16 +194,35 @@ class CustomerRuntimeChatCaptureIntegrationTest {
         JsonNode listAfterTurn2 = getCustomers();
         assertThat(listAfterTurn2.path("totalElements").asInt()).isEqualTo(1);
         JsonNode captured2 = listAfterTurn2.path("items").get(0);
-        assertThat(captured2.path("id").asText()).isEqualTo(customerId);
+        String customerId = captured2.path("id").asText();
+        assertThat(captured2.path("sourceChannel").asText()).isEqualTo("WIDGET_CHAT");
+        assertThat(captured2.path("sourceBotId").asText()).isEqualTo(botConfig.bot().id());
+        assertThat(captured2.path("sourceSessionId").asText()).isEqualTo(sessionId1);
+        assertThat(captured2.path("sourceUrl").asText()).isEqualTo("https://travelshop.example/japan-esim");
         assertThat(captured2.path("fullName").asText()).isEqualTo("Nguyễn Văn Khoa");
         assertThat(captured2.path("company").asText()).isEqualTo("TNHH BlueWave");
         assertThat(captured2.path("email").asText()).isEqualTo("khoa.nguyen@bluewave.vn");
         assertThat(captured2.path("phone").asText()).isEqualTo("0909888777");
         assertThat(captured2.path("leadStatus").asText()).isEqualTo("QUALIFIED");
-        assertThat(captured2.path("messageCount").asInt()).isEqualTo(2);
+        assertThat(captured2.path("messageCount").asInt()).isEqualTo(1);
         assertThat(captured2.path("customAttributes").path("utmCampaign").asText()).isEqualTo("summer_japan_2026");
 
-        // Turn 3: Brand new widget session 2 with the same email merges into the same Customer 360 profile
+        // Turn 3: Contact-free follow-up in the SAME sessionId1 appends via alreadyTracked == true
+        mvc.perform(post("/api/v1/runtime/sessions/" + sessionId1 + "/messages")
+                        .header("X-Widget-Token", accessToken1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "requestId", "req-turn-2b",
+                                "message", "Mình cần gói đi Nhật Bản 7 ngày không giới hạn dung lượng nhé"
+                        ))))
+                .andExpect(status().isOk());
+
+        JsonNode listAfterFollowUp = getCustomers();
+        assertThat(listAfterFollowUp.path("totalElements").asInt()).isEqualTo(1);
+        assertThat(listAfterFollowUp.path("items").get(0).path("country").asText()).isEqualTo("Japan");
+        assertThat(listAfterFollowUp.path("items").get(0).path("messageCount").asInt()).isEqualTo(2);
+
+        // Turn 4: Brand new widget session 2 with the same email merges into the same Customer 360 profile
         String sessionResp2 = mvc.perform(post("/api/v1/widget/" + published.publicKey() + "/sessions"))
                 .andExpect(status().isCreated())
                 .andReturn()
@@ -238,6 +253,7 @@ class CustomerRuntimeChatCaptureIntegrationTest {
     void capturesCustomerFromPublishedBotChatAndInternalConversationEvents() throws Exception {
         // 1. Published Bot API Chat (/api/v1/ai/tasks/chat)
         String keySettingsBody = mvc.perform(get("/api/v1/studio/bots/" + botConfig.bot().id() + "/api-key")
+                        .param("masked", "false")
                         .header("Authorization", "Bearer " + ownerToken))
                 .andExpect(status().isOk())
                 .andReturn()
@@ -372,6 +388,52 @@ class CustomerRuntimeChatCaptureIntegrationTest {
         assertThat(vipAfterEmailMatch.path("customer").path("phone").asText()).isEqualTo("0911222333");
         assertThat(vipAfterEmailMatch.path("customer").path("notes").asText()).isEqualTo("VIP Enterprise Account");
         assertThat(vipAfterEmailMatch.path("customer").path("messageCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void ignoresAnonymousContactFreeWidgetTurnsAndCapturesWhenContactDrawerFilled() throws Exception {
+        JsonNode session = mapper.readTree(mvc.perform(post("/api/v1/widget/" + published.publicKey() + "/sessions"))
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        String sessionId = session.path("sessionId").asText();
+        String accessToken = session.path("accessToken").asText();
+
+        mvc.perform(post("/api/v1/runtime/sessions/" + sessionId + "/messages")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "requestId", "anon-spam-1",
+                                "message", "Xin chào, giá bao nhiêu?",
+                                "customerContext", Map.of("utmSource", "tiktok_ads")
+                        ))))
+                .andExpect(status().isOk());
+
+        customerInteractionRepository.flush();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customers WHERE owner_id = ?", Integer.class, owner.getId()))
+                .isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_interactions", Integer.class))
+                .isZero();
+
+        mvc.perform(post("/api/v1/runtime/sessions/" + sessionId + "/messages")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "requestId", "drawer-contact-2",
+                                "message", "Tư vấn gói đi Hàn Quốc giúp mình",
+                                "customerContext", Map.of(
+                                        "name", "Phạm Minh Đức",
+                                        "phone", "0912345678"
+                                )
+                        ))))
+                .andExpect(status().isOk());
+
+        customerInteractionRepository.flush();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customers WHERE owner_id = ?", Integer.class, owner.getId()))
+                .isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM customer_interactions", Integer.class))
+                .isGreaterThanOrEqualTo(1);
     }
 
     private JsonNode getCustomers() throws Exception {

@@ -51,6 +51,7 @@ public class CustomerEmbedController {
     private final WidgetClientAddressResolver clientAddressResolver;
     private final int maxCollectPerIpPerMinute;
     private final int maxReadPerIpPerMinute;
+    private volatile String cachedEmbedScript;
 
     public CustomerEmbedController(
             CustomerEmbedService embedService,
@@ -134,17 +135,39 @@ public class CustomerEmbedController {
 
     @GetMapping(value = "/customer-embed.js", produces = "application/javascript;charset=UTF-8")
     public ResponseEntity<String> embedScript() {
-        String scriptBody = loadAuthoritativeEmbedScript();
+        String scriptBody = resolveEmbedScript();
         if (scriptBody == null) {
             return ResponseEntity.notFound().build();
         }
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())
+                .header("Cross-Origin-Resource-Policy", "cross-origin")
+                .header("Cache-Control", "public, max-age=300, stale-while-revalidate=60")
                 .contentType(MediaType.parseMediaType("application/javascript;charset=UTF-8"))
                 .body(scriptBody);
     }
 
+    private String resolveEmbedScript() {
+        String cached = this.cachedEmbedScript;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            if (this.cachedEmbedScript == null) {
+                this.cachedEmbedScript = loadAuthoritativeEmbedScript();
+            }
+            return this.cachedEmbedScript;
+        }
+    }
+
     private static String loadAuthoritativeEmbedScript() {
+        ClassPathResource classpathScript = new ClassPathResource("static/customer-embed.js");
+        if (classpathScript.exists()) {
+            try (InputStream stream = classpathScript.getInputStream()) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+                // Fall back to filesystem lookup.
+            }
+        }
         for (Path candidate : AUTHORITATIVE_SCRIPT_PATHS) {
             if (Files.isRegularFile(candidate)) {
                 try {
@@ -152,14 +175,6 @@ public class CustomerEmbedController {
                 } catch (IOException ignored) {
                     // Try next candidate location.
                 }
-            }
-        }
-        ClassPathResource classpathScript = new ClassPathResource("static/customer-embed.js");
-        if (classpathScript.exists()) {
-            try (InputStream stream = classpathScript.getInputStream()) {
-                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            } catch (IOException ignored) {
-                return null;
             }
         }
         return null;

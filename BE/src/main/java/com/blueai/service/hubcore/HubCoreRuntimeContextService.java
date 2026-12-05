@@ -52,7 +52,20 @@ public class HubCoreRuntimeContextService {
 
     private static final int MAX_ADMIN_INSTRUCTIONS_CHARS = 2_000;
     private static final int MAX_HUBCORE_PROMPT_JSON_CHARS = 3_500;
-    private static final Pattern TAG_BREAKOUT_PATTERN = Pattern.compile("(?i)</?hubcore_reference_data\\b[^>]*>");
+    private static final Pattern BIDI_AND_CONTROL_PATTERN = Pattern.compile(
+            "[\\u202A-\\u202E\\u2066-\\u2069\\u200E\\u200F\\u061C\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]"
+    );
+    private static final Pattern TAG_BREAKOUT_PATTERN = Pattern.compile("(?i)</?\\s*hubcore_reference_data(?:\\b[^>]*>|\\b)");
+    private static final Pattern CHATML_DELIMITER_PATTERN = Pattern.compile("(?i)<\\|[^>|\\r\\n]{1,64}\\|>");
+    private static final Pattern LLAMA_INSTRUCTION_PATTERN = Pattern.compile(
+            "(?i)(?:\\[\\s*/?\\s*INST\\s*\\]|<<\\s*/?\\s*SYS\\s*>>|###\\s*(?:System|Developer|Instruction|Human|Assistant)\\s*:?)"
+    );
+    private static final Pattern ROLE_PREFIX_LINE_PATTERN = Pattern.compile(
+            "(?im)(^|\\r?\\n)\\s*(system|developer|assistant|human|user)\\s*:"
+    );
+    private static final Pattern ESCAPED_ROLE_PREFIX_PATTERN = Pattern.compile(
+            "(?i)\\\\[rn]\\s*(system|developer|assistant|human)\\s*:"
+    );
 
     public record HubCoreGrounding(
             boolean attempted,
@@ -216,13 +229,16 @@ public class HubCoreRuntimeContextService {
                     policy.allowedScopes(),
                     policy.allowedFields(),
                     policy.blockedFields(),
-                    policy.maxRecords()
+                    policy.maxRecords(),
+                    userQuery
             );
             HubCoreGrounding grounding;
             if (filtered.filteredRecords().isEmpty()) {
                 grounding = new HubCoreGrounding(true, true, List.of(), filtered.strippedFields(), "");
             } else {
-                String json = serializeBoundedRecords(filtered.filteredRecords(), MAX_HUBCORE_PROMPT_JSON_CHARS);
+                String json = sanitizeForReferenceTag(
+                        serializeBoundedRecords(filtered.filteredRecords(), MAX_HUBCORE_PROMPT_JSON_CHARS)
+                );
                 grounding = new HubCoreGrounding(
                         true,
                         true,
@@ -376,11 +392,17 @@ public class HubCoreRuntimeContextService {
         return trimmed;
     }
 
-    private static String sanitizeForReferenceTag(String rawJson) {
+    static String sanitizeForReferenceTag(String rawJson) {
         if (rawJson == null || rawJson.isBlank()) {
             return "[]";
         }
-        return TAG_BREAKOUT_PATTERN.matcher(rawJson).replaceAll("[redacted_tag]");
+        String sanitized = BIDI_AND_CONTROL_PATTERN.matcher(rawJson).replaceAll("");
+        sanitized = TAG_BREAKOUT_PATTERN.matcher(sanitized).replaceAll("[redacted_tag]");
+        sanitized = CHATML_DELIMITER_PATTERN.matcher(sanitized).replaceAll("[redacted_token]");
+        sanitized = LLAMA_INSTRUCTION_PATTERN.matcher(sanitized).replaceAll("[redacted_marker]");
+        sanitized = ROLE_PREFIX_LINE_PATTERN.matcher(sanitized).replaceAll("$1[$2_label]:");
+        sanitized = ESCAPED_ROLE_PREFIX_PATTERN.matcher(sanitized).replaceAll(" [$1_label]:");
+        return sanitized;
     }
 
     private String buildCacheKey(String botKey, HubCoreReleasePolicy policy, String userQuery) {
@@ -486,20 +508,49 @@ public class HubCoreRuntimeContextService {
         return prefix + String.join("; ", summaries) + ".";
     }
 
-    private String serializeBoundedRecords(List<Map<String, Object>> records, int maxChars) {
+    String serializeBoundedRecords(List<Map<String, Object>> records, int maxChars) {
         List<Map<String, Object>> slice = records;
         while (!slice.isEmpty()) {
             try {
                 String json = objectMapper.writeValueAsString(slice);
-                if (json.length() <= maxChars || slice.size() == 1) {
-                    return json.length() <= maxChars ? json : json.substring(0, maxChars);
+                if (json.length() <= maxChars) {
+                    return json;
+                }
+                if (slice.size() == 1) {
+                    return serializeCompactedSingleRecord(slice.getFirst(), maxChars);
                 }
                 slice = slice.subList(0, slice.size() - 1);
             } catch (JsonProcessingException exception) {
-                return "";
+                return "[]";
             }
         }
-        return "";
+        return "[]";
+    }
+
+    private String serializeCompactedSingleRecord(Map<String, Object> singleRecord, int maxChars) throws JsonProcessingException {
+        if (singleRecord == null || singleRecord.isEmpty() || maxChars <= 2) {
+            return "[]";
+        }
+        int perStringBudget = Math.max(32, maxChars / 3);
+        Map<String, Object> compacted = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : singleRecord.entrySet()) {
+            Object val = entry.getValue();
+            if (val instanceof String strVal && strVal.length() > perStringBudget) {
+                compacted.put(entry.getKey(), strVal.substring(0, perStringBudget) + "...");
+            } else {
+                compacted.put(entry.getKey(), val);
+            }
+        }
+        List<String> keys = new ArrayList<>(compacted.keySet());
+        while (!compacted.isEmpty()) {
+            String candidateJson = objectMapper.writeValueAsString(List.of(compacted));
+            if (candidateJson.length() <= maxChars) {
+                return candidateJson;
+            }
+            String lastKey = keys.removeLast();
+            compacted.remove(lastKey);
+        }
+        return "[]";
     }
 
     private static String shorten(String value, int maxLen) {

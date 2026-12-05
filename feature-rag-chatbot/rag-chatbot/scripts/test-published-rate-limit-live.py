@@ -52,7 +52,7 @@ def main() -> int:
         "customization": customization, "widgetDocumentIds": [document["id"]]})
     api(f"/studio/bots/{bot_id}/api-key-settings", "PUT", {"requestsPerMinute": 2})
     api(f"/studio/bots/{bot_id}/publish", "POST")
-    key_settings = api(f"/studio/bots/{bot_id}/api-key")
+    key_settings = api(f"/studio/bots/{bot_id}/api-key?masked=false")
     bot_key = key_settings["apiKey"]
     report = {"atUtc": datetime.now(timezone.utc).isoformat(), "isolation": "H2 memory + separate FAISS + real Gemini",
         "publishedLimit": 2, "attempts": [], "checks": {}}
@@ -93,7 +93,7 @@ def main() -> int:
     assert chat(4)["status"] == 429
     report["checks"]["draftDoesNotChangePublishedQuota"] = True
     api(f"/studio/bots/{bot_id}/publish", "POST")
-    updated = api(f"/studio/bots/{bot_id}/api-key")
+    updated = api(f"/studio/bots/{bot_id}/api-key?masked=false")
     assert updated["apiKey"] == bot_key and updated["publishedRequestsPerMinute"] == 3
     assert chat(5)["status"] == 200
     report["checks"]["republishAppliesQuotaAndKeepsKey"] = True

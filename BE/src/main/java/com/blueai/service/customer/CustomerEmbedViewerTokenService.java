@@ -24,6 +24,7 @@ public class CustomerEmbedViewerTokenService {
 
     public static final String TOKEN_PREFIX = "vtok1.";
     public static final String TOKEN_VERSION = "vtok1";
+    public static final String QA_DEFAULT_VIEWER_SECRET = "qa-sandbox-blueai-viewer-token-secret-32-chars-min";
     public static final int MIN_TTL_SECONDS = 60;
     public static final int MAX_TTL_SECONDS = 900;
     public static final int DEFAULT_TTL_SECONDS = 300;

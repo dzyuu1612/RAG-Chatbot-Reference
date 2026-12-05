@@ -2981,7 +2981,7 @@
             ],
             "description": "",
             "url": {
-              "raw": "{{baseUrl}}/api/v1/studio/bots/{{botId}}/api-key",
+              "raw": "{{baseUrl}}/api/v1/studio/bots/{{botId}}/api-key?masked=false",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -2992,6 +2992,12 @@
                 "bots",
                 "{{botId}}",
                 "api-key"
+              ],
+              "query": [
+                {
+                  "key": "masked",
+                  "value": "false"
+                }
               ]
             }
           },

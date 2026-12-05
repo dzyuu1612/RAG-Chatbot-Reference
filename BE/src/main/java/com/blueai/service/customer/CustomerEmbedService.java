@@ -18,7 +18,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +38,7 @@ public class CustomerEmbedService {
     private final WidgetRateLimiter rateLimiter;
     private final int maxCollectPerKeyPerMinute;
     private final boolean requireConsentOnEmbed;
+    private final boolean requireEmbedAllowedOrigins;
 
     public CustomerEmbedService(
             CustomerKeyService keyService,
@@ -57,6 +57,30 @@ public class CustomerEmbedService {
                 jsonCodec,
                 rateLimiter,
                 maxCollectPerKeyPerMinute,
+                false,
+                false
+        );
+    }
+
+    public CustomerEmbedService(
+            CustomerKeyService keyService,
+            CustomerOriginValidator originValidator,
+            CustomerService customerService,
+            CustomerAttributeExtractorService extractorService,
+            CustomerJsonCodec jsonCodec,
+            WidgetRateLimiter rateLimiter,
+            int maxCollectPerKeyPerMinute,
+            boolean requireConsentOnEmbed
+    ) {
+        this(
+                keyService,
+                originValidator,
+                customerService,
+                extractorService,
+                jsonCodec,
+                rateLimiter,
+                maxCollectPerKeyPerMinute,
+                requireConsentOnEmbed,
                 false
         );
     }
@@ -70,7 +94,8 @@ public class CustomerEmbedService {
             CustomerJsonCodec jsonCodec,
             WidgetRateLimiter rateLimiter,
             @Value("${app.customer.rate-limit.embed-collect-per-key:120}") int maxCollectPerKeyPerMinute,
-            @Value("${app.customers.require-consent-on-embed:false}") boolean requireConsentOnEmbed
+            @Value("${app.customers.require-consent-on-embed:false}") boolean requireConsentOnEmbed,
+            @Value("${app.customers.require-embed-allowed-origins:false}") boolean requireEmbedAllowedOrigins
     ) {
         this.keyService = keyService;
         this.originValidator = originValidator;
@@ -80,11 +105,13 @@ public class CustomerEmbedService {
         this.rateLimiter = rateLimiter;
         this.maxCollectPerKeyPerMinute = maxCollectPerKeyPerMinute;
         this.requireConsentOnEmbed = requireConsentOnEmbed;
+        this.requireEmbedAllowedOrigins = requireEmbedAllowedOrigins;
     }
 
     @Transactional(readOnly = true)
     public CustomerEmbedConfigView getConfig(String embedPublicKey, String originHeader) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        verifyEmbedOriginAllowlistConfigured(key);
         originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
         List<String> modes = key.isAllowEmbedRead()
                 ? List.of("capture", "profile")
@@ -107,6 +134,7 @@ public class CustomerEmbedService {
             CustomerEmbedCollectRequest request
     ) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        verifyEmbedOriginAllowlistConfigured(key);
         originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
         rateLimiter.check(
                 "cust-embed-collect-key:" + key.getId(),
@@ -209,7 +237,7 @@ public class CustomerEmbedService {
                 request.retentionExpiresAt()
         ));
 
-        key.markUsed(Instant.now());
+        keyService.touchKeyIfStale(key);
         return new CustomerEmbedCollectResponse(
                 true,
                 result.customer().getId(),
@@ -220,7 +248,6 @@ public class CustomerEmbedService {
         );
     }
 
-    @Transactional
     public CustomerView getProfile(
             String embedPublicKey,
             String externalId,
@@ -230,7 +257,6 @@ public class CustomerEmbedService {
         return getProfile(embedPublicKey, externalId, rawViewerToken, originHeader, null);
     }
 
-    @Transactional
     public CustomerView getProfile(
             String embedPublicKey,
             String externalId,
@@ -239,6 +265,7 @@ public class CustomerEmbedService {
             String ipAddress
     ) {
         CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        verifyEmbedOriginAllowlistConfigured(key);
         originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
         keyService.verifyEmbedViewerToken(key, externalId, rawViewerToken);
         return customerService.getByExternalId(
@@ -248,6 +275,29 @@ public class CustomerEmbedService {
                 "CUSTOMER_EMBED",
                 ipAddress
         );
+    }
+
+    private void verifyEmbedOriginAllowlistConfigured(CustomerIngestionKey key) {
+        if (!requireEmbedAllowedOrigins) {
+            return;
+        }
+        String configured = key.getAllowedOrigins();
+        if (!hasText(configured)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "EMBED_ORIGIN_ALLOWLIST_REQUIRED",
+                    "Customer embed key must configure explicit Allowed Origins in production."
+            );
+        }
+        for (String token : configured.split("[,;\\s]+")) {
+            if ("*".equals(token.trim())) {
+                throw new ApiException(
+                        HttpStatus.FORBIDDEN,
+                        "EMBED_ORIGIN_ALLOWLIST_REQUIRED",
+                        "Wildcard '*' Allowed Origins is not permitted on customer embed endpoints in production."
+                );
+            }
+        }
     }
 
     private static boolean hasText(String value) {

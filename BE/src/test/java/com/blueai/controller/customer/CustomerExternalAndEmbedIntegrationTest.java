@@ -196,6 +196,8 @@ class CustomerExternalAndEmbedIntegrationTest {
         // 2. Public /customer-embed.js serves authoritative script with X-Embed-Viewer-Token and zero master API key headers
         String jsContent = mvc.perform(get("/customer-embed.js"))
                 .andExpect(status().isOk())
+                .andExpect(header().string("Cross-Origin-Resource-Policy", "cross-origin"))
+                .andExpect(header().string("Cache-Control", "public, max-age=300, stale-while-revalidate=60"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
@@ -483,6 +485,63 @@ class CustomerExternalAndEmbedIntegrationTest {
                         .content(batchBody))
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().exists("Retry-After"));
+    }
+
+    @Test
+    void debouncesKeyLastUsedAtUpdatesWithinSixtySecondsOnAuthenticateAndViewerToken() throws Exception {
+        JsonNode created = createKey("Debounced Key", "https://debounce.partner.test", true);
+        String keyId = created.path("key").path("id").asText();
+        String pubKey = created.path("key").path("embedPublicKey").asText();
+        String rawApiKey = created.path("rawApiKey").asText();
+        assertThat(created.path("key").path("lastUsedAt").asText(null)).isNull();
+
+        // First S2S call sets lastUsedAt -> T0
+        mvc.perform(post("/api/v1/external/customers")
+                        .header("X-Customer-Api-Key", rawApiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "externalId", "deb-cust-1",
+                                "fullName", "Nguyễn Thảo",
+                                "email", "thao@debounce.test"
+                        ))))
+                .andExpect(status().isOk());
+
+        String firstTouchedAt = findKeyLastUsedAt(keyId);
+        assertThat(firstTouchedAt).isNotBlank();
+
+        // Subsequent S2S reads and embed /profile reads within 60s do NOT update lastUsedAt
+        Thread.sleep(25);
+        mvc.perform(get("/api/v1/external/customers/deb-cust-1")
+                        .header("X-Customer-Api-Key", rawApiKey))
+                .andExpect(status().isOk());
+
+        JsonNode minted = mapper.readTree(mvc.perform(post("/api/v1/customers/keys/" + keyId + "/viewer-token")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"externalId\":\"deb-cust-1\",\"ttlSeconds\":300}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+
+        mvc.perform(get("/api/v1/embed/customers/" + pubKey + "/profile")
+                        .param("externalId", "deb-cust-1")
+                        .header("Origin", "https://debounce.partner.test")
+                        .header("X-Embed-Viewer-Token", minted.path("viewerToken").asText()))
+                .andExpect(status().isOk());
+
+        assertThat(findKeyLastUsedAt(keyId)).isEqualTo(firstTouchedAt);
+    }
+
+    private String findKeyLastUsedAt(String keyId) throws Exception {
+        JsonNode keys = mapper.readTree(mvc.perform(get("/api/v1/customers/keys")
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        for (JsonNode k : keys) {
+            if (keyId.equals(k.path("id").asText())) {
+                return k.path("lastUsedAt").asText(null);
+            }
+        }
+        return null;
     }
 
     private JsonNode createKey(String name, String allowedOrigins, boolean allowEmbedRead) throws Exception {
