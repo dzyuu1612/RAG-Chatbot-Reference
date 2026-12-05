@@ -1,6 +1,6 @@
 import type { StudioDialogNode, StudioDialogReply } from '../../api/blueAiApi';
 
-const legacyShortLocales: Record<string, readonly string[]> = {
+export const legacyShortLocales: Record<string, readonly string[]> = {
   'zh-TW': ['zh-HK'],
   'fr-FR': ['fr'],
   'es-ES': ['es', 'es-419', 'es-MX'],
@@ -9,9 +9,18 @@ const legacyShortLocales: Record<string, readonly string[]> = {
   'it-IT': ['it', 'it-CH'],
   'ru-RU': ['ru'],
   'th-TH': ['th'],
+  'hi-IN': ['hi'],
+  'lo-LA': ['lo'],
+  'km-KH': ['km'],
+  'ar-SA': ['ar', 'ar-AE', 'ar-EG', 'ar-QA', 'ar-KW', 'ar-MA', 'ar-BH', 'ar-OM', 'ar-JO', 'ar-LB', 'ar-IQ', 'ar-TN', 'ar-DZ', 'ar-001'],
   'ko-KR': ['ko'],
   'ja-JP': ['ja'],
 };
+
+export const hiddenDialogLocales = new Set<string>([
+  'vi',
+  ...Object.values(legacyShortLocales).flat(),
+]);
 
 export function dialogReply(node: StudioDialogNode, locale: string): StudioDialogReply {
   if (node.translations != null) {

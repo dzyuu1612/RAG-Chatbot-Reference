@@ -75,7 +75,7 @@ describe('Dialog translation language selection', () => {
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'], ['pt-PT', 'Tiếng Bồ Đào Nha'], ['de-DE', 'Tiếng Đức'], ['it-IT', 'Tiếng Ý'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'], ['pt-PT', 'Tiếng Bồ Đào Nha'], ['de-DE', 'Tiếng Đức'], ['it-IT', 'Tiếng Ý'], ['hi-IN', 'Tiếng Hindi'], ['lo-LA', 'Tiếng Lào'], ['km-KH', 'Tiếng Khmer'], ['ar-SA', 'Tiếng Ả Rập'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
@@ -141,7 +141,7 @@ describe('Dialog translation language selection', () => {
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'pt-PT', 'de-DE', 'it-IT']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'pt-PT', 'de-DE', 'it-IT', 'hi-IN', 'lo-LA', 'km-KH', 'ar-SA']);
     await selectLocale('ja-JP');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -217,7 +217,7 @@ describe('Dialog translation language selection', () => {
 
     await selectLocale('nl-NL');
     expect(host.textContent).toContain('tiếng Trung phồn thể');
-    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga, tiếng Thái, tiếng Bồ Đào Nha, tiếng Đức và tiếng Ý');
+    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga, tiếng Thái, tiếng Bồ Đào Nha, tiếng Đức, tiếng Ý, tiếng Hindi, tiếng Lào, tiếng Khmer và tiếng Ả Rập');
 
     await selectLocale('th-TH');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -491,5 +491,83 @@ describe('Dialog translation language selection', () => {
     });
     expect(current.translations?.['it-CH']).toBeUndefined();
     expect(current.translations?.en.responseText).toBe('Hello');
+  });
+
+  it.each([
+    ['hi-IN', 'hi', 'Tiếng Hindi', 'नमस्ते {{location}}', 'कौन सा डिवाइस?', 'स्वागत है {{location}}'],
+    ['lo-LA', 'lo', 'Tiếng Lào', 'ສະບາຍດີ {{location}}', 'ໃຊ້ອຸປະກອນໃດ?', 'ຍິນດີຕ້ອນຮັບສູ່ {{location}}'],
+    ['km-KH', 'km', 'Tiếng Khmer', 'សួស្តី {{location}}', 'តើប្រើឧបករណ៍ណា?', 'សូមស្វាគមន៍មកកាន់ {{location}}'],
+  ] as const)('shows one %s option, hides legacy %s, keeps LTR textareas, and migrates on edit', async (canonical, legacy, label, initialText, promptText, updatedText) => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        [legacy]: { responseText: initialText, missingEntityPrompt: promptText },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    const prefix = canonical.slice(0, 2);
+    expect(Array.from(select.options).filter(option => option.value === prefix || option.value === canonical)
+      .map(option => [option.value, option.textContent])).toEqual([[canonical, label]]);
+    await selectLocale(canonical);
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields).toHaveLength(3);
+    expect(fields.every(field => field.getAttribute('dir') === 'ltr')).toBe(true);
+    expect(fields[0].labels?.[0].textContent).toContain(label);
+    expect(fields[0].value).toBe(initialText);
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+    await editText(fields[0], updatedText);
+    expect(current.translations?.[canonical]).toEqual({
+      responseText: updatedText,
+      missingEntityPrompt: promptText,
+    });
+    expect(current.translations?.[legacy]).toBeUndefined();
+    expect(current.translations?.en.responseText).toBe('Hello');
+  });
+
+  it('shows one Arabic option, hides all 14 legacy aliases, sets explicit dir="rtl" on all 3 textareas, and migrates on edit', async () => {
+    const aliases = ['ar', 'ar-AE', 'ar-EG', 'ar-QA', 'ar-KW', 'ar-MA', 'ar-BH', 'ar-OM', 'ar-JO', 'ar-LB', 'ar-IQ', 'ar-TN', 'ar-DZ', 'ar-001'] as const;
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'fr-FR': { responseText: 'Bonjour' },
+        ...Object.fromEntries(aliases.map(alias => [alias, {
+          responseText: `{{selected_plan_name}} (${alias})`,
+          missingEntityPrompt: `{{location}}؟ (${alias})`,
+        }])),
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value === 'ar' || option.value.startsWith('ar-'))
+      .map(option => [option.value, option.textContent])).toEqual([['ar-SA', 'Tiếng Ả Rập']]);
+
+    await selectLocale('ar-SA');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields).toHaveLength(3);
+    expect(fields.map(field => field.labels?.[0].querySelector('span')?.textContent)).toEqual([
+      'Nội dung trả lời — Tiếng Ả Rập',
+      'Câu hỏi bổ sung — Tiếng Ả Rập',
+      'Lời đáp khi chưa rõ — Tiếng Ả Rập',
+    ]);
+    // Must stay explicit RTL even when template begins with LTR placeholder {{selected_plan_name}}.
+    expect(fields.every(field => field.getAttribute('dir') === 'rtl')).toBe(true);
+    expect(fields[0].value).toBe('{{selected_plan_name}} (ar)');
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+
+    await editText(fields[0], '{{selected_plan_name}} مناسب للسفر في {{location}}');
+    expect(current.translations?.['ar-SA']).toEqual({
+      responseText: '{{selected_plan_name}} مناسب للسفر في {{location}}',
+      missingEntityPrompt: '{{location}}؟ (ar)',
+    });
+    for (const alias of aliases) {
+      expect(current.translations?.[alias]).toBeUndefined();
+    }
+    expect(current.translations?.['fr-FR']).toEqual({ responseText: 'Bonjour' });
+
+    await selectLocale('en');
+    expect(Array.from(host.querySelectorAll('textarea')).every(field => field.getAttribute('dir') === 'ltr')).toBe(true);
   });
 });

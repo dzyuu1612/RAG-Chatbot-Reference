@@ -121,6 +121,23 @@ describe('Dialog language dictionaries', () => {
     ['it-IT', 'it', 'Ciao'],
     ['it-IT', 'it-CH', 'Salve'],
     ['th-TH', 'th', 'สวัสดี'],
+    ['hi-IN', 'hi', 'नमस्ते'],
+    ['lo-LA', 'lo', 'ສະບາຍດີ'],
+    ['km-KH', 'km', 'សួស្តី'],
+    ['ar-SA', 'ar', 'مرحباً'],
+    ['ar-SA', 'ar-AE', 'أهلاً'],
+    ['ar-SA', 'ar-EG', 'أهلاً بكم'],
+    ['ar-SA', 'ar-QA', 'مرحباً بكم'],
+    ['ar-SA', 'ar-KW', 'حياكم الله'],
+    ['ar-SA', 'ar-MA', 'مرحبا'],
+    ['ar-SA', 'ar-BH', 'أهلاً وسهلاً'],
+    ['ar-SA', 'ar-OM', 'مرحباً في'],
+    ['ar-SA', 'ar-JO', 'أهلاً في'],
+    ['ar-SA', 'ar-LB', 'أهلاً بكم في'],
+    ['ar-SA', 'ar-IQ', 'أهلاً وسهلاً بكم'],
+    ['ar-SA', 'ar-TN', 'مرحباً بـ'],
+    ['ar-SA', 'ar-DZ', 'مرحبا بكم في'],
+    ['ar-SA', 'ar-001', 'مرحباً للجميع'],
     ['ko-KR', 'ko', '안녕하세요'],
   ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
     const legacyOnly = { ...node, translations: { [legacy]: { responseText: text } } };
@@ -136,6 +153,10 @@ describe('Dialog language dictionaries', () => {
     ['es-ES', 'es'],
     ['ru-RU', 'ru'],
     ['th-TH', 'th'],
+    ['hi-IN', 'hi'],
+    ['lo-LA', 'lo'],
+    ['km-KH', 'km'],
+    ['ar-SA', 'ar'],
     ['ko-KR', 'ko'],
     ['ja-JP', 'ja'],
   ] as const)('removes legacy %s even when canonical %s already exists without touching other legacy keys', (canonical, legacy) => {
@@ -148,6 +169,10 @@ describe('Dialog language dictionaries', () => {
         es: { responseText: 'es-legacy' },
         ru: { responseText: 'ru-legacy' },
         th: { responseText: 'th-legacy' },
+        hi: { responseText: 'hi-legacy' },
+        lo: { responseText: 'lo-legacy' },
+        km: { responseText: 'km-legacy' },
+        ar: { responseText: 'ar-legacy' },
         ko: { responseText: 'ko-legacy' },
         ja: { responseText: 'ja-legacy' },
         [canonical]: { responseText: 'canonical-before', missingEntityPrompt: 'prompt' },
@@ -156,7 +181,7 @@ describe('Dialog language dictionaries', () => {
     const edit = patchDialogReply(original, canonical, { responseText: 'canonical-after' });
     expect(edit.translations?.[legacy]).toBeUndefined();
     expect(edit.translations?.[canonical]).toEqual({ responseText: 'canonical-after', missingEntityPrompt: 'prompt' });
-    for (const otherLegacy of ['zh-HK', 'fr', 'es', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
+    for (const otherLegacy of ['zh-HK', 'fr', 'es', 'ru', 'th', 'hi', 'lo', 'km', 'ar', 'ko', 'ja'].filter(key => key !== legacy)) {
       expect(edit.translations?.[otherLegacy]).toEqual({ responseText: `${otherLegacy}-legacy` });
     }
   });
@@ -435,6 +460,61 @@ describe('Dialog language dictionaries', () => {
     expect(canonicalEdit.translations).toEqual({
       'it-IT': { responseText: 'Aggiornato', missingEntityPrompt: 'Dispositivo?' },
       fr: { responseText: 'fr-legacy' },
+    });
+  });
+
+  it.each([
+    ['hi-IN', 'hi', 'नमस्ते {{location}}', 'कौन सा फ़ोन?'],
+    ['lo-LA', 'lo', 'ສະບາຍດີ {{location}}', 'ໃຊ້ໂທລະສັບລຸ້ນໃດ?'],
+    ['km-KH', 'km', 'សួស្តី {{location}}', 'តើលោកអ្នកប្រើទូរសព្ទម៉ូដែលណា?'],
+  ] as const)('migrates legacy %s (%s) on patch without dropping other locales', (canonical, legacy, initialText, promptText) => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        [legacy]: { responseText: initialText, missingEntityPrompt: promptText },
+        'fr-FR': { responseText: 'Bonjour' },
+      },
+    };
+    expect(dialogReply(original, canonical)).toEqual({ responseText: initialText, missingEntityPrompt: promptText });
+    const edit = patchDialogReply(original, canonical, { responseText: `${initialText}!` });
+    expect(edit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      [canonical]: { responseText: `${initialText}!`, missingEntityPrompt: promptText },
+      'fr-FR': { responseText: 'Bonjour' },
+    });
+  });
+
+  it('prefers ar-SA over all 14 legacy Arabic aliases on read and removes every Arabic alias on patch', () => {
+    const aliases = ['ar', 'ar-AE', 'ar-EG', 'ar-QA', 'ar-KW', 'ar-MA', 'ar-BH', 'ar-OM', 'ar-JO', 'ar-LB', 'ar-IQ', 'ar-TN', 'ar-DZ', 'ar-001'] as const;
+    const allLegacy = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        ...Object.fromEntries(aliases.map(alias => [alias, { responseText: `${alias}-text`, missingEntityPrompt: `${alias}-prompt` }])),
+        'fr-FR': { responseText: 'Bonjour' },
+      },
+    };
+    expect(dialogReply(allLegacy, 'ar-SA')).toEqual({ responseText: 'ar-text', missingEntityPrompt: 'ar-prompt' });
+    const edit = patchDialogReply(allLegacy, 'ar-SA', { responseText: 'مرحباً بكم في {{location}}' });
+    expect(edit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'ar-SA': { responseText: 'مرحباً بكم في {{location}}', missingEntityPrompt: 'ar-prompt' },
+      'fr-FR': { responseText: 'Bonjour' },
+    });
+
+    const regionalOnly = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'ar-001': { responseText: 'باقة {{location}}' },
+      },
+    };
+    expect(dialogReply(regionalOnly, 'ar-SA')).toEqual({ responseText: 'باقة {{location}}' });
+    const regionalEdit = patchDialogReply(regionalOnly, 'ar-SA', { missingEntityPrompt: 'كم يوماً؟' });
+    expect(regionalEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'ar-SA': { responseText: 'باقة {{location}}', missingEntityPrompt: 'كم يوماً؟' },
     });
   });
 });

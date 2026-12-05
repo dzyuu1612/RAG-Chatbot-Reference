@@ -216,6 +216,14 @@ describe('chat request errors', () => {
     ['ru-RU', 'WIDGET_RATE_LIMITED', 23, /через 23 сек\./],
     ['th-TH', 'RAG_RATE_LIMITED', 23, /23 วินาที/],
     ['th-TH', 'WIDGET_RATE_LIMITED', 23, /23 วินาที/],
+    ['hi-IN', 'RAG_RATE_LIMITED', 23, /23 सेकंड/],
+    ['hi-IN', 'WIDGET_RATE_LIMITED', 23, /23 सेकंड/],
+    ['lo-LA', 'RAG_RATE_LIMITED', 23, /23 ວິນາທີ/],
+    ['lo-LA', 'WIDGET_RATE_LIMITED', 23, /23 ວິນາທີ/],
+    ['km-KH', 'RAG_RATE_LIMITED', 23, /23 វិនាទី/],
+    ['km-KH', 'WIDGET_RATE_LIMITED', 23, /23 វិនាទី/],
+    ['ar-SA', 'RAG_RATE_LIMITED', 23, /23 ثانية/],
+    ['ar-SA', 'WIDGET_RATE_LIMITED', 23, /23 ثانية/],
     ['vi', 'RAG_RATE_LIMITED', 23, /23 giây/],
     ['en', 'RAG_RATE_LIMITED', 23, /23 giây/],
     ['zh-CN', 'RAG_RATE_LIMITED', 23, /23 giây/],
@@ -248,6 +256,100 @@ describe('chat request errors', () => {
     expect(chatErrorToMessage(new TypeError(upstream)).error?.category).toBe('network');
     expect(chatErrorToMessage(upstream).error?.category).toBe('service');
     expect(chatErrorToMessage(new BlueAiApiError(upstream, 500, upstream)).error?.code).toBeUndefined();
+  });
+
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /हिंदी/],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /आपका संदेश बहुत लंबा/],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /संदेशों की सीमा/],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /AI उपयोग सीमा/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 1, /1 सेकंड/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 सेकंड/],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /थोड़ा इंतज़ार/],
+    ['API_UNREACHABLE', 0, 'network', undefined, /इंटरनेट कनेक्शन/],
+    ['UNAUTHORIZED', 401, 'access', undefined, /आपका सत्र समाप्त/],
+    ['FORBIDDEN', 403, 'access', undefined, /दूसरी बातचीत/],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /दूसरी बातचीत/],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /अस्थायी रूप से उपलब्ध नहीं/],
+  ] as const)('localizes Hindi %s (%i) politely with आप without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'hi-IN'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toMatch(/तुम|तू/);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /ພາສາລາວ/],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /ຍາວເກີນໄປ/],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /ຂີດຈຳກັດຂໍ້ຄວາມ/],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /ໂຄວຕາ AI/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 1, /1 ວິນາທີ/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 ວິນາທີ/],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /ກະລຸນາລໍຖ້າ/],
+    ['API_UNREACHABLE', 0, 'network', undefined, /ອິນເຕີເນັດຂອງທ່ານ/],
+    ['UNAUTHORIZED', 401, 'access', undefined, /ເຊສຊັນຂອງທ່ານໝົດອາຍຸ/],
+    ['FORBIDDEN', 403, 'access', undefined, /ການສົນທະນາອື່ນ/],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /ການສົນທະນາອື່ນ/],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /ບໍລິການຂັດຂ້ອງຊົ່ວຄາວ/],
+  ] as const)('localizes Lao %s (%i) with ZERO Thai chars and without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'lo-LA'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toMatch(/[\u0E00-\u0E7F]/);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /ភាសាខ្មែរ/],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /លោកអ្នកវែងពេក/],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /ដែនកំណត់សារ/],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /កូតាប្រើប្រាស់ AI/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 1, /1 វិនាទី/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 វិនាទី/],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /សូមរង់ចាំ/],
+    ['API_UNREACHABLE', 0, 'network', undefined, /អ៊ីនធឺណិតរបស់លោកអ្នក/],
+    ['UNAUTHORIZED', 401, 'access', undefined, /សម័យប្រើប្រាស់/],
+    ['FORBIDDEN', 403, 'access', undefined, /ការសន្ទនាផ្សេង/],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /ការសន្ទនាផ្សេង/],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /បណ្តោះអាសន្ន/],
+  ] as const)('localizes Khmer %s (%i) politely with សូម/លោកអ្នក without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'km-KH'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
+  it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /العربية/],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /طويلة جداً/],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /الحد الأقصى للرسائل/],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /حصة استخدام/],
+    ['RAG_RATE_LIMITED', 429, 'quota', 1, /بعد ثانية واحدة\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 2, /بعد ثانيتين\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 5, /بعد 5 ثوانٍ\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 10, /بعد 10 ثوانٍ\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 11, /بعد 11 ثانية\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /بعد 17 ثانية\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /الانتظار قليلاً/],
+    ['API_UNREACHABLE', 0, 'network', undefined, /اتصال الإنترنت/],
+    ['UNAUTHORIZED', 401, 'access', undefined, /صلاحية جلستك/],
+    ['FORBIDDEN', 403, 'access', undefined, /محادثة أخرى/],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /محادثة أخرى/],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /غير متوفرة مؤقتاً/],
+  ] as const)('localizes Arabic %s (%i) in MSA with 1/2/3-10/11+ plurals without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'ar-SA'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
   });
 });
 
