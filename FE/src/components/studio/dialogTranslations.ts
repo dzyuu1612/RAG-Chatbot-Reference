@@ -1,19 +1,22 @@
 import type { StudioDialogNode, StudioDialogReply } from '../../api/blueAiApi';
 
-const legacyShortLocales: Record<string, string> = {
-  'zh-TW': 'zh-HK',
-  'fr-FR': 'fr',
-  'es-ES': 'es',
-  'ru-RU': 'ru',
-  'th-TH': 'th',
-  'ko-KR': 'ko',
-  'ja-JP': 'ja',
+const legacyShortLocales: Record<string, readonly string[]> = {
+  'zh-TW': ['zh-HK'],
+  'fr-FR': ['fr'],
+  'es-ES': ['es'],
+  'pt-PT': ['pt', 'pt-BR'],
+  'ru-RU': ['ru'],
+  'th-TH': ['th'],
+  'ko-KR': ['ko'],
+  'ja-JP': ['ja'],
 };
 
 export function dialogReply(node: StudioDialogNode, locale: string): StudioDialogReply {
   if (node.translations != null) {
-    const legacy = legacyShortLocales[locale];
-    return node.translations[locale] ?? (legacy ? node.translations[legacy] : undefined) ?? {};
+    const canonical = node.translations[locale];
+    if (canonical != null) return canonical;
+    const legacy = legacyShortLocales[locale]?.find(key => node.translations?.[key] != null);
+    return (legacy ? node.translations[legacy] : undefined) ?? {};
   }
   return locale === 'en' ? {
     responseText: node.englishResponseText,
@@ -25,8 +28,9 @@ export function dialogReply(node: StudioDialogNode, locale: string): StudioDialo
 export function patchDialogReply(node: StudioDialogNode, locale: string, patch: StudioDialogReply): Partial<StudioDialogNode> {
   const translations: Record<string, StudioDialogReply> = node.translations == null ? { en: dialogReply(node, 'en') } : { ...node.translations };
   const reply = { ...dialogReply(node, locale), ...patch };
-  const legacy = legacyShortLocales[locale];
-  if (legacy) delete translations[legacy];
+  for (const legacy of legacyShortLocales[locale] ?? []) {
+    delete translations[legacy];
+  }
   translations[locale] = reply;
   return {
     translations,

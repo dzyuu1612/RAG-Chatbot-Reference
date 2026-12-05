@@ -84,6 +84,22 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? 'Tu sesión ha expirado. Vuelve a iniciar sesión para continuar.'
       : 'No se puede acceder a esta conversación. Abre otra conversación o contacta con soporte.',
     service: 'El servicio no está disponible temporalmente. Inténtalo de nuevo más tarde o contacta con soporte.',
+  } : details?.contentLanguage === 'pt-PT' ? {
+    language: 'Não foi possível responder em português neste momento. Tente novamente ou contacte o suporte.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'A sua mensagem é demasiado longa. Encurte-a ou inicie uma nova conversa.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Esta conversa atingiu o limite de mensagens. Inicie uma nova conversa para continuar.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'A quota de utilização de IA foi esgotada. Aguarde pela reposição da quota e tente novamente.'
+      : seconds
+      ? `Limite de envios atingido. Tente novamente dentro de ${seconds} segundo${seconds > 1 ? 's' : ''}.`
+      : 'Limite de envios atingido. Aguarde um momento e tente novamente.',
+    network: 'Não foi possível ligar ao serviço. Verifique a sua ligação à internet e tente novamente.',
+    access: status === 401
+      ? 'A sua sessão expirou. Inicie sessão novamente para continuar.'
+      : 'Não é possível aceder a esta conversa. Abra outra conversa ou contacte o suporte.',
+    service: 'O serviço está temporariamente indisponível. Tente novamente mais tarde ou contacte o suporte.',
   } : details?.contentLanguage === 'fr-FR' ? {
     language: 'Impossible de répondre en français pour le moment. Veuillez réessayer ou contacter le support.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
