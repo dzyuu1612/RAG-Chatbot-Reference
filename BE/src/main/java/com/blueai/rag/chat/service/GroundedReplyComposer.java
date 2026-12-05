@@ -44,8 +44,8 @@ public class GroundedReplyComposer {
                     + "|[a-zA-Z][\\w-]*(?:\\.[\\w-]+)+"
                     + "|(?<!" + LATIN_WORD_PART + ")[A-Z0-9]+(?:[-_][A-Z0-9]+)+(?!" + LATIN_WORD_PART + ")"
                     + "|(?<!" + LATIN_WORD_PART + ")[a-zA-Z]+\\d+[a-zA-Z0-9_-]*(?!" + LATIN_WORD_PART + ")"
-                    + "|(?<!" + LATIN_WORD_PART + ")(?:USD|EUR|VND|JPY|CNY|GBP|KRW|AUD|SGD|CAD|THB|RUB|TWD|HKD|MXN|APN|ICCID|EID|IMEI|QR|eSIM|SIM)(?!" + LATIN_WORD_PART + ")"
-                    + "|[$€£¥₩₫₽฿]|\\d+(?:[.,:/-]\\d+)*(?:[ \\t]*(?:GB|MB|TB|Mbps|kbps)(?!" + LATIN_WORD_PART + "))?");
+                    + "|(?<!" + LATIN_WORD_PART + ")(?:USD|EUR|VND|JPY|CNY|GBP|KRW|AUD|SGD|CAD|THB|RUB|TWD|HKD|MXN|BRL|APN|ICCID|EID|IMEI|QR|eSIM|SIM)(?!" + LATIN_WORD_PART + ")"
+                    + "|R\\$|[$€£¥₩₫₽฿]|\\d+(?:[.,:/-]\\d+)*(?:[ \\t]*(?:GB|MB|TB|Mbps|kbps)(?!" + LATIN_WORD_PART + "))?");
     private final RagCompletionClient completion;
     private final ObjectMapper mapper;
 
@@ -190,6 +190,7 @@ public class GroundedReplyComposer {
             case "ru-RU" -> "Сейчас не удалось подготовить надёжный ответ. Попробуйте позже или обратитесь в службу поддержки.";
             case "fr-FR" -> "Désolé, je ne peux pas fournir une réponse fiable pour le moment. Réessayez plus tard ou contactez le service client.";
             case "es-ES" -> "Lo siento, no puedo ofrecer una respuesta fiable en este momento. Inténtalo de nuevo más tarde o contacta con el servicio de atención al cliente.";
+            case "pt-PT" -> "Lamento, mas não me é possível fornecer uma resposta fiável neste momento. Tente novamente mais tarde ou contacte o apoio ao cliente.";
             case "ja-JP" -> "現在、信頼できる回答を作成できません。しばらくしてから再度お試しいただくか、カスタマーサポートにお問い合わせください。";
             case "ko-KR" -> "현재 신뢰할 수 있는 답변을 준비하지 못했습니다. 잠시 후 다시 시도하거나 고객센터에 문의해 주세요.";
             case "zh-TW" -> "暫時無法可靠地產生此回覆，請稍後再試或聯繫人工客服。";
@@ -205,6 +206,7 @@ public class GroundedReplyComposer {
             case "ru-RU" -> "У меня недостаточно подтверждённых сведений для точного ответа. Уточните, пожалуйста, ваш вопрос.";
             case "fr-FR" -> "Je ne dispose pas d’informations vérifiées suffisantes pour répondre avec certitude. Pouvez-vous préciser votre demande ?";
             case "es-ES" -> "No dispongo de suficiente información verificada para responder con seguridad. ¿Podrías darme más detalles sobre tu consulta?";
+            case "pt-PT" -> "Não disponho de informação verificada suficiente para responder com segurança. Pode indicar mais detalhes sobre o seu pedido?";
             case "ja-JP" -> "現在確認できる情報だけでは、正確にお答えできません。ご希望や状況をもう少し詳しく教えてください。";
             case "ko-KR" -> "현재 확인된 정보만으로는 정확히 답변하기 어렵습니다. 필요한 내용을 조금 더 자세히 알려 주세요.";
             case "zh-TW" -> "知識庫中暫時沒有足夠的可靠資訊來準確回答，請提供更多詳細資訊。";
@@ -220,6 +222,7 @@ public class GroundedReplyComposer {
             case "ru-RU" -> "Укажите модель устройства и версию операционной системы, чтобы я мог подсказать нужную настройку.";
             case "fr-FR" -> "Pour vous indiquer le bon réglage, précisez le modèle de votre appareil et sa version du système.";
             case "es-ES" -> "Indica el modelo de tu teléfono y la versión del sistema operativo para confirmar el ajuste correcto. Te recomendamos también verificar la configuración de conexión con atención al cliente.";
+            case "pt-PT" -> "Indique o modelo do seu telemóvel e a versão do sistema operativo para confirmar a definição correta. Recomendamos também verificar as definições de ligação com o apoio ao cliente.";
             case "ja-JP" -> "正しい設定項目を確認するため、お使いの端末の機種とOSのバージョンを教えてください。接続設定についてはカスタマーサポートにもご確認ください。";
             case "ko-KR" -> "정확한 설정 항목을 확인하려면 휴대전화 모델과 운영체제 버전을 알려 주세요. 연결 설정은 고객센터에도 확인해 주세요.";
             case "zh-TW" -> "為核實正確的設定選項，請提供手機型號與作業系統版本。連線設定也請向客服確認。";

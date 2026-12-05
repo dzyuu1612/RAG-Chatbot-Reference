@@ -79,7 +79,7 @@ public class DialogRuntimeService {
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
         if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer",
-                "cancelar", "reiniciar", "empezar de nuevo",
+                "cancelar", "reiniciar", "empezar de nuevo", "comecar de novo", "recomecar",
                 "取消", "重新开始", "重新開始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から",
                 "отмена", "отменить", "отмени", "отмените", "начать заново", "сначала", "сброс", "сбросить",
                 "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่").contains(normalizedMessage)) {
@@ -110,6 +110,7 @@ public class DialogRuntimeService {
         }
         boolean confirmed = suggested != null && Set.of("dung", "dung roi", "xac nhan", "dong y", "yes", "ok", "chinh xac", "oui", "d accord",
                 "si", "correcto", "confirmar", "de acuerdo", "vale", "exacto",
+                "sim", "correto", "certo", "concordo", "de acordo", "exato", "combinado",
                 "是", "对", "對", "确认", "正确", "正確", "同意", "네", "예", "맞아요", "확인", "동의합니다",
                 "はい", "確認", "同意します", "そうです", "okです", "了解", "了解です",
                 "да", "подтверждаю", "подтвердить", "верно", "правильно", "согласен", "согласна", "ок",
@@ -117,6 +118,7 @@ public class DialogRuntimeService {
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
         if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "non",
                 "no es correcto", "incorrecto", "no estoy de acuerdo",
+                "nao", "incorreto", "nao esta correto", "nao concordo", "errado",
                 "不是", "不对", "不對", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다",
                 "いいえ", "違います", "同意しません",
                 "нет", "неверно", "неправильно", "не так", "не согласен", "не согласна",

@@ -78,6 +78,14 @@ class CheckoutQuoteTextTest {
                 .contains("El paquete MX-450 cuesta 450 MXN.");
         assertThat(CheckoutQuoteText.verified("El plan US-7D cuesta 19.95 dólares.", usdFact, "19.95 USD"))
                 .contains("El plan US-7D cuesta 19.95 USD.");
+
+        var brlFact = fact("BR-100", "100", "BRL");
+        assertThat(CheckoutQuoteText.verified("O pacote BR-100 custa R$ 100.", brlFact, "100 BRL"))
+                .contains("O pacote BR-100 custa 100 BRL.");
+        assertThat(CheckoutQuoteText.verified("O pacote BR-100 custa 100 reais.", brlFact, "100 BRL"))
+                .contains("O pacote BR-100 custa 100 BRL.");
+        assertThat(CheckoutQuoteText.verified("Total: 100 BRL", brlFact, "100 BRL"))
+                .contains("Total: 100 BRL");
     }
 
     @Test
@@ -89,6 +97,8 @@ class CheckoutQuoteTextTest {
         assertThat(CheckoutQuoteText.verified("Total: 12,50 RUB", eurFact, "12.5 EUR")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: NT$150", fact("HK-150", "150", "HKD"), "150 HKD")).isEmpty();
         assertThat(CheckoutQuoteText.verified("Total: HK$1,200", fact("TW-1200", "1200", "TWD"), "1,200 TWD")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: R$ 100", eurFact, "12.5 EUR")).isEmpty();
+        assertThat(CheckoutQuoteText.verified("Total: 50 reais", fact("BR-100", "100", "BRL"), "100 BRL")).isEmpty();
     }
 
     @Test

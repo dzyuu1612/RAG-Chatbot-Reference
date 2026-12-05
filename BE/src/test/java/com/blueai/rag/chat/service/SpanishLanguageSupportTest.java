@@ -402,6 +402,26 @@ class SpanishLanguageSupportTest {
         assertThat(ReplyLanguagePolicy.detect("Je voudrais une connexion mobile économique pour Tokyo")).isEqualTo("fr-FR");
     }
 
+    @Test
+    void spanishAndPortugueseShortTokensAndDistinctCuesStayIsolated() {
+        String ptFlag = "blueai.chat.portuguese-enabled";
+        String prevPt = System.getProperty(ptFlag);
+        System.setProperty(ptFlag, "true");
+        try {
+            assertThat(SpanishLanguage.countDistinctCues(java.util.Set.of("dias", "para", "viajar", "comprar", "funciona"))).isZero();
+            assertThat(OutputLanguageAssessment.assess("Por favor, abre Ajustes.", es(), List.of()))
+                    .isEqualTo(OutputLanguageAssessment.Result.MATCH);
+            assertThat(OutputLanguageAssessment.assess("Por favor, abra as Definições.", new ReplyLanguagePolicy.State("pt-PT", false), List.of()))
+                    .isEqualTo(OutputLanguageAssessment.Result.MATCH);
+            assertThat(ReplyLanguagePolicy.detect("Quero comprar um plano barato para viajar")).isEqualTo("pt-PT");
+            assertThat(ReplyLanguagePolicy.detect("Quiero comprar una tarifa barata para viajar")).isEqualTo("es-ES");
+            assertThat(ReplyLanguagePolicy.resolve("Responde en portugués", new ReplyLanguagePolicy.State("es-ES", true), List.of()).code())
+                    .isEqualTo("pt-PT");
+        } finally {
+            if (prevPt == null) System.clearProperty(ptFlag); else System.setProperty(ptFlag, prevPt);
+        }
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = SpanishLanguageSupportTest.class.getResourceAsStream(path)) {

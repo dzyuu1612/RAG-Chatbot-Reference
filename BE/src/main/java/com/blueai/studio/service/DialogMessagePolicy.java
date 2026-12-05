@@ -8,15 +8,18 @@ final class DialogMessagePolicy {
             "(?:(?:xin )?chao(?: ban|anh|chi|em|moi nguoi)?|hello|hi|hey|good morning|good afternoon|good evening)"
                     + "(?: a|nhe|nha)?|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕하세요|안녕|안녕하십니까|こんにちは|おはようございます|こんばんは|bonjour|bonsoir|salut"
                     + "|привет|здравствуйте|добрый день|добрый вечер|доброе утро|สวัสดี(?:\\s*(?:ครับ|ค่ะ|คะ|จ้า|จ๊ะ))?"
-                    + "|hola|buenos dias|buenas tardes|buenas noches|que tal|buenas");
+                    + "|hola|buenos dias|buenas tardes|buenas noches|que tal|buenas"
+                    + "|ola|oi|bom dia|boa tarde|boa noite|tudo bem");
     private static final Pattern QUESTION_CUE = Pattern.compile(
             "(?:^| )(?:gi|nao|tai sao|vi sao|bao nhieu|ra sao|the nao|khi nao)(?: |$)"
                     + "|(?:^| )co .+ khong(?: |$)|(?:^| )duoc khong(?: |$)"
                     + "|(?:^| )(?:how|what|why|where|when|which|can|could|does|is|are|should|comment|pourquoi|combien|quel|quelle|quels|quelles"
-                    + "|como|que|por que|donde|cuando|cuanto|cual|cuales|puedo|puede|puedes)(?: |$)");
+                    + "|como|que|por que|donde|cuando|cuanto|cual|cuales|puedo|puede|puedes"
+                    + "|porque|onde|quando|quanto|quantos|quantas|qual|quais|posso|podemos|pode)(?: |$)");
     private static final Pattern REQUEST_CUE = Pattern.compile(
             "(?:^| )(?:toi can|toi muon|cho toi|giup toi|minh can|minh muon|i need|i want|help me|please help|i can t|i cannot|not working"
-                    + "|necesito|quiero|ayuda|no funciona|sin senal|sin internet|sin red)(?: |$)");
+                    + "|necesito|quiero|ayuda|no funciona|sin senal|sin internet|sin red"
+                    + "|preciso|quero|nao funciona|sem sinal|sem internet|sem rede|nao tenho)(?: |$)");
 
     private DialogMessagePolicy() { }
 
@@ -27,6 +30,7 @@ final class DialogMessagePolicy {
     static boolean isIndependentRequest(String message, String normalized, boolean hasRecognizedEntity) {
         if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)
                 || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(message)) return false;
