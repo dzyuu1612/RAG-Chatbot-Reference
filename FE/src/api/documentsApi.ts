@@ -11,6 +11,10 @@ export function createDocumentsApi(client: BlueAiHttpClient) {
       return client.authorizedRequest<void>(`/api/v1/documents/${encodeURIComponent(documentId)}`, { method: 'DELETE' });
     },
 
+    async retryDocument(documentId: string): Promise<DocumentResponse> {
+      return client.authorizedRequest<DocumentResponse>(`/api/v1/documents/${encodeURIComponent(documentId)}/retry`, { method: 'POST' });
+    },
+
     async uploadDocument(file: File): Promise<DocumentResponse> {
       // UX guard only: Java still validates the actual streamed bytes and format.
       if (file.size === 0) {

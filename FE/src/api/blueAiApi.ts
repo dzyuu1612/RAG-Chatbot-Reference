@@ -113,6 +113,7 @@ export class BlueAiApi {
 
   listDocuments(): Promise<DocumentResponse[]> { return this.documents.listDocuments(); }
   deleteDocument(documentId: string): Promise<void> { return this.documents.deleteDocument(documentId); }
+  retryDocument(documentId: string): Promise<DocumentResponse> { return this.documents.retryDocument(documentId); }
   uploadDocument(file: File): Promise<DocumentResponse> { return this.documents.uploadDocument(file); }
 
   getSystemMetrics(): Promise<SystemMetricsResponse> { return this.admin.getSystemMetrics(); }
