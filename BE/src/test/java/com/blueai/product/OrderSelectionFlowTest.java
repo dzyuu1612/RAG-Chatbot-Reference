@@ -1121,4 +1121,43 @@ class OrderSelectionFlowTest {
         assertThat(ProductSelection.displayedSkus("Tarife aus dem synchronisierten Katalog (1 Optionen):\n- JP-CHEAP — JP")).isEmpty();
         assertThat(ProductSelection.displayedSkus("Sie haben folgenden eSIM-Tarif aus dem synchronisierten Katalog ausgewählt:\n- JP-MID — JP")).isEmpty();
     }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void italianMultiTurnFlowPriceChoiceAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.italian-enabled", () -> {
+            var it = new ReplyLanguagePolicy.State("it-IT", true);
+            plans.add(fact("JP-EUR-12", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "12.50", "EUR", "SANDBOX"));
+            plans.add(fact("CH-CHF-18", Set.of("CH"), 7, BigDecimal.valueOf(5120), false, "18", "CHF", "SANDBOX"));
+
+            var open = advisor.grounding("Risponda in italiano, mi serve una eSIM per il Giappone", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+            assertThat(open.deterministicReply(it)).get().asString().contains("quanti giorni");
+
+            var list = advisor.grounding("sette giorni, budget meno di 1.500 €", List.of(), true, open.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-EUR-12");
+            String listReply = list.deterministicReply(it).orElseThrow();
+            assertThat(listReply).contains("Piani dal catalogo sincronizzato", "12,5 EUR", "SANDBOX");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-EUR-12");
+
+            var chosen = advisor.grounding("Scelgo la prima opzione", List.of(), true, list.continuation());
+            assertThat(chosen.isOrderSelection()).isTrue();
+            assertThat(chosen.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-EUR-12");
+            String orderReply = chosen.orderSelectionFallbackReply(it).orElseThrow();
+            assertThat(orderReply).contains("Ha selezionato il seguente piano eSIM dal catalogo sincronizzato:",
+                    "Il codice SKU del pacchetto selezionato è JP-EUR-12");
+            assertThat(ProductSelection.displayedSkus(orderReply)).containsExactly("JP-EUR-12");
+
+            var chfOffers = advisor.grounding("Mi serve una eSIM per la Svizzera 7 giorni, budget 18 CHF", List.of(), true, null);
+            assertThat(chfOffers.facts()).extracting(ProductFacts::sku).containsExactly("CH-CHF-18");
+
+            var pricePicked = advisor.grounding("Prendo il piano da 18 franchi", List.of(), true, chfOffers.continuation());
+            assertThat(pricePicked.isOrderSelection()).isTrue();
+            assertThat(pricePicked.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("CH-CHF-18");
+        });
+        assertThat(ProductSelection.displayedSkus("Piani dal catalogo sincronizzato (1 opzioni):\n- JP-CHEAP — JP")).isEmpty();
+        assertThat(ProductSelection.displayedSkus("Ha selezionato il seguente piano eSIM dal catalogo sincronizzato:\n- JP-MID — JP")).isEmpty();
+    }
 }
