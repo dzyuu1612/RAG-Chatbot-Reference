@@ -347,7 +347,7 @@ public final class ReplyLanguagePolicy {
         // Preserve well-tested VI/EN cues above; the shared statistical detector
         // covers new vocabulary without growing a separate word list per locale.
         if (tokens.size() < 3 || sample.matches("(?i).*\\b(?:iphone|samsung|pixel|esim)\\b.*") && tokens.size() < 4) return null;
-        return LocalLanguageDetector.detectLatin(sample);
+        return LocalLanguageDetector.detectLatinForInput(sample);
     }
 
     public static String instruction(State state) {

@@ -33,6 +33,20 @@ final class LocalLanguageDetector {
         };
     }
 
+    static String detectLatinForInput(String text) {
+        String strict = detectLatin(text);
+        if (strict != null) return strict;
+        if (text == null || text.isBlank()) return null;
+        String sample = text.length() > 1000 ? text.substring(0, 1000) : text;
+        if (LatinHolder.DETECTOR.detectLanguageOf(sample) != Language.UNKNOWN) return null;
+        var confidences = LatinHolder.DETECTOR.computeLanguageConfidenceValues(sample);
+        boolean coreLatinInTopTwo = confidences.entrySet().stream()
+                .sorted(java.util.Map.Entry.<Language, Double>comparingByValue().reversed())
+                .limit(2)
+                .anyMatch(e -> e.getKey() == Language.ENGLISH || e.getKey() == Language.VIETNAMESE);
+        return coreLatinInTopTwo ? detect(sample) : null;
+    }
+
     static boolean isFrench(String text) {
         return ReplyLanguages.frenchEnabled() && "fr-FR".equals(detectLatin(text));
     }

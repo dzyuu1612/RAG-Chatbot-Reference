@@ -384,6 +384,24 @@ class SpanishLanguageSupportTest {
         }
     }
 
+    @Test
+    void latinHolderPreservesEnglishDetectionForCognateInputs() {
+        List<String> englishCognates = List.of(
+                "QA connection isolation",
+                "What mobile connectivity works best in Tokyo?",
+                "Sign me up for the budget Tokyo connectivity option");
+        System.clearProperty("blueai.chat.spanish-enabled");
+        for (String text : englishCognates) {
+            assertThat(ReplyLanguagePolicy.detect(text)).as("es disabled: %s", text).isEqualTo("en");
+        }
+        System.setProperty("blueai.chat.spanish-enabled", "true");
+        for (String text : englishCognates) {
+            assertThat(ReplyLanguagePolicy.detect(text)).as("es enabled: %s", text).isEqualTo("en");
+        }
+        assertThat(ReplyLanguagePolicy.detect("Necesito conectividad móvil económica para Tokio")).isEqualTo("es-ES");
+        assertThat(ReplyLanguagePolicy.detect("Je voudrais une connexion mobile économique pour Tokyo")).isEqualTo("fr-FR");
+    }
+
     private static Properties loadProps(String path) throws Exception {
         var props = new Properties();
         try (InputStream stream = SpanishLanguageSupportTest.class.getResourceAsStream(path)) {
