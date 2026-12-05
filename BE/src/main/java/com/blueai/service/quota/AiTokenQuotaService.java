@@ -24,11 +24,19 @@ import com.blueai.repository.quota.AiUsageDataAccess;
 public class AiTokenQuotaService {
     public static final Duration FIVE_HOURS = Duration.ofHours(5);
     public static final Duration SEVEN_DAYS = Duration.ofDays(7);
+    public static final String PUBLIC_WIDGET_MODEL_PREFIX = "PUBLIC_WIDGET:";
     private final JdbcTemplate jdbc;
     private final AiQuotaProperties properties;
     private final TransactionTemplate transaction;
     private final TransactionTemplate readTransaction;
     private final Clock clock;
+
+    public static String widgetAccountKey(String ownerId, String botId) {
+        String scopeId = (botId != null && !botId.isBlank())
+                ? botId.trim()
+                : (ownerId == null ? "" : ownerId.trim());
+        return UUID.nameUUIDFromBytes(("public-widget-quota:" + scopeId).getBytes(StandardCharsets.UTF_8)).toString();
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public AiTokenQuotaService(AiUsageDataAccess dataAccess, AiQuotaProperties properties) {
@@ -57,18 +65,26 @@ public class AiTokenQuotaService {
     public Reservation reserve(String kind, long inputBound, int outputBound) {
         if (!enabled()) return null;
         if (inputBound < 0 || outputBound < 0) throw new IllegalArgumentException("Negative token reservation");
-        String actor = AiUsageActor.current();
-        String model = "EMBEDDING".equals(kind) ? embeddingModel() : properties.getChatModel();
+        boolean widgetPlane = AiUsageActor.isPublicWidget() || (kind != null && kind.startsWith("WIDGET_"));
+        boolean embedding = "EMBEDDING".equals(kind) || "WIDGET_EMBEDDING".equals(kind);
+        String storedKind = widgetPlane ? (embedding ? "WIDGET_EMBEDDING" : "WIDGET_COMPLETION") : kind;
+        String rawActor = AiUsageActor.current();
+        String accountKey = rawActor == null ? null
+                : (widgetPlane ? widgetAccountKey(rawActor, AiUsageActor.widgetBotId()) : rawActor);
+        String model = embedding ? embeddingModel() : properties.getChatModel();
+        String projectWindowModel = widgetPlane ? PUBLIC_WIDGET_MODEL_PREFIX + model : model;
+        long fiveLimit = widgetPlane ? properties.getWidgetFiveHourTokens() : properties.getFiveHourTokens();
+        long weekLimit = widgetPlane ? properties.getWidgetWeeklyTokens() : properties.getWeeklyTokens();
         long cap = Math.addExact(inputBound, outputBound);
         return transaction.execute(ignored -> {
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-            Account account = actor == null ? null : lockAccount(actor, now);
+            Account account = accountKey == null ? null : lockAccount(accountKey, now);
             if (account != null) {
-                if (cap > properties.getFiveHourTokens() || cap > properties.getWeeklyTokens())
+                if (cap > fiveLimit || cap > weekLimit)
                     throw new ApiException(HttpStatus.PAYLOAD_TOO_LARGE, "AI_REQUEST_TOO_LARGE",
                             "Ngữ cảnh câu hỏi vượt mức dành cho một yêu cầu. Hãy rút ngắn hoặc tạo hội thoại mới.");
-                boolean fiveBlocked = account.fiveUsed + account.fiveReserved + cap > properties.getFiveHourTokens();
-                boolean weekBlocked = account.weekUsed + account.weekReserved + cap > properties.getWeeklyTokens();
+                boolean fiveBlocked = account.fiveUsed + account.fiveReserved + cap > fiveLimit;
+                boolean weekBlocked = account.weekUsed + account.weekReserved + cap > weekLimit;
                 if (fiveBlocked || weekBlocked) {
                     Instant reset = fiveBlocked ? account.fiveStart.plus(FIVE_HOURS) : now;
                     if (weekBlocked && account.weekStart.plus(SEVEN_DAYS).isAfter(reset)) reset = account.weekStart.plus(SEVEN_DAYS);
@@ -80,26 +96,31 @@ public class AiTokenQuotaService {
             // Google's daily request counter resets at midnight Pacific, including daylight saving changes.
             Instant day = now.atZone(ZoneId.of("America/Los_Angeles")).toLocalDate()
                     .atStartOfDay(ZoneId.of("America/Los_Angeles")).toInstant();
-            boolean embedding = "EMBEDDING".equals(kind);
-            long rpm = embedding ? properties.getEmbeddingRpm() : properties.getChatRpm();
-            long tpm = embedding ? properties.getEmbeddingTpm() : properties.getChatTpm();
-            long rpd = embedding ? properties.getEmbeddingRpd() : properties.getChatRpd();
-            reserveProject(model, "DAY", day, rpd, Long.MAX_VALUE, inputBound,
+            long rpm = widgetPlane
+                    ? (embedding ? properties.getWidgetEmbeddingRpm() : properties.getWidgetChatRpm())
+                    : (embedding ? properties.getEmbeddingRpm() : properties.getChatRpm());
+            long tpm = widgetPlane
+                    ? (embedding ? properties.getWidgetEmbeddingTpm() : properties.getWidgetChatTpm())
+                    : (embedding ? properties.getEmbeddingTpm() : properties.getChatTpm());
+            long rpd = widgetPlane
+                    ? (embedding ? properties.getWidgetEmbeddingRpd() : properties.getWidgetChatRpd())
+                    : (embedding ? properties.getEmbeddingRpd() : properties.getChatRpd());
+            reserveProject(projectWindowModel, "DAY", day, rpd, Long.MAX_VALUE, inputBound,
                     day.atZone(ZoneId.of("America/Los_Angeles")).plusDays(1).toInstant(), now);
-            reserveProject(model, "MINUTE", minute, rpm, tpm, inputBound, minute.plusSeconds(60), now);
+            reserveProject(projectWindowModel, "MINUTE", minute, rpm, tpm, inputBound, minute.plusSeconds(60), now);
             if (account != null && (account.fiveStart == null || account.weekStart == null)) {
                 Instant five = account.fiveStart == null ? now : account.fiveStart;
                 Instant week = account.weekStart == null ? now : account.weekStart;
-                jdbc.update("UPDATE ai_quota_accounts SET five_start=?,week_start=? WHERE user_id=?", ts(five), ts(week), actor);
+                jdbc.update("UPDATE ai_quota_accounts SET five_start=?,week_start=? WHERE user_id=?", ts(five), ts(week), accountKey);
                 account = new Account(five, week, account.fiveUsed, account.weekUsed, account.fiveReserved, account.weekReserved, account.fiveUncertain, account.weekUncertain);
             }
             String id = UUID.randomUUID().toString();
             jdbc.update("INSERT INTO ai_token_operations (id,user_id,operation_kind,model,status,reserved_tokens,reserved_input,"
                             + "five_start,week_start,minute_start,day_start,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    id, actor, kind, model, "PENDING", cap, inputBound,
+                    id, accountKey, storedKind, model, "PENDING", cap, inputBound,
                     ts(account == null ? null : account.fiveStart), ts(account == null ? null : account.weekStart),
                     ts(minute), ts(day), ts(now), ts(now.plusSeconds(300)));
-            if (account != null) jdbc.update("UPDATE ai_quota_accounts SET five_reserved=five_reserved+?,week_reserved=week_reserved+? WHERE user_id=?", cap, cap, actor);
+            if (account != null) jdbc.update("UPDATE ai_quota_accounts SET five_reserved=five_reserved+?,week_reserved=week_reserved+? WHERE user_id=?", cap, cap, accountKey);
             return new Reservation(id, cap, model);
         });
     }
@@ -197,7 +218,11 @@ public class AiTokenQuotaService {
             // An estimate keeps the conservative input reservation. Confirmed usage releases unused TPM.
             if (!status.equals("ESTIMATED")) {
                 long delta = prompt - operation.input;
-                jdbc.update("UPDATE ai_project_windows SET input_tokens=GREATEST(0,input_tokens+?) WHERE model=? AND ((window_kind='MINUTE' AND window_start=?) OR (window_kind='DAY' AND window_start=?))", delta, operation.model, ts(operation.minute), ts(operation.day));
+                String projectWindowModel = operation.operationKind != null && operation.operationKind.startsWith("WIDGET_")
+                        ? PUBLIC_WIDGET_MODEL_PREFIX + operation.model
+                        : operation.model;
+                jdbc.update("UPDATE ai_project_windows SET input_tokens=GREATEST(0,input_tokens+?) WHERE model=? AND ((window_kind='MINUTE' AND window_start=?) OR (window_kind='DAY' AND window_start=?))",
+                        delta, projectWindowModel, ts(operation.minute), ts(operation.day));
             }
             jdbc.update("UPDATE ai_token_operations SET status=?,prompt_tokens=?,completion_tokens=?,total_tokens=?,measurement=?,settled_at=? WHERE id=?", status, prompt, completion, charge,
                     status.equals("COUNTED") ? "COUNT_TOKENS" : status.equals("CONFIRMED") ? "USAGE_METADATA" : status, ts(now), id);
@@ -211,6 +236,16 @@ public class AiTokenQuotaService {
         return new Snapshot(true, now,
                 window(account.fiveStart, FIVE_HOURS, properties.getFiveHourTokens(), account.fiveUsed, account.fiveReserved, account.fiveUncertain, now),
                 window(account.weekStart, SEVEN_DAYS, properties.getWeeklyTokens(), account.weekUsed, account.weekReserved, account.weekUncertain, now));
+    }
+
+    public Snapshot widgetBotSnapshot(String botId) {
+        Instant now = clock.instant();
+        if (!enabled()) return new Snapshot(false, now, null, null);
+        String accountKey = widgetAccountKey(null, botId);
+        Account account = readTransaction.execute(ignored -> readAccount(accountKey, now));
+        return new Snapshot(true, now,
+                window(account.fiveStart, FIVE_HOURS, properties.getWidgetFiveHourTokens(), account.fiveUsed, account.fiveReserved, account.fiveUncertain, now),
+                window(account.weekStart, SEVEN_DAYS, properties.getWidgetWeeklyTokens(), account.weekUsed, account.weekReserved, account.weekUncertain, now));
     }
 
     private Account readAccount(String actor, Instant now) {

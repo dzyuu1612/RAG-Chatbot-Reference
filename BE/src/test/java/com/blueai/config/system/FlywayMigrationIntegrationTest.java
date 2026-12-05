@@ -74,7 +74,7 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void appliesFullMigrationChainAndLeavesExpectedSchemaForHibernateValidation() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("22");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("23");
         flyway.validate();
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             ProductSchemaAssertions.verify(connection);
@@ -174,6 +174,20 @@ class FlywayMigrationIntegrationTest {
                 "consent_at",
                 "consent_source",
                 "retention_expires_at"
+        );
+
+        Set<String> studioBotColumns = jdbcTemplate.queryForList(
+                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                                + "WHERE LOWER(TABLE_SCHEMA) = 'public' "
+                                + "AND LOWER(TABLE_NAME) = 'studio_bots'",
+                        String.class)
+                .stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+        assertThat(studioBotColumns).contains(
+                "allowed_origins",
+                "widget_rpm",
+                "widget_rpd"
         );
     }
 }

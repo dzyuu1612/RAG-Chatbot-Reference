@@ -366,13 +366,122 @@ class BotStudioIntegrationTest {
         mockMvc.perform(options("/api/v1/runtime/sessions/{sessionId}/messages", "widget-session")
                         .header("Origin", "https://widget-user.example")
                         .header("Access-Control-Request-Method", "POST")
-                        .header("Access-Control-Request-Headers", "content-type,x-widget-token"))
+                        .header("Access-Control-Request-Headers",
+                                "content-type,x-widget-token,x-source-url,x-customer-context,x-request-id,traceparent"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "https://widget-user.example"))
                 .andExpect(header().string("Access-Control-Allow-Methods", containsString("POST")))
                 .andExpect(header().string("Access-Control-Allow-Headers", containsString("x-widget-token")))
                 .andExpect(header().string("Access-Control-Expose-Headers", containsString("Retry-After")))
+                .andExpect(header().string("Access-Control-Expose-Headers", containsString("X-Request-ID")))
                 .andExpect(header().doesNotExist("Access-Control-Allow-Credentials"));
+    }
+
+    @Test
+    void perBotAllowedOriginsAndWidgetRateLimitsEnforceOriginWithoutRestartAndCapBotTraffic() throws Exception {
+        String ownerToken = registerAndGetAccessToken("origin.guard@example.com");
+        JsonNode created = postJson(
+                "/api/v1/studio/bots",
+                ownerToken,
+                """
+                        {
+                          "name": "Tenant A Scoped Bot",
+                          "description": "Origin and per-bot RPM test",
+                          "locale": "vi-VN",
+                          "timezone": "Asia/Ho_Chi_Minh",
+                          "includeStarterTemplate": true
+                        }
+                        """,
+                201
+        );
+        String botId = created.path("bot").path("id").asText();
+        String publicKey = created.path("bot").path("publicKey").asText();
+
+        ObjectNode savePayload = objectMapper.createObjectNode();
+        savePayload.put("expectedRevision", created.path("bot").path("draftRevision").asLong());
+        savePayload.put("name", "Tenant A Scoped Bot");
+        savePayload.put("description", "Origin and per-bot RPM test");
+        savePayload.put("locale", "vi-VN");
+        savePayload.put("timezone", "Asia/Ho_Chi_Minh");
+        savePayload.put("blueAiCoreEnabled", false);
+        savePayload.put("dialogEnabled", true);
+        savePayload.set("intents", created.path("intents"));
+        savePayload.set("entities", created.path("entities"));
+        savePayload.set("dialogNodes", created.path("dialogNodes"));
+        savePayload.put("allowedOrigins", "https://partner-a.example, https://*.tenant-a.example");
+        savePayload.put("widgetRpm", 2);
+        savePayload.put("widgetRpd", 50);
+
+        JsonNode saved = objectMapper.readTree(mockMvc.perform(put("/api/v1/studio/bots/{botId}/configuration", botId)
+                        .header("Authorization", "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(savePayload)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(saved.path("bot").path("allowedOrigins").asText())
+                .isEqualTo("https://partner-a.example, https://*.tenant-a.example");
+        assertThat(saved.path("bot").path("widgetRpm").asInt()).isEqualTo(2);
+        assertThat(saved.path("bot").path("widgetRpd").asInt()).isEqualTo(50);
+
+        postJson("/api/v1/studio/bots/" + botId + "/publish", ownerToken, "{}", 200);
+
+        // Missing Origin -> 403 WIDGET_ORIGIN_NOT_ALLOWED with zero DB session writes
+        mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions", publicKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WIDGET_ORIGIN_NOT_ALLOWED"));
+        assertThat(sessionRepository.count()).isZero();
+
+        // Disallowed Origin -> 403 WIDGET_ORIGIN_NOT_ALLOWED with zero DB session writes
+        mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions", publicKey)
+                        .header("Origin", "https://evil.example")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WIDGET_ORIGIN_NOT_ALLOWED"));
+        assertThat(sessionRepository.count()).isZero();
+
+        // Allowed subdomain wildcard Origin -> 201 Created
+        JsonNode session = objectMapper.readTree(mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions", publicKey)
+                        .header("Origin", "https://app.tenant-a.example")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        String sessionId = session.path("sessionId").asText();
+        String accessToken = session.path("accessToken").asText();
+
+        // Disallowed Origin on /runtime/sessions/{id}/messages -> 403 WIDGET_ORIGIN_NOT_ALLOWED
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("Origin", "https://evil.example")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"evil-req-1\",\"message\":\"Xin chào\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WIDGET_ORIGIN_NOT_ALLOWED"));
+
+        // 1st and 2nd valid messages succeed; 3rd within 1 minute hits per-bot widgetRpm=2 -> 429 WIDGET_RATE_LIMITED
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("Origin", "https://app.tenant-a.example")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"ok-req-1\",\"message\":\"Xin chào\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("Origin", "https://partner-a.example")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"ok-req-2\",\"message\":\"Mấy giờ đóng cửa?\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("Origin", "https://app.tenant-a.example")
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"limited-req-3\",\"message\":\"Sài Gòn\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("WIDGET_RATE_LIMITED"));
     }
 
     @Test

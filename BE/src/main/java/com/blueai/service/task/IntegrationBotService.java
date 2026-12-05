@@ -76,7 +76,7 @@ public class IntegrationBotService {
                     .filter(item -> item.getOwner().getId().equals(client.ownerId()))
                     .orElseThrow(() -> denied("BOT_NOT_ALLOWED"));
             authorizeBot(client, bot, bot.getPublishedReleaseId());
-            var created = runtimeCall(() -> runtime.createSession(bot.getPublicKey(), "integration:" + client.clientId()));
+            var created = runtimeCall(() -> runtime.createIntegrationSession(bot.getPublicKey()));
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("sessionId", created.sessionId()); response.put("releaseId", created.releaseId());
             response.put("revision", created.revision()); response.put("welcome", created.welcome());
@@ -99,8 +99,8 @@ public class IntegrationBotService {
         String requestId = hash(json(new TreeMap<>(context)));
         final com.blueai.view.studio.BotStudioDtos.RuntimeMessageResponse reply;
         try (var ignored = AiUsageActor.forOwner(client.ownerId(), "COMPLETION")) {
-            reply = runtimeCall(() -> runtime.message(sessionId, cipher.decrypt(sessionId, encrypted),
-                    new RuntimeMessageRequest(requestId, text), "integration:" + client.clientId()));
+            reply = runtimeCall(() -> runtime.integrationMessage(sessionId, cipher.decrypt(sessionId, encrypted),
+                    new RuntimeMessageRequest(requestId, text)));
         }
         // Recheck grants and ownership before exposing a newly generated or replayed answer.
         tx.executeWithoutResult(status -> authorizedSession(client, sessionId, context));

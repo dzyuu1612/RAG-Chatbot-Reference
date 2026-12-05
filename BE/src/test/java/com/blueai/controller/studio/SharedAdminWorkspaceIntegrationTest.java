@@ -331,7 +331,12 @@ class SharedAdminWorkspaceIntegrationTest {
         call(post(path + "/publish"), a, Map.of(), 200);
         JsonNode original = call(get(path + "/api-key"), a, null, 200);
         JsonNode shared = call(get(path + "/api-key"), b, null, 200);
+        assertThat(original.path("apiKey").asText()).startsWith("bai_pub_****");
         assertThat(shared.path("apiKey")).isEqualTo(original.path("apiKey"));
+        JsonNode revealedA = call(get(path + "/api-key").param("masked", "false"), a, null, 200);
+        JsonNode revealedB = call(get(path + "/api-key").param("masked", "false"), b, null, 200);
+        assertThat(revealedA.path("apiKey").asText()).startsWith("blueai_");
+        assertThat(revealedB.path("apiKey")).isEqualTo(revealedA.path("apiKey"));
         call(put(path + "/api-key-settings"), b, Map.of("requestsPerMinute", 8), 200);
         assertThat(call(get(path + "/api-key"), a, null, 200).path("requestsPerMinute").asInt()).isEqualTo(8);
         call(post(path + "/publish"), b, Map.of(), 200);

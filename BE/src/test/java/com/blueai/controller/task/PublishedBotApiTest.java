@@ -138,19 +138,26 @@ class PublishedBotApiTest {
     @Test void adminsShareExistingKeyAndQuotaSettingsWithoutChangingItsOwnerOrCustomerIsolation() throws Exception {
         String bot = bot(); publish(bot);
         String originalKey = key(bot).path("apiKey").asText();
+        String expectedMask = "bai_pub_****" + originalKey.substring(originalKey.length() - 4);
         User other = users.saveAndFlush(new User(UUID.randomUUID()+"@admin.test", "unused", "Another admin", UserRole.ADMIN));
         settings(bot, other).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask));
+        rawSettings(bot, other).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(jsonPath("$.apiKey").value(originalKey));
         mvc.perform(put("/api/v1/studio/bots/"+bot+"/api-key-settings").with(jwt().jwt(j -> j.subject(other.getId()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"requestsPerMinute\":2}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.requestsPerMinute").value(2))
+                .andExpect(jsonPath("$.apiKey").value(expectedMask))
                 .andExpect(jsonPath("$.publishedRequestsPerMinute").value(30));
         assertThat(key(bot).path("requestsPerMinute").asInt()).isEqualTo(2);
         mvc.perform(post("/api/v1/studio/bots/"+bot+"/publish").with(jwt().jwt(j -> j.subject(other.getId()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))).andExpect(status().isOk());
         assertThat(key(bot).path("apiKey").asText()).isEqualTo(originalKey);
-        settings(bot, other).andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").value(originalKey))
+        settings(bot, other).andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.publishedRequestsPerMinute").value(2));
+        rawSettings(bot, other).andExpect(status().isOk()).andExpect(jsonPath("$.apiKey").value(originalKey))
                 .andExpect(jsonPath("$.publishedRequestsPerMinute").value(2));
         assertThat(bots.findById(bot).orElseThrow().getOwner().getId()).isEqualTo(owner.getId());
         assertThat(jdbc.queryForObject("select count(*) from studio_bot_api_keys where bot_id=?", Integer.class, bot)).isEqualTo(1);
@@ -230,11 +237,34 @@ class PublishedBotApiTest {
                     .andReturn().getResponse().getContentAsString();
             assertThat(maskedBody).doesNotContain(originalKey);
         }
+        String defaultStudioBody = mvc.perform(get("/api/v1/studio/bots/" + bot + "/api-key")
+                        .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(defaultStudioBody).doesNotContain(originalKey);
+
+        String savedSettingsBody = saveLimit(bot, 15)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(savedSettingsBody).doesNotContain(originalKey);
+
         mvc.perform(get("/api/v1/studio/bots/" + bot + "/api-key").param("masked", "true")
                         .with(jwt().jwt(j -> j.subject(owner.getId()))
                                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.apiKey").value(expectedMask))
+                .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask));
+        mvc.perform(get("/api/v1/studio/bots/" + bot + "/api-key").param("masked", "false")
+                        .with(jwt().jwt(j -> j.subject(owner.getId()))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.apiKey").value(originalKey))
                 .andExpect(jsonPath("$.apiKeyMasked").value(expectedMask));
 
         // Establish an active integration session with the original key
@@ -275,7 +305,11 @@ class PublishedBotApiTest {
         return mvc.perform(get("/api/v1/studio/bots/"+id+"/api-key").with(jwt().jwt(j -> j.subject(user.getId()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))));
     }
-    private JsonNode key(String id) throws Exception { return mapper.readTree(settings(id,owner).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()); }
+    private ResultActions rawSettings(String id, User user) throws Exception {
+        return mvc.perform(get("/api/v1/studio/bots/"+id+"/api-key").param("masked", "false").with(jwt().jwt(j -> j.subject(user.getId()))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+    }
+    private JsonNode key(String id) throws Exception { return mapper.readTree(rawSettings(id,owner).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()); }
     private ResultActions saveLimit(String id, int limit) throws Exception {
         return mvc.perform(put("/api/v1/studio/bots/"+id+"/api-key-settings").with(jwt().jwt(j -> j.subject(owner.getId()))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))).contentType(MediaType.APPLICATION_JSON)

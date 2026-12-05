@@ -61,7 +61,7 @@ public final class BotStudioSnapshotMapper {
     BotSnapshot snapshot(Bot bot, com.blueai.model.hubcore.HubCoreReleasePolicy hubCorePolicy) {
         BotConfigurationResponse configuration = configuration(bot);
         return new BotSnapshot(
-                3,
+                4,
                 bot.getId(),
                 bot.getOwner().getId(),
                 bot.getName(),
@@ -77,7 +77,10 @@ public final class BotStudioSnapshotMapper {
                 configuration.dialogNodes(),
                 bot.isDialogEnabled(),
                 publicDocumentIds(bot),
-                hubCorePolicy);
+                hubCorePolicy,
+                bot.getAllowedOrigins(),
+                bot.getWidgetRpm(),
+                bot.getWidgetRpd());
     }
 
     BotConfigurationResponse configuration(Bot bot) {
@@ -142,7 +145,10 @@ public final class BotStudioSnapshotMapper {
                 true,
                 activeCustomization,
                 snapshot.isDialogEnabled(),
-                snapshot.publicDocumentIds());
+                snapshot.publicDocumentIds(),
+                snapshot.allowedOrigins(),
+                snapshot.widgetRpm(),
+                snapshot.widgetRpd());
         return new BotConfigurationResponse(
                 activeSummary,
                 snapshot.intents() == null ? List.of() : snapshot.intents(),
@@ -157,7 +163,8 @@ public final class BotStudioSnapshotMapper {
                 bot.isBlueAiCoreEnabled(), bot.getCustomInstructions(),
                 bot.getStatus(), bot.getPublicKey(), bot.getDraftRevision(), bot.getPublishedReleaseId(), bot.getUpdatedAt(),
                 bot.isActiveForRelease(bot.getPublishedReleaseId()), BotStudioStarterTemplates.customization(bot),
-                bot.isDialogEnabled(), publicDocumentIds(bot));
+                bot.isDialogEnabled(), publicDocumentIds(bot),
+                bot.getAllowedOrigins(), bot.getWidgetRpm(), bot.getWidgetRpd());
     }
 
     List<String> publicDocumentIds(Bot bot) {

@@ -25,6 +25,9 @@ export interface StudioBotSummary {
   updatedAt: string;
   active?: boolean;
   customization?: StudioCustomization;
+  allowedOrigins?: string | null;
+  widgetRpm?: number | null;
+  widgetRpd?: number | null;
 }
 
 export interface StudioCustomization {
@@ -47,6 +50,8 @@ export interface StudioApiKeySettings {
   defaultRequestsPerMinute: number;
   published: boolean;
   apiKey?: string;
+  apiKeyMasked?: string;
+  rotated?: boolean;
   publishedRequestsPerMinute?: number;
   releaseId?: string;
 }

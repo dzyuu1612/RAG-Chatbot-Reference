@@ -19,6 +19,14 @@ public class AiQuotaProperties {
     private int embeddingRpm = 100;
     private long embeddingTpm = 30_000;
     private int embeddingRpd = 1000;
+    private long widgetFiveHourTokens = 250_000;
+    private long widgetWeeklyTokens = 2_500_000;
+    private int widgetChatRpm = 30;
+    private long widgetChatTpm = 250_000;
+    private int widgetChatRpd = 1000;
+    private int widgetEmbeddingRpm = 60;
+    private long widgetEmbeddingTpm = 30_000;
+    private int widgetEmbeddingRpd = 2000;
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean value) { enabled = value; }
     public long getFiveHourTokens() { return fiveHourTokens; }
@@ -43,6 +51,26 @@ public class AiQuotaProperties {
     public void setEmbeddingTpm(long value) { embeddingTpm = positive(value); }
     public int getEmbeddingRpd() { return embeddingRpd; }
     public void setEmbeddingRpd(int value) { embeddingRpd = (int) positive(value); }
+    public long getWidgetFiveHourTokens() { return widgetFiveHourTokens; }
+    public void setWidgetFiveHourTokens(long value) { widgetFiveHourTokens = positive(value); }
+    public long getWidgetBotFiveHourTokenLimit() { return widgetFiveHourTokens; }
+    public void setWidgetBotFiveHourTokenLimit(long value) { setWidgetFiveHourTokens(value); }
+    public long getWidgetWeeklyTokens() { return widgetWeeklyTokens; }
+    public void setWidgetWeeklyTokens(long value) { widgetWeeklyTokens = positive(value); }
+    public long getWidgetBotWeeklyTokenLimit() { return widgetWeeklyTokens; }
+    public void setWidgetBotWeeklyTokenLimit(long value) { setWidgetWeeklyTokens(value); }
+    public int getWidgetChatRpm() { return widgetChatRpm; }
+    public void setWidgetChatRpm(int value) { widgetChatRpm = (int) positive(value); }
+    public long getWidgetChatTpm() { return widgetChatTpm; }
+    public void setWidgetChatTpm(long value) { widgetChatTpm = positive(value); }
+    public int getWidgetChatRpd() { return widgetChatRpd; }
+    public void setWidgetChatRpd(int value) { widgetChatRpd = (int) positive(value); }
+    public int getWidgetEmbeddingRpm() { return widgetEmbeddingRpm; }
+    public void setWidgetEmbeddingRpm(int value) { widgetEmbeddingRpm = (int) positive(value); }
+    public long getWidgetEmbeddingTpm() { return widgetEmbeddingTpm; }
+    public void setWidgetEmbeddingTpm(long value) { widgetEmbeddingTpm = positive(value); }
+    public int getWidgetEmbeddingRpd() { return widgetEmbeddingRpd; }
+    public void setWidgetEmbeddingRpd(int value) { widgetEmbeddingRpd = (int) positive(value); }
     private static long positive(long value) {
         if (value <= 0) throw new IllegalArgumentException("AI quota limits must be positive");
         return value;

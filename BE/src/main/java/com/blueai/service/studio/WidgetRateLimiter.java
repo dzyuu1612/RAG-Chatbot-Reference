@@ -187,6 +187,9 @@ public class WidgetRateLimiter {
         if (key.startsWith("message-session:")) {
             return WidgetProtectionMetrics.Scope.MESSAGE_SESSION;
         }
+        if (key.startsWith("message-bot-")) {
+            return WidgetProtectionMetrics.Scope.MESSAGE_BOT;
+        }
         return WidgetProtectionMetrics.Scope.RATE_LIMIT;
     }
 

@@ -40,7 +40,9 @@ public class WidgetProtectionMetrics {
         DUPLICATE_REPLAY("duplicate_replay"),
         DUPLICATE_BLOCKED("duplicate_blocked"),
         SESSION_TURN_LIMIT("session_turn_limit"),
-        REQUEST_IN_PROGRESS("request_in_progress");
+        REQUEST_IN_PROGRESS("request_in_progress"),
+        ORIGIN_REJECTED("origin_rejected"),
+        UNTRUSTED_FORWARDED_FOR("untrusted_forwarded_for");
 
         private final String tagValue;
 
@@ -57,7 +59,10 @@ public class WidgetProtectionMetrics {
         SESSION_CREATION("session_creation"),
         MESSAGE_CLIENT("message_client"),
         MESSAGE_SESSION("message_session"),
+        MESSAGE_BOT("message_bot"),
         MESSAGE("message"),
+        ORIGIN("origin"),
+        PROXY_TRUST("proxy_trust"),
         RATE_LIMIT("rate_limit"),
         CONTEXT("context"),
         REQUEST_LOCK("request_lock");

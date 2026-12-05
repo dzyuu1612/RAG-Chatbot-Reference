@@ -139,7 +139,10 @@ export class BlueAiApi {
     return this.studio.previewStudioBot(botId, message, context, options);
   }
   publishStudioBot(botId: string): Promise<StudioPublishResponse> { return this.studio.publishStudioBot(botId); }
-  getStudioApiKey(botId: string): Promise<StudioApiKeySettings> { return this.studio.getStudioApiKey(botId); }
+  getStudioApiKey(botId: string, options?: { masked?: boolean }): Promise<StudioApiKeySettings> {
+    return this.studio.getStudioApiKey(botId, options);
+  }
+  rotateStudioApiKey(botId: string): Promise<StudioApiKeySettings> { return this.studio.rotateStudioApiKey(botId); }
   saveStudioApiKeySettings(botId: string, requestsPerMinute: number): Promise<StudioApiKeySettings> {
     return this.studio.saveStudioApiKeySettings(botId, requestsPerMinute);
   }

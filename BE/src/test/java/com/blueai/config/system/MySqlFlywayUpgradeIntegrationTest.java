@@ -56,9 +56,9 @@ class MySqlFlywayUpgradeIntegrationTest {
                 assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("6");
                 // migrate validates applied checksums while allowing pending migrations.
                 // A standalone validate before migrate rejects pending migrations.
-                assertThat(flyway.migrate().migrationsExecuted).isEqualTo(16);
+                assertThat(flyway.migrate().migrationsExecuted).isEqualTo(17);
                 flyway.validate();
-                assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("22");
+                assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("23");
                 assertThat(flyway.info().pending()).isEmpty();
                 assertThat(flyway.migrate().migrationsExecuted).isZero();
                 ProductSchemaAssertions.verify(connection);

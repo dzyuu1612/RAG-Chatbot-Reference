@@ -154,6 +154,18 @@ export const ChatbotStudio: React.FC = () => {
       setError('Giới hạn API phải là số nguyên từ 1 đến 1.000 request/phút.');
       return undefined;
     }
+    const widgetRpm = configuration.bot.widgetRpm;
+    if (widgetRpm !== undefined && widgetRpm !== null && (!Number.isInteger(widgetRpm) || widgetRpm < 1 || widgetRpm > 10_000)) {
+      setActiveTab('integrate');
+      setError('Trần tin nhắn Widget theo phút (RPM) phải là số nguyên từ 1 đến 10.000.');
+      return undefined;
+    }
+    const widgetRpd = configuration.bot.widgetRpd;
+    if (widgetRpd !== undefined && widgetRpd !== null && (!Number.isInteger(widgetRpd) || widgetRpd < 1 || widgetRpd > 1_000_000)) {
+      setActiveTab('integrate');
+      setError('Trần tin nhắn Widget theo ngày (RPD) phải là số nguyên từ 1 đến 1.000.000.');
+      return undefined;
+    }
     const intents = configuration.intents.map(intent => ({ ...intent, examples: compactDraftEntries(intent.examples) }));
     const entities = configuration.entities.map(entity => ({
       ...entity,
@@ -201,6 +213,9 @@ export const ChatbotStudio: React.FC = () => {
         widgetDocumentIds: configuration.bot.widgetDocumentIds || [],
         customInstructions: configuration.bot.customInstructions || '',
         customization: configuration.customization || configuration.bot.customization || {},
+        allowedOrigins: configuration.bot.allowedOrigins ?? '',
+        widgetRpm: configuration.bot.widgetRpm ?? null,
+        widgetRpd: configuration.bot.widgetRpd ?? null,
         intents,
         entities,
         dialogNodes: configuration.dialogNodes,
@@ -370,7 +385,7 @@ export const ChatbotStudio: React.FC = () => {
           {activeTab === 'intents' && <IntentsEditor key={configuration.bot.id} intents={configuration.intents} onChange={intents => updateConfiguration(current => ({ ...current, intents }))} />}
           {activeTab === 'entities' && <EntitiesEditor key={configuration.bot.id} entities={configuration.entities} onChange={entities => updateConfiguration(current => ({ ...current, entities }))} />}
           {activeTab === 'dialog' && <DialogEditor key={configuration.bot.id} nodes={configuration.dialogNodes} intents={configuration.intents} entities={configuration.entities} onChange={dialogNodes => updateConfiguration(current => ({ ...current, dialogNodes }))} onPreview={() => void openPreview()} />}
-          {activeTab === 'integrate' && <IntegrationPanel configuration={configuration} />}
+          {activeTab === 'integrate' && <IntegrationPanel configuration={configuration} onBotChange={bot => updateConfiguration(current => ({ ...current, bot }))} />}
         </fieldset>
       </div>
 

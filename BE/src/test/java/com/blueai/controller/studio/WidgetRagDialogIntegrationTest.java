@@ -323,7 +323,7 @@ class WidgetRagDialogIntegrationTest {
     void publishedApiCarriesEnglishAcrossTelegramStyleMessagesAndReplays() throws Exception {
         var configuration = configure(create(), false, true, List.of(publicDocument.getId()));
         studio.publish(owner.getId(), configuration.bot().id());
-        String key = (String) publishedApi.settings(owner.getId(), configuration.bot().id()).get("apiKey");
+        String key = (String) publishedApi.settings(owner.getId(), configuration.bot().id(), false).get("apiKey");
         expectRetrieval(true);
         expectRetrieval(true);
         String first = "{\"userId\":\"telegram-customer\",\"conversationId\":\"private-chat\",\"channel\":\"telegram\",\"messageId\":\"first\",\"message\":\"Please answer in English.\"}";

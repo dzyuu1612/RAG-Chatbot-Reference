@@ -48,6 +48,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
@@ -77,6 +78,7 @@ public class BotRuntimeService {
     private final TransactionTemplate writeTransactionTemplate;
     private EntityManagerFactory entityManagerFactory;
     private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+    private WidgetOriginValidator widgetOriginValidator;
 
     @Autowired(required = false)
     public void setEntityManagerFactory(EntityManagerFactory entityManagerFactory) {
@@ -86,6 +88,11 @@ public class BotRuntimeService {
     @Autowired(required = false)
     public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
         this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
+
+    @Autowired(required = false)
+    public void setWidgetOriginValidator(WidgetOriginValidator widgetOriginValidator) {
+        this.widgetOriginValidator = widgetOriginValidator;
     }
 
     public BotRuntimeService(
@@ -167,15 +174,25 @@ public class BotRuntimeService {
 
     @Transactional
     public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress) {
-        return createSessionInternal(publicKey, clientAddress, true);
+        return createSession(publicKey, clientAddress, null);
+    }
+
+    @Transactional
+    public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress, String origin) {
+        return createSessionInternal(publicKey, clientAddress, origin, true);
     }
 
     @Transactional
     public CreateWidgetSessionResponse createIntegrationSession(String publicKey) {
-        return createSessionInternal(publicKey, "integration", false);
+        return createSessionInternal(publicKey, "integration", null, false);
     }
 
-    private CreateWidgetSessionResponse createSessionInternal(String publicKey, String clientAddress, boolean widget) {
+    private CreateWidgetSessionResponse createSessionInternal(
+            String publicKey,
+            String clientAddress,
+            String origin,
+            boolean widget
+    ) {
         if (widget) rateLimiter.check(
                 "session:" + rateLimiter.clientKey(clientAddress),
                 protectionProperties.getMaxSessionCreationsPerWindow(),
@@ -187,6 +204,13 @@ public class BotRuntimeService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOT_UNAVAILABLE", "Chatbot chưa được xuất bản."));
         BotRelease release = requireRelease(bot, bot.getPublishedReleaseId());
         BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
+        if (widget && widgetOriginValidator != null) {
+            widgetOriginValidator.verifyWidgetOrigin(
+                    snapshot.allowedOrigins(),
+                    origin,
+                    WidgetProtectionMetrics.Scope.SESSION_CREATION
+            );
+        }
         String accessToken = UUID.randomUUID() + "." + UUID.randomUUID();
         Instant expiresAt = Instant.now().plus(protectionProperties.getSessionTtl());
         RuntimeResponse welcome = dialogRuntimeService.welcome(snapshot);
@@ -213,15 +237,25 @@ public class BotRuntimeService {
             RuntimeMessageRequest request,
             String clientAddress
     ) {
-        return messageInternal(sessionId, accessToken, request, clientAddress, true);
+        return message(sessionId, accessToken, request, clientAddress, null);
+    }
+
+    public RuntimeMessageResponse message(
+            String sessionId,
+            String accessToken,
+            RuntimeMessageRequest request,
+            String clientAddress,
+            String origin
+    ) {
+        return messageInternal(sessionId, accessToken, request, clientAddress, origin, true);
     }
 
     public RuntimeMessageResponse integrationMessage(String sessionId, String accessToken, RuntimeMessageRequest request) {
-        return messageInternal(sessionId, accessToken, request, "integration", false);
+        return messageInternal(sessionId, accessToken, request, "integration", null, false);
     }
 
     private RuntimeMessageResponse messageInternal(String sessionId, String accessToken,
-            RuntimeMessageRequest request, String clientAddress, boolean widget) {
+            RuntimeMessageRequest request, String clientAddress, String origin, boolean widget) {
         String trimmedMessage = request.message().trim();
         String digest = sha256(trimmedMessage);
 
@@ -232,14 +266,27 @@ public class BotRuntimeService {
             if (session.getExpiresAt().isBefore(Instant.now())) {
                 throw new ApiException(HttpStatus.GONE, "SESSION_EXPIRED", "Phiên chatbot đã hết hạn. Hãy bắt đầu phiên mới.");
             }
+            Bot bot = session.getBot();
+            BotRelease release = bot == null ? null : requireRelease(bot, session.getReleaseId());
+            BotSnapshot snapshot = release == null ? null : readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
+            if (widget && widgetOriginValidator != null) {
+                widgetOriginValidator.verifyWidgetOrigin(
+                        snapshot == null ? null : snapshot.allowedOrigins(),
+                        origin,
+                        WidgetProtectionMetrics.Scope.MESSAGE
+                );
+            }
             // A network retry must not consume a new rate-limit token or invoke the
             // LLM again. requestId is the widget's idempotency key.
             RuntimeMessageResponse replay = checkExistingTurnReplay(
                     sessionId, request.requestId(), digest, "requestId has already been used with different content.");
             if (replay != null) {
-                return new PreLockCheck(replay, null, 0L);
+                return new PreLockCheck(replay, null, 0L, null, null);
             }
-            return new PreLockCheck(null, readWidgetState(session.getStateJson()), session.getTurnCount());
+            String botId = (snapshot != null && snapshot.botId() != null && !snapshot.botId().isBlank())
+                    ? snapshot.botId()
+                    : (bot == null ? null : bot.getId());
+            return new PreLockCheck(null, readWidgetState(session.getStateJson()), session.getTurnCount(), botId, snapshot);
         });
         if (preLock.replayedResponse() != null) {
             return preLock.replayedResponse();
@@ -268,6 +315,27 @@ public class BotRuntimeService {
                 sessionId, request.requestId(), digest, "requestId đã được dùng với một nội dung khác."));
         if (raceReplay != null) {
             return raceReplay;
+        }
+        if (widget && preLock.botId() != null && !preLock.botId().isBlank()) {
+            BotSnapshot preSnapshot = preLock.snapshot();
+            int effectiveBotRpm = (preSnapshot != null && preSnapshot.widgetRpm() != null && preSnapshot.widgetRpm() >= 1)
+                    ? preSnapshot.widgetRpm()
+                    : protectionProperties.getMaxMessagesPerMinutePerBot();
+            int effectiveBotRpd = (preSnapshot != null && preSnapshot.widgetRpd() != null && preSnapshot.widgetRpd() >= 1)
+                    ? preSnapshot.widgetRpd()
+                    : protectionProperties.getMaxMessagesPerDayPerBot();
+            rateLimiter.check(
+                    "message-bot-rpm:" + preLock.botId(),
+                    effectiveBotRpm,
+                    Duration.ofMinutes(1),
+                    "Chatbot này đang nhận quá nhiều tin nhắn. Hãy thử lại sau."
+            );
+            rateLimiter.check(
+                    "message-bot-rpd:" + preLock.botId(),
+                    effectiveBotRpd,
+                    Duration.ofDays(1),
+                    "Chatbot này đã đạt giới hạn tin nhắn trong ngày. Hãy thử lại sau."
+            );
         }
         if (widget) {
             WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
@@ -400,7 +468,9 @@ public class BotRuntimeService {
             // Phase 2 (Zero outer DB transaction held): compute Dialog/HubCore/Tier-3/RAG/LLM/Bilingual
             // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
             RuntimeResponse result;
-            try (var ignored = AiUsageActor.forOwner(phase1.ownerId(), "COMPLETION")) {
+            try (var ignored = widget
+                    ? AiUsageActor.forPublicWidget(phase1.ownerId(), phase1.snapshot().botId(), "COMPLETION")
+                    : AiUsageActor.forOwner(phase1.ownerId(), "COMPLETION")) {
                 result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage);
             }
 
@@ -616,7 +686,13 @@ public class BotRuntimeService {
                 .withAnswerStatus(reply.status());
     }
 
-    private record PreLockCheck(RuntimeMessageResponse replayedResponse, WidgetState state, long turnCount) { }
+    private record PreLockCheck(
+            RuntimeMessageResponse replayedResponse,
+            WidgetState state,
+            long turnCount,
+            String botId,
+            BotSnapshot snapshot
+    ) { }
 
     private record Phase1Context(
             RuntimeMessageResponse replayedResponse,

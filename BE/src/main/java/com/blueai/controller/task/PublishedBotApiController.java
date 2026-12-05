@@ -22,7 +22,7 @@ public class PublishedBotApiController {
     public ResponseEntity<?> settings(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable String botId,
-            @RequestParam(name = "masked", defaultValue = "false") boolean masked
+            @RequestParam(name = "masked", defaultValue = "true") boolean masked
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(api.settings(jwt.getSubject(), botId, masked));
     }

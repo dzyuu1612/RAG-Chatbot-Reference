@@ -370,7 +370,7 @@ class ChineseChatIntegrationTest {
     void publishedApiChineseRequestUsesSharedRuntimeAndIdempotentReplay() throws Exception {
         var configuration = chineseDialog(true);
         var release = studio.publish(owner.getId(), configuration.bot().id());
-        String key = (String) publishedApi.settings(owner.getId(), configuration.bot().id()).get("apiKey");
+        String key = (String) publishedApi.settings(owner.getId(), configuration.bot().id(), false).get("apiKey");
         assertThat(key).isNotBlank();
         String externalUser = "chinese-api-" + UUID.randomUUID();
         String conversation = "private-chat-" + UUID.randomUUID();

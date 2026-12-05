@@ -59,6 +59,7 @@ public class BotStudioService {
     private final BotStudioConfigurationManager configurationManager;
     private HubCoreStudioService hubCoreStudioService;
     private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+    private WidgetOriginValidator widgetOriginValidator;
     private TransactionTemplate readTransactionTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -80,6 +81,11 @@ public class BotStudioService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
         this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWidgetOriginValidator(WidgetOriginValidator widgetOriginValidator) {
+        this.widgetOriginValidator = widgetOriginValidator;
     }
 
     public BotStudioService(
@@ -168,6 +174,21 @@ public class BotStudioService {
                 : request.widgetDocumentIds().stream().distinct().toList();
         validatePublicDocuments(ownerId, publicDocuments);
         bot.updateRuntimeOptions(dialogEnabled, snapshotMapper.writeJson(publicDocuments));
+        if (request.allowedOrigins() != null || request.widgetRpm() != null || request.widgetRpd() != null) {
+            String normalizedOrigins = request.allowedOrigins() == null
+                    ? bot.getAllowedOrigins()
+                    : (widgetOriginValidator != null
+                            ? widgetOriginValidator.normalizeAndValidateConfiguredOrigins(request.allowedOrigins())
+                            : WidgetOriginValidator.normalizeAndValidateConfiguredOrigins(request.allowedOrigins(), false));
+            Integer resolvedRpm = request.allowedOrigins() != null
+                    ? request.widgetRpm()
+                    : (request.widgetRpm() != null ? request.widgetRpm() : bot.getWidgetRpm());
+            Integer resolvedRpd = request.allowedOrigins() != null
+                    ? request.widgetRpd()
+                    : (request.widgetRpd() != null ? request.widgetRpd() : bot.getWidgetRpd());
+            validateWidgetRateLimits(resolvedRpm, resolvedRpd);
+            bot.updateWidgetSecurityOptions(normalizedOrigins, resolvedRpm, resolvedRpd);
+        }
         configurationManager.validate(request.intents(), request.entities(), request.dialogNodes());
         bot.updateMetadata(
                 request.name().trim(),
@@ -360,6 +381,23 @@ public class BotStudioService {
             throw new ApiException(HttpStatus.FORBIDDEN, "USER_DISABLED", "User account is disabled.");
         }
         return owner;
+    }
+
+    private void validateWidgetRateLimits(Integer widgetRpm, Integer widgetRpd) {
+        if (widgetRpm != null && (widgetRpm < 1 || widgetRpm > 10_000)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_WIDGET_RATE_LIMIT",
+                    "Giới hạn tin nhắn widget theo phút (widgetRpm) phải từ 1 đến 10.000."
+            );
+        }
+        if (widgetRpd != null && (widgetRpd < 1 || widgetRpd > 1_000_000)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_WIDGET_RATE_LIMIT",
+                    "Giới hạn tin nhắn widget theo ngày (widgetRpd) phải từ 1 đến 1.000.000."
+            );
+        }
     }
 
     private void validatePublicDocuments(String ownerId, List<String> ids) {
