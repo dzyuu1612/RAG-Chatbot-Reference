@@ -17,7 +17,7 @@ final class ProductQuantities {
     static String normalize(String text) {
         // Preserve this grammatical distinction before accent folding; bare "tu ngay" is ambiguous too.
         String source=text.replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
-        var matcher=WORD_QUANTITY.matcher(JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(ThaiSalesInput.durations(ProductCatalogService.normalize(source)))))));
+        var matcher=WORD_QUANTITY.matcher(JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(SpanishSalesInput.durations(ThaiSalesInput.durations(ProductCatalogService.normalize(source))))))));
         StringBuilder result=new StringBuilder();
         while(matcher.find()) {
             Integer value=number(matcher.group());
@@ -28,7 +28,7 @@ final class ProductQuantities {
     }
     static boolean ambiguousDuration(String text) {
         if(Pattern.compile("\\d+泊\\s*\\d+日|\\d+\\s*(?:日|weeks)?\\s*(?:から|〜|～|または)\\s*\\d+\\s*(?:日|weeks)|(?:日|weeks)半|半日").matcher(text).find())return true;
-        String unit="(?:days?\\b|weeks?\\b|ngay\\b|tuan\\b|天|日|周|週|星期|일|주)";
+        String unit="(?:days?\\b|weeks?\\b|months?\\b|ngay\\b|tuan\\b|天|日|周|週|星期|일|주)";
         String words="(?:"+EN_WORDS+"|"+VI_WORDS+")";
         return Pattern.compile("(?<![a-z0-9])(?:\\d+|"+words+"(?:[ -]+"+words+")*)\\s*(?:\\b(?:or|to|hoac|den)\\b|至|到|或|[-~–])\\s*\\d+\\s*"+unit).matcher(text).find()
                 ||Pattern.compile("(?:half|nua|半)\\s*(?:a\\s+)?"+unit+"|"+unit+"\\s*(?:(?:and|va)\\s*(?:a\\s*)?)?(?:half|nua|半|반)").matcher(text).find()

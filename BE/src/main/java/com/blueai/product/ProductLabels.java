@@ -17,6 +17,7 @@ final class ProductLabels {
         return lower.startsWith("zh") ? Locale.SIMPLIFIED_CHINESE
                 : lower.startsWith("en") ? Locale.US : lower.startsWith("ko") ? Locale.KOREAN
                 : lower.startsWith("ja") ? Locale.JAPAN : lower.startsWith("fr") ? Locale.FRANCE
+                : lower.startsWith("es") ? Locale.forLanguageTag("es-ES")
                 : lower.startsWith("th") ? Locale.forLanguageTag("th-TH")
                 : lower.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }
