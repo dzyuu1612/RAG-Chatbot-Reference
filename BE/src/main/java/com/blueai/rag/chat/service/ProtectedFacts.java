@@ -21,20 +21,48 @@ public final class ProtectedFacts {
                 .distinct().sorted(Comparator.comparingInt(String::length).reversed()).toList()) {
             for (int start = text.indexOf(term); start >= 0; start = text.indexOf(term, start + term.length())) {
                 int end = start + term.length();
-                if (start > 0 && isLatinWordPart(term.codePointAt(0))
-                        && isLatinWordPart(text.codePointBefore(start))) continue;
-                if (end < text.length() && isLatinWordPart(term.codePointBefore(term.length()))
-                        && isLatinWordPart(text.codePointAt(end))) continue;
+                if (start > 0 && sharesWordBoundary(term.codePointAt(0), text.codePointBefore(start))) continue;
+                if (end < text.length() && sharesWordBoundary(term.codePointBefore(term.length()), text.codePointAt(end))) continue;
                 java.util.Arrays.fill(masked, start, end, ' ');
             }
         }
         return new String(masked);
     }
 
+    private static boolean sharesWordBoundary(int termEdge, int adjacent) {
+        return (isLatinWordPart(termEdge) && isLatinWordPart(adjacent))
+                || (isArabicWordPart(termEdge) && isArabicWordPart(adjacent))
+                || (isDevanagariWordPart(termEdge) && isDevanagariWordPart(adjacent));
+    }
+
     private static boolean isLatinWordPart(int codePoint) {
         int type = Character.getType(codePoint);
-        return Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
+        Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+        return script == Character.UnicodeScript.LATIN
                 || Character.isDigit(codePoint) || codePoint == '_'
-                || type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK;
+                || ((script == Character.UnicodeScript.INHERITED)
+                && (type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK));
+    }
+
+    private static boolean isArabicWordPart(int codePoint) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+        if (codePoint == '\u0640') return true;
+        if (script == Character.UnicodeScript.ARABIC) {
+            return Character.isLetterOrDigit(codePoint) || isCombiningMark(codePoint);
+        }
+        return script == Character.UnicodeScript.INHERITED && isCombiningMark(codePoint);
+    }
+
+    private static boolean isDevanagariWordPart(int codePoint) {
+        Character.UnicodeScript script = Character.UnicodeScript.of(codePoint);
+        if (script == Character.UnicodeScript.DEVANAGARI) {
+            return Character.isLetterOrDigit(codePoint) || isCombiningMark(codePoint);
+        }
+        return script == Character.UnicodeScript.INHERITED && isCombiningMark(codePoint);
+    }
+
+    private static boolean isCombiningMark(int codePoint) {
+        int type = Character.getType(codePoint);
+        return type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK;
     }
 }

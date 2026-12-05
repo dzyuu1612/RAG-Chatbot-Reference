@@ -60,6 +60,10 @@ final class UiTerminology {
                     && (LocalLanguageDetector.isItalian(outside) || "it-IT".equals(ReplyLanguagePolicy.detect(outside)));
             case "ru-RU" -> RussianLanguage.isRussian(outside);
             case "th-TH" -> ThaiLanguage.hasScript(outside);
+            case "hi-IN" -> HindiLanguage.hasScript(outside) && !HindiLanguage.isOtherDevanagariLanguage(outside);
+            case "lo-LA" -> LaoLanguage.hasScript(outside) && !ThaiLanguage.hasScript(outside);
+            case "km-KH" -> KhmerLanguage.hasScript(outside);
+            case "ar-SA" -> ArabicLanguage.hasScript(outside) && !ArabicLanguage.isOtherArabicScriptLanguage(outside);
             case "vi","en" -> language.code().equals(LocalLanguageDetector.detect(outside));
             default -> false;
         };

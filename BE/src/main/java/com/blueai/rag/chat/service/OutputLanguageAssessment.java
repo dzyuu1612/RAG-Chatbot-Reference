@@ -15,7 +15,9 @@ public final class OutputLanguageAssessment {
     private static final Pattern HAN_PROSE = Pattern.compile("\\p{IsHan}+");
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern TECHNICAL_TERMS = Pattern.compile(
-            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|wifi|wi-fi|5g|4g)(?![\\p{IsLatin}\\p{N}_])");
+            "(?i)(?<![\\p{IsLatin}\\p{N}_])(?:ai|esim|sim|apn|eid|qr|ios|android|iphone|ipad|gb|mb|tb|usd|vnd|jpy|eur|inr|lak|khr|sar|aed|qar|kwd|egp|mad|thb|wifi|wi-fi|5g|4g|lte|3g|2g|sms|otp|hotspot|mbps|kbps|iccid)(?![\\p{IsLatin}\\p{N}_])");
+    private static final Pattern ORPHANED_ARABIC_TATWEEL_PROCLITIC = Pattern.compile(
+            "(?<![\\p{L}\\p{M}])(?:ال|[وبلفك])\\u0640(?![\\p{L}\\p{M}])");
     private static final Pattern FRENCH_DATA_UNITS = Pattern.compile(
             "(?i)(?<=\\d)\\h*(?:go|mo|to)(?![\\p{IsLatin}\\p{N}_])");
     // These are prose cues, not language votes or a Latin/Han character quota.
@@ -99,7 +101,9 @@ public final class OutputLanguageAssessment {
     public static Result assess(String text, ReplyLanguagePolicy.State language, List<String> authorizedTerms) {
         if (text == null || text.isBlank() || language == null) return Result.UNCERTAIN;
         String preMasked = "fr-FR".equals(language.code()) ? FRENCH_DATA_UNITS.matcher(text).replaceAll(" ") : text;
-        String prose = Normalizer.normalize(TECHNICAL_TERMS.matcher(ProtectedFacts.maskAuthorizedTerms(preMasked, authorizedTerms)).replaceAll(" "), Normalizer.Form.NFC);
+        String authorizedMasked = ProtectedFacts.maskAuthorizedTerms(preMasked, authorizedTerms);
+        String masked = TECHNICAL_TERMS.matcher(authorizedMasked).replaceAll(m -> " ".repeat(m.group().length()));
+        String prose = Normalizer.normalize(stripOrphanedArabicProclitics(preMasked, masked), Normalizer.Form.NFC);
         boolean kana = prose.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
             case HIRAGANA, KATAKANA -> true;
             default -> false;
@@ -113,9 +117,35 @@ public final class OutputLanguageAssessment {
         boolean italianTarget = "it-IT".equals(language.code());
         boolean thaiTarget = "th-TH".equals(language.code());
         boolean russianTarget = "ru-RU".equals(language.code());
+        boolean hindiTarget = "hi-IN".equals(language.code());
+        boolean laoTarget = "lo-LA".equals(language.code());
+        boolean khmerTarget = "km-KH".equals(language.code());
+        boolean arabicTarget = "ar-SA".equals(language.code());
         boolean thai = ThaiLanguage.hasScript(prose);
+        boolean lao = LaoLanguage.hasScript(prose);
+        boolean khmer = KhmerLanguage.hasScript(prose);
         if (thaiTarget != thai) return Result.MISMATCH;
-        boolean matched = kana || thaiTarget;
+        if (laoTarget != lao) return Result.MISMATCH;
+        if (khmerTarget != khmer) return Result.MISMATCH;
+        boolean matched = kana || thaiTarget || laoTarget || khmerTarget;
+        if (HindiLanguage.hasScript(prose)) {
+            if (!hindiTarget || HindiLanguage.isOtherDevanagariLanguage(prose)) return Result.MISMATCH;
+            if (HindiLanguage.isHindi(prose) || HindiLanguage.isGreeting(prose)
+                    || HindiLanguage.isPureHindiDevanagari(prose) || HindiLanguage.isNeutralSlot(prose)) {
+                matched = true;
+            }
+        } else if (hindiTarget) {
+            return Result.MISMATCH;
+        }
+        if (ArabicLanguage.hasScript(prose)) {
+            if (!arabicTarget || ArabicLanguage.isOtherArabicScriptLanguage(prose)) return Result.MISMATCH;
+            if (ArabicLanguage.isArabic(prose) || ArabicLanguage.isPureArabicScript(prose)
+                    || ArabicLanguage.isGreeting(prose) || ArabicLanguage.isNeutralSlot(prose)) {
+                matched = true;
+            }
+        } else if (arabicTarget) {
+            return Result.MISMATCH;
+        }
         if (RussianLanguage.hasCyrillic(prose)) {
             if (!russianTarget || RussianLanguage.isOtherCyrillicLanguage(prose)) return Result.MISMATCH;
             if (RussianLanguage.isRussian(prose) || RussianLanguage.isSlot(prose.strip().toLowerCase(Locale.ROOT))
@@ -262,7 +292,7 @@ public final class OutputLanguageAssessment {
             if (TraditionalChineseLanguage.hasSimplifiedLeak(prose)) {
                 return Result.MISMATCH;
             }
-            for (String sentence : prose.split("[。.!?！？\\n]+")) {
+            for (String sentence : prose.split("[。.!?！？।॥។៕؟\\n]+")) {
                 StringBuilder hanChars = new StringBuilder();
                 var sentenceHan = HAN_PROSE.matcher(sentence);
                 while (sentenceHan.find()) hanChars.append(sentenceHan.group());
@@ -307,6 +337,39 @@ public final class OutputLanguageAssessment {
             else matched = true;
         }
         return matched && !uncertain ? Result.MATCH : Result.UNCERTAIN;
+    }
+
+    private static String stripOrphanedArabicProclitics(String preMasked, String masked) {
+        if (masked.isEmpty()) return masked;
+        char[] chars = masked.toCharArray();
+        if (preMasked.length() == masked.length()) {
+            for (int i = 0; i < chars.length; i++) {
+                if (chars[i] != ' ' || Character.isWhitespace(preMasked.charAt(i))) continue;
+                int prevIdx = i - 1;
+                if (prevIdx >= 0 && chars[prevIdx] == '\u0640') {
+                    prevIdx--;
+                }
+                if (prevIdx >= 1 && chars[prevIdx - 1] == 'ا' && chars[prevIdx] == 'ل'
+                        && isProcliticBoundaryBefore(chars, prevIdx - 1)) {
+                    java.util.Arrays.fill(chars, prevIdx - 1, i, ' ');
+                } else if (prevIdx >= 0 && isArabicSingleProclitic(chars[prevIdx])
+                        && isProcliticBoundaryBefore(chars, prevIdx)) {
+                    java.util.Arrays.fill(chars, prevIdx, i, ' ');
+                }
+            }
+        }
+        return ORPHANED_ARABIC_TATWEEL_PROCLITIC.matcher(new String(chars)).replaceAll(" ");
+    }
+
+    private static boolean isArabicSingleProclitic(char ch) {
+        return ch == 'و' || ch == 'ب' || ch == 'ل' || ch == 'ف' || ch == 'ك';
+    }
+
+    private static boolean isProcliticBoundaryBefore(char[] chars, int index) {
+        if (index <= 0) return true;
+        int cp = Character.codePointBefore(chars, index);
+        return !Character.isLetterOrDigit(cp) && Character.getType(cp) != Character.NON_SPACING_MARK
+                && Character.getType(cp) != Character.COMBINING_SPACING_MARK;
     }
 
     private static boolean isJapaneseText(char value) {

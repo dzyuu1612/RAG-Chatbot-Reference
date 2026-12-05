@@ -26,7 +26,10 @@ final class RussianLanguage {
             "(?:^| )(?:не|не надо|не нужно|без|хватит|перестаньте|перестань|dont|don t|do not|not|never|khong|dung|pas)(?: |$)");
     private static final Pattern RUSSIAN_COMMAND = Pattern.compile(
             "(?:пожалуйста )?(?:(?:ответь(?:те)?|отвечай(?:те)?|говори(?:те)?|продолж(?:и(?:те)?|ай(?:те)?)|пиши(?:те)?|напиши(?:те)?|объясни(?:те)?|объясняй(?:те)?|перейд(?:и(?:те)?)|переключ(?:и|ай)(?:сь|тесь)?|используй(?:те)?) (?:по |на )?|(?:по |на ))"
-                    + "(русски|русском|русский|английски|английском|английский|вьетнамски|вьетнамском|вьетнамский|французски|французском|французский)"
+                    + "(русски|русском|русский|английски|английском|английский|вьетнамски|вьетнамском|вьетнамский|французски|французском|французский"
+                    + "|испански|испанском|испанский|португальски|португальском|португальский|немецки|немецком|немецкий|итальянски|итальянском|итальянский"
+                    + "|китайски|китайском|китайский|корейски|корейском|корейский|японски|японском|японский|тайски|тайском|тайский"
+                    + "|хинди|лаосски|лаосском|лаосский|кхмерски|кхмерском|кхмерский|арабски|арабском|арабский)"
                     + "(?: язык[еа]?)?(?: пожалуйста)?");
     private static final Pattern REQUEST_IN_LATIN = Pattern.compile(
             "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? russian\\b"
@@ -88,10 +91,25 @@ final class RussianLanguage {
         var matcher = RUSSIAN_COMMAND.matcher(command);
         if (!matcher.lookingAt()) return REQUEST_IN_LATIN.matcher(command).lookingAt() ? "ru-RU" : null;
         String language = matcher.group(1);
-        if (language.startsWith("рус")) return "ru-RU";
-        if (language.startsWith("англ")) return "en";
-        if (language.startsWith("вьет")) return "vi";
-        return ReplyLanguages.frenchEnabled() ? "fr-FR" : null;
+        String target;
+        if (language.startsWith("рус")) target = "ru-RU";
+        else if (language.startsWith("англ")) target = "en";
+        else if (language.startsWith("вьет")) target = "vi";
+        else if (language.startsWith("франц")) target = "fr-FR";
+        else if (language.startsWith("испан")) target = "es-ES";
+        else if (language.startsWith("португ")) target = "pt-PT";
+        else if (language.startsWith("немец")) target = "de-DE";
+        else if (language.startsWith("итал")) target = "it-IT";
+        else if (language.startsWith("кит")) target = "zh-CN";
+        else if (language.startsWith("коре")) target = "ko-KR";
+        else if (language.startsWith("япон")) target = "ja-JP";
+        else if (language.startsWith("тай")) target = "th-TH";
+        else if (language.equals("хинди")) target = "hi-IN";
+        else if (language.startsWith("лаос")) target = "lo-LA";
+        else if (language.startsWith("кхмер")) target = "km-KH";
+        else if (language.startsWith("араб")) target = "ar-SA";
+        else return null;
+        return target.equals(ReplyLanguages.canonical(target)) ? target : null;
     }
 
     static boolean isLanguageCommand(String text) {

@@ -84,7 +84,11 @@ public class DialogRuntimeService {
                 "annulla", "annullare", "ricomincia", "ricominciare", "ripartire", "da capo",
                 "取消", "重新开始", "重新開始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から",
                 "отмена", "отменить", "отмени", "отмените", "начать заново", "сначала", "сброс", "сбросить",
-                "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่").contains(normalizedMessage)) {
+                "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่",
+                "रद्द", "रद्द करें", "कैंसल", "फिर से शुरू", "फिर से शुरू करें", "रीसेट",
+                "ຍົກເລີກ", "ຍົກເລີກເຈົ້າ", "ເລີ່ມໃໝ່", "ເລີ່ມໃໝ່ເຈົ້າ", "ເລີ່ມຕົ້ນໃໝ່",
+                "បោះបង់", "បោះបង", "ចាប់ផ្តើមឡើងវិញ", "ចាប់ផ្ដើមឡើងវិញ", "កំណត់ឡើងវិញ",
+                "الغاء", "الغي", "الغ", "اعادة البدء", "ابدا من جديد", "اعادة تعيين").contains(normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -118,7 +122,11 @@ public class DialogRuntimeService {
                 "是", "对", "對", "确认", "正确", "正確", "同意", "네", "예", "맞아요", "확인", "동의합니다",
                 "はい", "確認", "同意します", "そうです", "okです", "了解", "了解です",
                 "да", "подтверждаю", "подтвердить", "верно", "правильно", "согласен", "согласна", "ок",
-                "ใช่", "ใช่ครับ", "ใช่ค่ะ", "ยืนยัน", "ยืนยันครับ", "ยืนยันค่ะ", "ตกลง", "ตกลงครับ", "ตกลงค่ะ", "ถูกต้อง", "ถูกต้องครับ", "ถูกต้องค่ะ").contains(normalizedMessage);
+                "ใช่", "ใช่ครับ", "ใช่ค่ะ", "ยืนยัน", "ยืนยันครับ", "ยืนยันค่ะ", "ตกลง", "ตกลงครับ", "ตกลงค่ะ", "ถูกต้อง", "ถูกต้องครับ", "ถูกต้องค่ะ",
+                "हाँ", "हां", "जी", "जी हाँ", "सही", "सही है", "ठीक", "ठीक है", "पुष्टि", "पुष्टि करें", "कन्फर्म", "कन्फ\u093Cर्म", "सहमत",
+                "ເຈົ້າ", "ໂດຍ", "ແມ່ນ", "ແມ່ນແລ້ວ", "ຖືກຕ້ອງ", "ຢືນຢັນ", "ຕົກລົງ", "ໂອເຄ",
+                "បាទ", "ចាស", "ចា៎", "ត្រូវ", "ត្រូវហើយ", "បញ្ជាក់", "យល់ព្រម", "ព្រម", "អូខេ",
+                "نعم", "اجل", "ايوه", "موافق", "تاكيد", "اوكد", "صحيح", "تم", "حسنا", "مضبوط").contains(normalizedMessage);
         if (confirmed && !isCanonicalValue(snapshot, current.pendingEntity(), suggested)) confirmed = false;
         if (suggested != null && Set.of("khong", "khong dung", "no", "khong phai", "non",
                 "no es correcto", "incorrecto", "no estoy de acuerdo",
@@ -128,7 +136,11 @@ public class DialogRuntimeService {
                 "不是", "不对", "不對", "不同意", "아니요", "아니오", "아닙니다", "동의하지 않습니다",
                 "いいえ", "違います", "同意しません",
                 "нет", "неверно", "неправильно", "не так", "не согласен", "не согласна",
-                "ไม่", "ไม่ครับ", "ไม่ค่ะ", "ไม่ใช่", "ไม่ใช่ครับ", "ไม่ใช่ค่ะ", "ไม่ถูกต้อง", "ไม่ยืนยัน").contains(normalizedMessage)) {
+                "ไม่", "ไม่ครับ", "ไม่ค่ะ", "ไม่ใช่", "ไม่ใช่ครับ", "ไม่ใช่ค่ะ", "ไม่ถูกต้อง", "ไม่ยืนยัน",
+                "नहीं", "नही", "जी नहीं", "गलत", "सही नहीं", "असहमत",
+                "ບໍ່", "ບໍ", "ບໍ່ແມ່ນ", "ບໍ່ຖືກ", "ບໍ່ຖືກຕ້ອງ", "ບໍ່ຢືນຢັນ", "ບໍ່ຕົກລົງ",
+                "ទេ", "មិន", "មិនមែន", "មិនត្រឹមត្រូវ", "មិនយល់ព្រម", "អត់ទេ", "ខុស",
+                "لا", "كلا", "غير صحيح", "خطا", "غلط", "غير موافق", "لا اوافق", "ارفض").contains(normalizedMessage)) {
             DialogNodeInput waiting = findNodeByName(snapshot.dialogNodes(), current.waitingNode());
             return new RuntimeResponse(
                     render(missingEntityPrompt(waiting, current.pendingEntity()), mergeRenderVariables(safeSystemVariables, current.variables())),
@@ -594,21 +606,34 @@ public class DialogRuntimeService {
             if (alias.codePoints().allMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN)) return message.contains(alias);
             return Pattern.compile("(?<![a-z0-9_])" + Pattern.quote(alias) + "(?![a-z0-9_])").matcher(message).find();
         }
-        if (alias.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.THAI)) {
+        if (alias.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
+            case THAI, LAO, KHMER -> true;
+            default -> false;
+        })) {
             if (alias.codePoints().noneMatch(cp -> (cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || cp == '_')) {
                 return message.contains(alias);
             }
             return Pattern.compile("(?<![a-z0-9_])" + Pattern.quote(alias) + "(?![a-z0-9_])").matcher(message).find();
         }
-        if (message.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.THAI)) {
+        if (message.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
+            case THAI, LAO, KHMER -> true;
+            default -> false;
+        })) {
             return Pattern.compile("(?<![a-z0-9_-])" + Pattern.quote(alias) + "(?![a-z0-9_-])").matcher(message).find();
+        }
+        if (alias.codePoints().anyMatch(cp -> switch (Character.UnicodeScript.of(cp)) {
+            case DEVANAGARI, ARABIC -> true;
+            default -> false;
+        })) {
+            return Pattern.compile("(?<![\\p{L}\\p{M}\\p{N}_])" + Pattern.quote(alias) + "(?![\\p{L}\\p{M}\\p{N}_])").matcher(message).find();
         }
         return (" " + message + " ").contains(" " + alias + " ");
     }
 
     private double similarity(String left, String right) {
         if (left.equals(right)) return 1;
-        if (left.length() >= 4 && right.length() >= 4
+        int minPhraseLength = (hasLaoOrKhmer(left) && hasLaoOrKhmer(right)) ? 2 : 4;
+        if (left.length() >= minPhraseLength && right.length() >= minPhraseLength
                 && (containsPhrase(left, right) || containsPhrase(right, left))) return 0.88;
         Set<String> leftTokens = tokens(left);
         Set<String> rightTokens = tokens(right);
@@ -616,6 +641,13 @@ public class DialogRuntimeService {
         int overlap = 0;
         for (String token : leftTokens) if (rightTokens.contains(token)) overlap++;
         return (2.0 * overlap) / (leftTokens.size() + rightTokens.size());
+    }
+
+    private static boolean hasLaoOrKhmer(String text) {
+        return text != null && text.codePoints().anyMatch(cp -> {
+            Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+            return script == Character.UnicodeScript.LAO || script == Character.UnicodeScript.KHMER;
+        });
     }
 
     private Set<String> tokens(String input) {
@@ -651,8 +683,21 @@ public class DialogRuntimeService {
     }
 
     static String normalize(String input) {
-        String value = input == null ? "" : Normalizer.normalize(input,Normalizer.Form.NFKC).replace("\u0e4d\u0e32", "ำ").trim().toLowerCase(Locale.ROOT).replace("ß", "ss").replace('đ', 'd');
-        value = Normalizer.normalize(COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll(""),Normalizer.Form.NFC);
+        if (input == null) return "";
+        String value = Normalizer.normalize(input, Normalizer.Form.NFKC)
+                .replace("\u0e4d\u0e32", "ำ")
+                .replace("\u0ecd\u0eb2", "\u0eb3")
+                .replaceAll("[\\u200B\\u200C\\u200D\\uFEFF]+", "")
+                .replaceAll("\\u0640+", "");
+        value = Normalizer.normalize(value, Normalizer.Form.NFC)
+                .replaceAll("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]+", "")
+                .replaceAll("[\\u0623\\u0625\\u0622\\u0671]", "\u0627")
+                .replace('\u0649', '\u064A')
+                .trim()
+                .toLowerCase(Locale.ROOT)
+                .replace("ß", "ss")
+                .replace('đ', 'd');
+        value = Normalizer.normalize(COMBINING_MARKS.matcher(Normalizer.normalize(value, Normalizer.Form.NFD)).replaceAll(""), Normalizer.Form.NFC);
         return NON_WORD.matcher(value).replaceAll(" ").trim().replaceAll("\\s+", " ");
     }
 

@@ -64,7 +64,7 @@ public final class SpanishLanguage {
     );
 
     private static final String TARGET_LANGUAGES =
-            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes|portugues|aleman|italiano)";
+            "(espanol|castellano|ingles|vietnamita|chino simplificado|chino tradicional|chino|coreano|japones|frances|ruso|tailandes|portugues|aleman|italiano|hindi|hindu|lao|laosiano|jemer|camboyano|arabe)";
 
     private static final String SPANISH_VERBS =
             "(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?"
@@ -179,6 +179,10 @@ public final class SpanishLanguage {
             case "portugues" -> "pt-PT";
             case "aleman" -> "de-DE";
             case "italiano" -> "it-IT";
+            case "hindi", "hindu" -> "hi-IN";
+            case "lao", "laosiano" -> "lo-LA";
+            case "jemer", "camboyano" -> "km-KH";
+            case "arabe" -> "ar-SA";
             default -> null;
         };
     }

@@ -50,7 +50,7 @@ public final class ReplyLanguagePolicy {
             "sans", "avec", "combien", "forfait", "forfaits", "jour", "jours", "semaine", "semaines", "moins",
             "prends", "acheter", "activer", "installer", "donnees", "compatible", "voyage", "pars", "recommandez",
             "deuxieme", "premier", "celui", "cout", "coute", "chez", "appareil", "disponible", "utiliser");
-    private static final Pattern IDENTIFIERS = Pattern.compile("https?://[^\\s<>\"'，。！？；、）】]+|[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\b[A-Z0-9]+(?:[-_][A-Z0-9]+)+\\b|\\b[\\w-]+(?:\\.[\\w-]+)+\\b");
+    private static final Pattern IDENTIFIERS = Pattern.compile("https?://[^\\s<>\"'，。！？；、）】।॥។៕،؛؟]+|[\\w.+-]+@[\\w.-]+\\.[a-zA-Z]{2,}|\\b[A-Z0-9]+(?:[-_][A-Z0-9]+)+\\b|\\b[\\w-]+(?:\\.[\\w-]+)+\\b");
     private static final Set<String> ENGLISH = Set.of(
             "hello", "hi", "hey", "how", "what", "why", "where", "when", "which", "please", "help", "cannot",
             "cant", "does", "can", "could", "would", "should", "install", "activate", "activation", "refund",
@@ -100,6 +100,10 @@ public final class ReplyLanguagePolicy {
         if (state != null && "it-IT".equals(state.code()) && !ReplyLanguages.italianEnabled()) state = null;
         if (state != null && "ru-RU".equals(state.code()) && !ReplyLanguages.russianEnabled()) state = null;
         if (state != null && "th-TH".equals(state.code()) && !ReplyLanguages.thaiEnabled()) state = null;
+        if (state != null && "hi-IN".equals(state.code()) && !ReplyLanguages.hindiEnabled()) state = null;
+        if (state != null && "lo-LA".equals(state.code()) && !ReplyLanguages.laoEnabled()) state = null;
+        if (state != null && "km-KH".equals(state.code()) && !ReplyLanguages.khmerEnabled()) state = null;
+        if (state != null && "ar-SA".equals(state.code()) && !ReplyLanguages.arabicEnabled()) state = null;
         if (state != null && "zh-TW".equals(state.code()) && !ReplyLanguages.traditionalChineseEnabled()) state = null;
         if (state == null) {
             for (LlmChatMessage item : history) {
@@ -129,6 +133,18 @@ public final class ReplyLanguagePolicy {
         if (isThaiLanguageOnlyRequest(message)) {
             return new State(ThaiLanguage.request(message, text), true);
         }
+        if (isHindiLanguageOnlyRequest(message)) {
+            return new State(HindiLanguage.request(message, text), true);
+        }
+        if (isLaoLanguageOnlyRequest(message)) {
+            return new State(LaoLanguage.request(message, text), true);
+        }
+        if (isKhmerLanguageOnlyRequest(message)) {
+            return new State(KhmerLanguage.request(message, text), true);
+        }
+        if (isArabicLanguageOnlyRequest(message)) {
+            return new State(ArabicLanguage.request(message, text), true);
+        }
         if (isSpanishLanguageOnlyRequest(message)) {
             return new State(SpanishLanguage.request(message, text), true);
         }
@@ -147,7 +163,7 @@ public final class ReplyLanguagePolicy {
         // Only direct requests at a clause boundary change the persistent preference.
         String preference = null;
         String preferenceText = QUOTED_TEXT.matcher(message == null ? "" : message).replaceAll(" ");
-        for (String clause : preferenceText.split("[.!?;。！？；\\n]+")) {
+        for (String clause : preferenceText.split("[.!?;。！？；।॥។៕،؛؟\\n]+")) {
             if (clause.stripLeading().matches("^[\"'`“‘「『《].*")) continue;
             String command = normalize(clause);
             command = command.replaceFirst("^(?:(?:vui long|lam on|hay|xin) )+", "");
@@ -155,6 +171,30 @@ public final class ReplyLanguagePolicy {
                 String thaiPreference = ThaiLanguage.requestedLanguage(clause, command);
                 if (thaiPreference != null && thaiPreference.equals(ReplyLanguages.canonical(thaiPreference))) {
                     preference = thaiPreference;
+                }
+            }
+            if (ReplyLanguages.hindiEnabled()) {
+                String hiPreference = HindiLanguage.requestedLanguage(clause, command);
+                if (hiPreference != null && hiPreference.equals(ReplyLanguages.canonical(hiPreference))) {
+                    preference = hiPreference;
+                }
+            }
+            if (ReplyLanguages.laoEnabled()) {
+                String loPreference = LaoLanguage.requestedLanguage(clause, command);
+                if (loPreference != null && loPreference.equals(ReplyLanguages.canonical(loPreference))) {
+                    preference = loPreference;
+                }
+            }
+            if (ReplyLanguages.khmerEnabled()) {
+                String kmPreference = KhmerLanguage.requestedLanguage(clause, command);
+                if (kmPreference != null && kmPreference.equals(ReplyLanguages.canonical(kmPreference))) {
+                    preference = kmPreference;
+                }
+            }
+            if (ReplyLanguages.arabicEnabled()) {
+                String arPreference = ArabicLanguage.requestedLanguage(clause, command);
+                if (arPreference != null && arPreference.equals(ReplyLanguages.canonical(arPreference))) {
+                    preference = arPreference;
                 }
             }
             if (ReplyLanguages.russianEnabled()) {
@@ -232,7 +272,16 @@ public final class ReplyLanguagePolicy {
         }
         if (preference != null) return new State(preference, true);
         if (previous != null && previous.explicit()) return previous;
-        if (ReplyLanguages.thaiEnabled() && previous != null && ThaiLanguage.isQuantitySlot(message == null ? "" : message)) return previous;
+        if (previous != null) {
+            String rawMsg = message == null ? "" : message;
+            if ((ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(rawMsg))
+                    || (ReplyLanguages.hindiEnabled() && (HindiLanguage.isNeutralSlot(rawMsg) || HindiLanguage.isQuantitySlot(rawMsg)))
+                    || (ReplyLanguages.laoEnabled() && (LaoLanguage.isNeutralSlot(rawMsg) || LaoLanguage.isQuantitySlot(rawMsg)))
+                    || (ReplyLanguages.khmerEnabled() && (KhmerLanguage.isNeutralSlot(rawMsg) || KhmerLanguage.isQuantitySlot(rawMsg)))
+                    || (ReplyLanguages.arabicEnabled() && (ArabicLanguage.isNeutralSlot(rawMsg) || ArabicLanguage.isQuantitySlot(rawMsg)))) {
+                return previous;
+            }
+        }
         String detected = detect(message);
         if (previous != null && "zh-TW".equals(previous.code()) && "zh-CN".equals(detected)
                 && !TraditionalChineseLanguage.hasSimplifiedChars(message)) {
@@ -292,12 +341,90 @@ public final class ReplyLanguagePolicy {
         return requested != null && requested.equals(ReplyLanguages.canonical(requested));
     }
 
+    public static boolean isHindiLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.hindiEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = HindiLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
+    public static boolean isLaoLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.laoEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = LaoLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
+    public static boolean isKhmerLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.khmerEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = KhmerLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
+    public static boolean isArabicLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.arabicEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = ArabicLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
     public static String detect(String message) {
         String original = message == null ? "" : message;
         String sample = Normalizer.normalize(IDENTIFIERS.matcher(original).replaceAll(" "), Normalizer.Form.NFKC);
         String normalized = normalize(sample);
         if (normalized.isBlank() || NEUTRAL.contains(normalized)) return null;
-        if (ThaiLanguage.hasScript(sample)) return ReplyLanguages.thaiEnabled() ? "th-TH" : null;
+        boolean hasThai = ThaiLanguage.hasScript(sample);
+        boolean hasLao = LaoLanguage.hasScript(sample);
+        if (hasThai || hasLao) {
+            if (hasLao && (!hasThai || LaoLanguage.letterCount(sample) >= ThaiLanguage.letterCount(sample))) {
+                if (!ReplyLanguages.laoEnabled()) return null;
+                if (LaoLanguage.isGreeting(sample)) return "lo-LA";
+                if (LaoLanguage.isNeutralSlot(sample) || LaoLanguage.isQuantitySlot(sample)) return null;
+                String other = LaoLanguage.withoutScript(sample);
+                long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+                if (latin > LaoLanguage.letterCount(sample) * 2) {
+                    String detected = detect(other);
+                    if (detected != null) return detected;
+                }
+                return "lo-LA";
+            }
+            return ReplyLanguages.thaiEnabled() ? "th-TH" : null;
+        }
+        if (KhmerLanguage.hasScript(sample)) {
+            if (!ReplyLanguages.khmerEnabled()) return null;
+            if (KhmerLanguage.isGreeting(sample)) return "km-KH";
+            if (KhmerLanguage.isNeutralSlot(sample) || KhmerLanguage.isQuantitySlot(sample)) return null;
+            String other = KhmerLanguage.withoutScript(sample);
+            long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+            if (latin > KhmerLanguage.letterCount(sample) * 2) {
+                String detected = detect(other);
+                if (detected != null) return detected;
+            }
+            return "km-KH";
+        }
+        if (HindiLanguage.hasScript(sample)) {
+            String other = HindiLanguage.withoutScript(sample);
+            long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+            if (latin > HindiLanguage.letterCount(sample) * 2) {
+                String detected = detect(other);
+                if (detected != null) return detected;
+            }
+            if (!ReplyLanguages.hindiEnabled()) return null;
+            if (HindiLanguage.isOtherDevanagariLanguage(sample)) return null;
+            if (HindiLanguage.isGreeting(sample)) return "hi-IN";
+            if (HindiLanguage.isNeutralSlot(sample) || HindiLanguage.isQuantitySlot(sample)) return null;
+            return (HindiLanguage.isHindi(sample) || HindiLanguage.isPureHindiDevanagari(sample)) ? "hi-IN" : null;
+        }
+        if (ArabicLanguage.hasScript(sample)) {
+            String other = ArabicLanguage.withoutScript(sample);
+            long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
+            if (latin > ArabicLanguage.letterCount(sample) * 2) {
+                String detected = detect(other);
+                if (detected != null) return detected;
+            }
+            if (!ReplyLanguages.arabicEnabled()) return null;
+            if (ArabicLanguage.isOtherArabicScriptLanguage(sample)) return null;
+            if (ArabicLanguage.isGreeting(sample)) return "ar-SA";
+            if (ArabicLanguage.isNeutralSlot(sample) || ArabicLanguage.isQuantitySlot(sample)) return null;
+            return (ArabicLanguage.isArabic(sample) || ArabicLanguage.isPureArabicScript(sample)) ? "ar-SA" : null;
+        }
         if (RussianLanguage.hasCyrillic(sample)) {
             String other = RussianLanguage.withoutCyrillic(sample);
             long latin = other.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
@@ -536,6 +663,34 @@ public final class ReplyLanguagePolicy {
                 + ("ko-KR".equals(state.code()) ? "고객에게 보이는 모든 설명과 추가 질문은 정중한 한국어로 작성하세요. 베트남어 자료의 설명과 메뉴 명칭도 한국어로 옮기되, 근거에 없는 기능이나 절차를 추가하지 마세요. eSIM, iPhone, APN, SKU, URL과 검증된 수치 및 통화 코드는 그대로 유지하세요. "
                     + "메뉴 번역 참고: Cài đặt=설정, Kết nối=연결, Quản lý SIM=SIM 관리자, Thêm eSIM=eSIM 추가, Quét mã QR=QR 코드 스캔, Các mạng di động=모바일 네트워크, Chuyển vùng dữ liệu=데이터 로밍, Di động=셀룰러, Bật đường dây này=이 회선 켜기, Chế độ máy bay=비행기 모드. 관련 근거가 있을 때만 이 번역을 사용하세요. 베트남어 메뉴를 인용, 괄호 또는 코드로 반복하지 말고 한국어 메뉴명만 쓰세요. "
                     + "한국어를 쓴다는 이유로 고객의 국적, 거주지, 출발지, 목적지, 기본 SIM 국가나 통화를 한국 또는 KRW로 추정하지 마세요. 자료의 베트남이라는 조건을 한국으로 바꾸지 마세요. 출발지가 확인되지 않으면 출발 전 또는 기존 SIM처럼 중립적으로 설명하고, 필요한 경우 출발 국가를 물어보세요. " : "")
+                + ("hi-IN".equals(state.code()) ? "सभी उत्तर, स्पष्टीकरण, इंस्टॉलेशन चरण, अनुवर्ती प्रश्न और अपर्याप्त जानकारी के संदेश केवल शुद्ध और विनम्र हिंदी (आप का प्रयोग करते हुए, देवनागरी लिपि में) में लिखें। हिंग्लिश या लैटिन गद्य का प्रयोग न करें और वियतनामी वाक्य या अभिवादन (जैसे Dạ) कॉपी न करें। "
+                    + "मेनू नाम संदर्भ (केवल स्रोत में प्रमाण होने पर उपयोग करें, वियतनामी या अंग्रेजी मेनू नाम कोष्ठक में न दोहराएं): Cài đặt=सेटिंग्स, Di động=मोबाइल सेवा, Dữ liệu di động=मोबाइल डेटा, "
+                    + "Tùy chọn dữ liệu di động=मोबाइल डेटा विकल्प, Chuyển vùng dữ liệu=डेटा रोमिंग, Bật đường dây này=इस लाइन को चालू करें, "
+                    + "Cho phép chuyển đổi dữ liệu di động=मोबाइल डेटा स्विचिंग की अनुमति दें, eSIM du lịch=ट्रैवल eSIM, Chế độ máy bay=एयरप्लेन मोड, "
+                    + "Thêm eSIM=eSIM जोड़ें, Quét mã QR=QR कोड स्कैन करें, Kết nối=कनेक्शन, Quản lý SIM=SIM मैनेजर, Các mạng di động=मोबाइल नेटवर्क। "
+                    + "स्रोत के सभी SKU, APN, URL, त्रुटि कोड, राशि, मुद्रा, डेटा मात्रा, वैधता अवधि और भौगोलिक शर्तें यथावत रखें। "
+                    + "केवल हिंदी भाषा के आधार पर उपयोगकर्ता की राष्ट्रीयता, निवास, प्रस्थान देश, गंतव्य, मुख्य SIM का देश या मुद्रा (जैसे IN, भारत या INR) का अनुमान न लगाएं और स्रोत में वियतनाम की शर्तों को भारत से न बदलें; प्रस्थान देश अज्ञात होने पर यात्रा से पहले या आपका नियमित SIM जैसे तटस्थ शब्दों का उपयोग करें। " : "")
+                + ("lo-LA".equals(state.code()) ? "ກະລຸນາຕອບທຸກຄຳອະທິບາຍ, ຂັ້ນຕອນການຕິດຕັ້ງ, ຄຳຖາມຕິດຕາມ ແລະ ຂໍ້ຄວາມເມື່ອຂໍ້ມູນບໍ່ພຽງພໍເປັນພາສາລາວທີ່ສຸພາບໂດຍໃຊ້ຄຳແທນນາມ ທ່ານ ແລະ ຄຳລົງທ້າຍ ເຈົ້າ ທັງໝົດ. ຫ້າມໃຊ້ຕົວອັກສອນໄທ, ຄຳສັບໄທ ຫຼື ຄຳລົງທ້າຍພາສາໄທໂດຍເດັດຂາດ ແລະ ຫ້າມຄັດລອກຄຳພາສາຫວຽດນາມ ຫຼື ຊື່ເມນູພາສາຫວຽດນາມ/ອັງກິດໄວ້ໃນວົງເລັບ. "
+                    + "ອ້າງອີງຊື່ເມນູ (ໃຊ້ສະເພາະເມື່ອມີຫຼັກຖານໃນເອກະສານ): Cài đặt=ການຕັ້ງຄ່າ, Di động=ເຊລລູລາ, Dữ liệu di động=ຂໍ້ມູນເຊລລູລາ, "
+                    + "Tùy chọn dữ liệu di động=ຕົວເລືອກຂໍ້ມູນເຊລລູລາ, Chuyển vùng dữ liệu=ໂຣມມິງຂໍ້ມູນ, Bật đường dây này=ເປີດໃຊ້ສາຍນີ້, "
+                    + "Cho phép chuyển đổi dữ liệu di động=ອະນຸຍາດການສະຫຼັບຂໍ້ມູນເຊລລູລາ, eSIM du lịch=eSIM ສຳລັບການເດີນທາງ, Chế độ máy bay=ໂໝດເຮືອບິນ, "
+                    + "Thêm eSIM=ເພີ່ມ eSIM, Quét mã QR=ສະແກນລະຫັດ QR, Kết nối=ການເຊື່ອມຕໍ່, Quản lý SIM=ຕົວຈັດການ SIM, Các mạng di động=ເຄືອຂ່າຍມືຖື. "
+                    + "ຮັກສາ SKU, APN, URL, ລະຫັດຂໍ້ຜິດພາດ, ຈຳນວນເງິນ, ສະກຸນເງິນ, ປະລິມານຂໍ້ມູນ, ໄລຍະເວລາ ແລະ ເງື່ອນໄຂພູມສາດຕາມແຫຼ່ງຂໍ້ມູນ. "
+                    + "ຢ່າສັນນິຖານສັນຊາດ, ທີ່ຢູ່, ປະເທດຕົ້ນທາງ, ຈຸດໝາຍປາຍທາງ, ປະເທດຂອງ SIM ຫຼັກ ຫຼື ສະກຸນເງິນ (ເຊັ່ນ LA, ລາວ ຫຼື LAK) ຈາກການໃຊ້ພາສາລາວ ແລະ ຢ່າປ່ຽນເງື່ອນໄຂປະເທດຫວຽດນາມໃນແຫຼ່ງຂໍ້ມູນເປັນປະເທດລາວ; ຖ້າບໍ່ຮູ້ປະເທດຕົ້ນທາງໃຫ້ໃຊ້ຄຳທີ່ເປັນກາງເຊັ່ນ ກ່ອນອອກເດີນທາງ ຫຼື SIM ຫຼັກປົກກະຕິຂອງທ່ານ. " : "")
+                + ("km-KH".equals(state.code()) ? "សូមឆ្លើយគ្រប់ការពន្យល់ ជំហានដំឡើង សំណួរបន្ត និងសារពេលព័ត៌មានមិនគ្រប់គ្រាន់ជាភាសាខ្មែរដែលគួរសម និងអព្យាក្រឹតផ្នែកយេនឌ័រ ដោយប្រើពាក្យ លោកអ្នក និង សូម (ជៀសវាងពាក្យ បាទ ឬ ចាស)។ ហាមចម្លងប្រយោគភាសាវៀតណាម ឬដាក់ឈ្មោះម៉ឺនុយជាភាសាវៀតណាម ឬអង់គ្លេសម្តងទៀតក្នុងវង់ក្រចក។ "
+                    + "ឯកសារយោងឈ្មោះម៉ឺនុយ (ប្រើតែពេលមានភស្តុតាងក្នុងប្រភពប៉ុណ្ណោះ): Cài đặt=ការកំណត់, Di động=សេវាទូរសព្ទ, Dữ liệu di động=ទិន្នន័យចល័ត, "
+                    + "Tùy chọn dữ liệu di động=ជម្រើសទិន្នន័យចល័ត, Chuyển vùng dữ liệu=រ៉ូមីងទិន្នន័យ, Bật đường dây này=បើកដំណើរការខ្សែនេះ, "
+                    + "Cho phép chuyển đổi dữ liệu di động=អនុញ្ញាតឱ្យប្តូរទិន្នន័យចល័ត, eSIM du lịch=eSIM សម្រាប់ការធ្វើដំណើរ, Chế độ máy bay=មុខងារយន្តហោះ, "
+                    + "Thêm eSIM=បន្ថែម eSIM, Quét mã QR=ស្កេនកូដ QR, Kết nối=ការតភ្ជាប់, Quản lý SIM=កម្មវិធីគ្រប់គ្រងស៊ីម, Các mạng di động=បណ្តាញទូរសព្ទចល័ត។ "
+                    + "រក្សា SKU, APN, URL, កូដកំហុស ចំនួនទឹកប្រាក់ រូបិយប័ណ្ណ បរិមាណទិន្នន័យ រយៈពេល និងលក្ខខណ្ឌភូមិសាស្ត្រឱ្យដូចប្រភពដើមទាំងស្រុង។ "
+                    + "កុំសន្និដ្ឋានសញ្ជាតិ ទីលំនៅ ប្រទេសចេញដំណើរ គោលដៅ ប្រទេសរបស់ស៊ីមដើម ឬរូបិយប័ណ្ណ (ដូចជា KH, កម្ពុជា ឬ KHR) ដោយសារតែការប្រើភាសាខ្មែរ ហើយកុំប្តូរលក្ខខណ្ឌវៀតណាមក្នុងប្រភពទៅជាកម្ពុជា; ប្រសិនបើមិនដឹងប្រទេសចេញដំណើរ សូមប្រើពាក្យអព្យាក្រឹតដូចជា មុនពេលធ្វើដំណើរ ឬ ស៊ីមប្រើប្រាស់ប្រចាំរបស់លោកអ្នក។ " : "")
+                + ("ar-SA".equals(state.code()) ? "أجب باللغة العربية الفصحى المعاصرة الواضحة والمهذبة في جميع الشروحات وخطوات التثبيت وأسئلة المتابعة ورسائل التعذر. ترجم المعنى وأسماء القوائم من المراجع بدقة دون نسخ عبارات فيتنامية أو تكرار أسماء القوائم الفيتنامية أو الإنجليزية بين قوسين. "
+                    + "مرجع القوائم (يُستخدم فقط عند وجود سند في المصدر): Cài đặt=الإعدادات, Di động=خلوي, Dữ liệu di động=البيانات الخلوية, "
+                    + "Tùy chọn dữ liệu di động=خيارات البيانات الخلوية, Chuyển vùng dữ liệu=تجوال البيانات, Bật đường dây này=تشغيل هذا الخط, "
+                    + "Cho phép chuyển đổi dữ liệu di động=السماح بتبديل البيانات الخلوية, eSIM du lịch=شريحة eSIM للسفر, Chế độ máy bay=نمط الطيران, "
+                    + "Thêm eSIM=إضافة eSIM, Quét mã QR=مسح رمز QR, Kết nối=الاتصالات, Quản lý SIM=مدير بطاقة SIM, Các mạng di động=شبكات الهواتف المحمولة. "
+                    + "اترك دائماً مسافة بين السوابق العربية (و، ف، ب، ل، ك، ال) والرموز اللاتينية أو المعرفات أو الأرقام (اكتب مثلاً: و eSIM أو الرمز BLU-ESIM-...) ولا تلصقها أبداً. استخدم الأرقام الغربية 0-9 للأسعار والمقادير (مثل 1,183,000 VND) وحافظ على SKU و APN و URL كما هي تماماً. "
+                    + "لا تفترض أبداً الجنسية أو الإقامة أو بلد المغادرة أو الوجهة أو بلد الشريحة الأساسية أو العملة (مثل SA أو AE أو EG أو SAR أو AED أو EGP) لمجرد استخدام اللغة العربية، ولا تستبدل شروط فيتنام في المصادر بالسعودية أو الإمارات أو مصر؛ وعند عدم معرفة بلد المغادرة استخدم عبارات محايدة مثل قبل السفر أو شريحتك الأساسية المعتادة. " : "")
                 + "Write all customer-facing prose in this language, including follow-up questions and insufficient-evidence messages. "
                 + "Translate the meaning of authorized evidence as needed. Keep product identifiers, URLs, APNs, error codes, "
                 + "amounts, currencies, data allowances and validity periods exact. Do not infer product availability from the language. "

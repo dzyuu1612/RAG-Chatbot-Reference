@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Accepts a checkout reply only when its monetary amounts agree with the verified catalogue quote. */
 final class CheckoutQuoteText {
-    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|BRL|CHF|NT\\$|HK\\$|R\\$|euros?|d[oó]lares?|dollars?|dollar[io]|reais|real|schweizer\\s+franken|franken|franchi(?:\\s+svizzeri)?|franco(?:\\s+svizzero)?|sfr\\.?|[€$£¥₫₽฿])";
+    private static final String CURRENCY = "(?:VND|USD|EUR|GBP|CNY|JPY|KRW|RUB|THB|TWD|HKD|MXN|BRL|CHF|INR|LAK|KHR|SAR|AED|QAR|KWD|EGP|MAD|NT\\$|HK\\$|R\\$|euros?|d[oó]lares?|dollars?|dollar[io]|reais|real|schweizer\\s+franken|franken|franchi(?:\\s+svizzeri)?|franco(?:\\s+svizzero)?|sfr\\.?|रुपये|रुपए|रुपया|ກີບ|រៀល|ريال\\h+سعودي|درهم\\h+إماراتي|درهم\\h+اماراتي|ريال\\h+قطري|دينار\\h+كويتي|جنيه\\h+مصري|درهم\\h+مغربي|ر\\.س|د\\.إ|ر\\.ق|د\\.ك|ج\\.م|د\\.م|[€$£¥₫₽฿₹₭៛])";
     static final Pattern PRICE = Pattern.compile(
             "(?iu)(?<![A-Za-z0-9_.,])(?:(?<prefix>" + CURRENCY + ")\\h*)?"
                     + "(?<amount>(?:\\d{1,3}(?:\\h+\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)*))(?:\\h*(?<suffix>" + CURRENCY + "))?"
@@ -81,6 +81,9 @@ final class CheckoutQuoteText {
     }
 
     private static boolean isGroupedThousands(String text, char sep) {
+        if (sep == ',' && text.matches("[1-9]\\d?(?:,\\d{2})*,\\d{3}")) {
+            return true;
+        }
         String[] parts = text.split(Pattern.quote(String.valueOf(sep)), -1);
         if (parts.length < 2 || parts[0].isEmpty() || parts[0].length() > 3 || "0".equals(parts[0])) return false;
         for (int i = 1; i < parts.length; i++) {
@@ -107,6 +110,15 @@ final class CheckoutQuoteText {
             case "hk$" -> "HKD".equals(currency);
             case "r$", "real", "reais" -> "BRL".equals(currency);
             case "chf", "franken", "schweizer franken", "franchi", "franco", "franchi svizzeri", "franco svizzero", "sfr", "sfr." -> "CHF".equals(currency);
+            case "₹", "रुपये", "रुपए", "रुपया" -> "INR".equals(currency);
+            case "₭", "ກີບ" -> "LAK".equals(currency);
+            case "៛", "រៀល" -> "KHR".equals(currency);
+            case "ر.س", "ريال سعودي" -> "SAR".equals(currency);
+            case "د.إ", "درهم إماراتي", "درهم اماراتي" -> "AED".equals(currency);
+            case "ر.ق", "ريال قطري" -> "QAR".equals(currency);
+            case "د.ك", "دينار كويتي" -> "KWD".equals(currency);
+            case "ج.م", "جنيه مصري" -> "EGP".equals(currency);
+            case "د.م", "درهم مغربي" -> "MAD".equals(currency);
             default -> token.toUpperCase(Locale.ROOT).equals(currency);
         };
     }
