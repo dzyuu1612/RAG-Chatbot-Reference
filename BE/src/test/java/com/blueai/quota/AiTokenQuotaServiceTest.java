@@ -152,4 +152,27 @@ class AiTokenQuotaServiceTest {
         quota.confirm(reserve("one", 10, 0), 10, 0, 10);
         assertThat(quota.snapshot("one").fiveHour().used()).isEqualTo(20);
     }
+
+    @Test void releaseRefundsProjectWindowRequestsAndInputTokensIdempotently() {
+        properties.setEmbeddingRpm(1);
+        properties.setEmbeddingRpd(1);
+        properties.setEmbeddingTpm(100);
+        var reserved = quota.reserve("EMBEDDING", 100, 0);
+        assertThatThrownBy(() -> quota.reserve("EMBEDDING", 1, 0))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.getCode()).isEqualTo("AI_PROJECT_RATE_LIMITED"));
+
+        quota.release(reserved);
+        quota.release(reserved);
+
+        var windows = jdbc.queryForList(
+                "SELECT window_kind, requests, input_tokens FROM ai_project_windows WHERE model=?",
+                properties.getEmbeddingModel());
+        assertThat(windows).hasSize(2);
+        assertThat(windows).allSatisfy(row -> {
+            assertThat(((Number) row.get("requests")).longValue()).isZero();
+            assertThat(((Number) row.get("input_tokens")).longValue()).isZero();
+        });
+        assertThat(quota.reserve("EMBEDDING", 100, 0)).isNotNull();
+    }
 }

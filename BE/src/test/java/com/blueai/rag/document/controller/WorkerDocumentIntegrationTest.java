@@ -329,6 +329,47 @@ class WorkerDocumentIntegrationTest {
         assertThat(documentRepository.findByIdIncludingDeleted(id)).isPresent().get().extracting("deletedAt").isNotNull();
     }
 
+    @Test
+    void workerHeartbeatRenewsLeaseAndRejectsStaleOrDeletedAttempt() throws Exception {
+        String id = uploadDocument();
+        String attempt = claimAttempt(id);
+
+        Instant staleTimestamp = Instant.now().minusSeconds(3600);
+        jdbcTemplate.update("update rag_documents set processing_started_at = ? where id = ?",
+                java.sql.Timestamp.from(staleTimestamp), id);
+
+        mockMvc.perform(post("/api/v1/internal/documents/{id}/heartbeat", id)
+                        .header("X-Worker-Api-Key", "incorrect-key")
+                        .header("X-Worker-Attempt-Id", attempt))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_WORKER_API_KEY"));
+
+        mockMvc.perform(post("/api/v1/internal/documents/{id}/heartbeat", id)
+                        .header("X-Worker-Api-Key", WORKER_API_KEY)
+                        .header("X-Worker-Attempt-Id", "stale-attempt-id"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_PROCESSING_ATTEMPT"));
+
+        mockMvc.perform(post("/api/v1/internal/documents/{id}/heartbeat", id)
+                        .header("X-Worker-Api-Key", WORKER_API_KEY)
+                        .header("X-Worker-Attempt-Id", attempt))
+                .andExpect(status().isNoContent());
+
+        RagDocument renewed = documentRepository.findById(id).orElseThrow();
+        assertThat(renewed.getProcessingStartedAt()).isAfter(staleTimestamp);
+
+        mockMvc.perform(post("/api/v1/internal/documents/claim").header("X-Worker-Api-Key", WORKER_API_KEY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        documentService.softDelete(renewed.getOwnerId(), id);
+        mockMvc.perform(post("/api/v1/internal/documents/{id}/heartbeat", id)
+                        .header("X-Worker-Api-Key", WORKER_API_KEY)
+                        .header("X-Worker-Attempt-Id", attempt))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STALE_PROCESSING_ATTEMPT"));
+    }
+
     private String claimAttempt(String id) throws Exception {
         String body = mockMvc.perform(post("/api/v1/internal/documents/claim").header("X-Worker-Api-Key", WORKER_API_KEY))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(id))

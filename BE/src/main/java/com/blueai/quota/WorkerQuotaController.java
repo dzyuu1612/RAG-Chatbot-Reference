@@ -24,6 +24,7 @@ public class WorkerQuotaController {
     public record Input(@Min(1) @Max(30000) long inputBound) { }
     public record Usage(@NotNull AiTokenQuotaService.Reservation reservation,
                         @Min(0) long promptTokens, String measurement) { }
+    public record Release(@NotNull AiTokenQuotaService.Reservation reservation) { }
     @PostMapping("/reserve")
     AiTokenQuotaService.Reservation reserve(@RequestHeader(value="X-Worker-Api-Key", required=false) String provided,
                                            @Valid @RequestBody Input input) {
@@ -36,6 +37,12 @@ public class WorkerQuotaController {
         requireKey(provided);
         if ("COUNT_TOKENS".equals(usage.measurement())) quota.confirmCountedInput(usage.reservation(), usage.promptTokens());
         else quota.confirm(usage.reservation(), usage.promptTokens(), 0, usage.promptTokens());
+    }
+    @PostMapping("/release")
+    void release(@RequestHeader(value="X-Worker-Api-Key", required=false) String provided,
+                 @Valid @RequestBody Release release) {
+        requireKey(provided);
+        quota.release(release.reservation());
     }
     private void requireKey(String provided) {
         if (key.length == 0 || new String(key, StandardCharsets.UTF_8).equals("local-worker-api-key-change-before-production"))

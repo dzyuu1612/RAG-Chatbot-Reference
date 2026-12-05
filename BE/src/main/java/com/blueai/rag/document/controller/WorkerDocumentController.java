@@ -104,6 +104,17 @@ public class WorkerDocumentController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/{documentId}/heartbeat")
+    ResponseEntity<Void> heartbeat(
+            @RequestHeader(value = WORKER_API_KEY_HEADER, required = false) String apiKey,
+            @RequestHeader(value = WORKER_ATTEMPT_HEADER, required = false) String attemptId,
+            @PathVariable String documentId
+    ) {
+        requireWorkerApiKey(apiKey);
+        documentService.renewProcessingLease(documentId, attemptId);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/purge")
     ResponseEntity<Integer> purge(
             @RequestHeader(value = WORKER_API_KEY_HEADER, required = false) String apiKey,

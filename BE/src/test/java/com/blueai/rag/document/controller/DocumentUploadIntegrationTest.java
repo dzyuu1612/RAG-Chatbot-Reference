@@ -5,8 +5,10 @@ import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.repository.RefreshTokenRepository;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.rag.document.model.DocumentStatus;
 import com.blueai.rag.document.model.RagDocument;
 import com.blueai.rag.document.repository.RagDocumentRepository;
+import com.blueai.rag.document.service.DocumentIngestionTrigger;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -17,6 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -29,6 +32,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -60,6 +65,9 @@ class DocumentUploadIntegrationTest {
 
     @Autowired
     private PasswordEncoder passwordEncoder;
+
+    @SpyBean
+    private DocumentIngestionTrigger ingestionTrigger;
 
     @BeforeEach
     @AfterEach
@@ -373,6 +381,50 @@ class DocumentUploadIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_FILE_CONTENT"));
         assertNoDocumentStored();
+    }
+
+    @Test
+    void retryResetsFailedDocumentAndRejectsNonRetryableOrMissingFiles() throws Exception {
+        String token = registerAndGetAccessToken("retry-owner@example.com");
+        String uploadJson = uploadDocument(token, "retry-guide.txt", "Retryable document body");
+        String documentId = objectMapper.readTree(uploadJson).get("id").asText();
+
+        // PENDING_CHUNKING document is not retryable.
+        mockMvc.perform(post("/api/v1/documents/{documentId}/retry", documentId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DOCUMENT_NOT_RETRYABLE"));
+
+        RagDocument doc = documentRepository.findById(documentId).orElseThrow();
+        doc.markProcessing();
+        doc.markFailed("Rate limit exceeded", 1, java.time.Duration.ZERO);
+        documentRepository.saveAndFlush(doc);
+
+        clearInvocations(ingestionTrigger);
+        mockMvc.perform(post("/api/v1/documents/{documentId}/retry", documentId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(documentId))
+                .andExpect(jsonPath("$.status").value("PENDING_CHUNKING"))
+                .andExpect(jsonPath("$.failureReason").doesNotExist());
+        verify(ingestionTrigger).requestIngestion();
+
+        RagDocument reset = documentRepository.findById(documentId).orElseThrow();
+        assertThat(reset.getStatus()).isEqualTo(DocumentStatus.PENDING_CHUNKING);
+        assertThat(reset.getAttemptCount()).isZero();
+        assertThat(reset.getFailureReason()).isNull();
+        assertThat(reset.getProcessingAttemptId()).isNull();
+
+        // Missing stored file returns 404 DOCUMENT_FILE_NOT_FOUND when FAILED.
+        reset.markProcessing();
+        reset.markFailed("Rate limit exceeded", 1, java.time.Duration.ZERO);
+        documentRepository.saveAndFlush(reset);
+        Files.deleteIfExists(TEST_STORAGE.resolve(reset.getStorageKey()));
+
+        mockMvc.perform(post("/api/v1/documents/{documentId}/retry", documentId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("DOCUMENT_FILE_NOT_FOUND"));
     }
 
     private void assertNoDocumentStored() throws Exception {
