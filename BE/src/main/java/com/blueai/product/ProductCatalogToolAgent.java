@@ -43,7 +43,7 @@ public class ProductCatalogToolAgent {
     private static final BigDecimal MAX_DATA_MB = new BigDecimal("1000000000");
 
     private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
-    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN", "BRL");
+    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "CHF", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN", "BRL");
     private static final Set<String> VALID_NETWORKS = Set.of("4G", "5G");
     private static final Map<String, String> CANONICAL_REGIONS = Map.of(
             "global", "Global",
@@ -56,15 +56,17 @@ public class ProductCatalogToolAgent {
     );
 
     private static final Pattern TRIVIAL_GREETING = Pattern.compile(
-            "^[¡¿ ]*(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|hola|buenos\\s+dias|buenas\\s+tardes|buenas\\s+noches|que\\s+tal|buenas|ola|oi|bom\\s+dia|boa\\s+tarde|boa\\s+noite|tudo\\s+bem|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
+            "^[¡¿ ]*(?:hi|hello|hey|xin chao|chao(?: ban| shop| ad)?|good (?:morning|afternoon|evening)|how are you|hello how are you|what'?s up|bonjour|bonsoir|salut|hola|buenos\\s+dias|buenas\\s+tardes|buenas\\s+noches|que\\s+tal|buenas|ola|oi|bom\\s+dia|boa\\s+tarde|boa\\s+noite|tudo\\s+bem|hallo|guten\\s+(?:morgen|tag|abend)|servus|gruss\\s+gott|gruess\\s+gott|gruezi|wie\\s+geht\\s+es(?:\\s+ihnen)?|你好|您好|早上好|晚上好|早安|午安|晚安|哈囉|안녕(?:하세요|하십니까)?|반갑습니다|こんにちは|こんばんは|おはようございます)[!.,? ]*$");
 
     private static final Pattern LANGUAGE_ONLY_SWITCH = Pattern.compile(
-            "^(?:(?:can|could|would) you )?(?:please )?(?:(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? )?(?:english|tieng anh|vietnamese|tieng viet|simplified chinese|traditional chinese|chinese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|korean|tieng han|japanese|tieng nhat|spanish|castilian|tieng tay ban nha|portuguese|tieng bo dao nha)(?: please)?[!.,? ]*$"
-                    + "|^(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng anh|english|tieng viet|vietnamese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|tieng han|korean|tieng nhat|japanese|tieng tay ban nha|spanish|tieng bo dao nha|portuguese)(?: gian the)?(?: nhe| giup minh| dum minh)?[!.,? ]*$"
-                    + "|^(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?(?:responde|responda|respondeme|responder|contesta|conteste|contestame|contestar|habla|hable|hablame|hablar|escribe|escribeme|escribir|cambia|cambiar|pasate|pasa)(?: (?:en|a|al))? (?:espanol|castellano|portugues|ingles|vietnamita|chino(?: simplificado| tradicional)?|coreano|japones|frances|ruso|tailandes)(?: por favor| gracias)?[!.,? ]*$"
+            "^(?:(?:can|could|would) you )?(?:please )?(?:(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? )?(?:english|tieng anh|vietnamese|tieng viet|simplified chinese|traditional chinese|chinese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|korean|tieng han|japanese|tieng nhat|spanish|castilian|tieng tay ban nha|portuguese|tieng bo dao nha|german|tieng duc)(?: please)?[!.,? ]*$"
+                    + "|^(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng anh|english|tieng viet|vietnamese|tieng trung(?: phon the)?|tieng hoa(?: phon the)?|tieng han|korean|tieng nhat|japanese|tieng tay ban nha|spanish|tieng bo dao nha|portuguese|tieng duc|german)(?: gian the)?(?: nhe| giup minh| dum minh)?[!.,? ]*$"
+                    + "|^(?:(?:por favor )?(?:puedes |podrias |puede |podria )?)?(?:responde|responda|respondeme|responder|contesta|conteste|contestame|contestar|habla|hable|hablame|hablar|escribe|escribeme|escribir|cambia|cambiar|pasate|pasa)(?: (?:en|a|al))? (?:espanol|castellano|portugues|aleman|ingles|vietnamita|chino(?: simplificado| tradicional)?|coreano|japones|frances|ruso|tailandes)(?: por favor| gracias)?[!.,? ]*$"
                     + "|^(?:por favor )?(?:en )?(?:espanol|castellano|portugues)(?: por favor| gracias)?[!.,? ]*$"
-                    + "|^(?:(?:por favor )?(?:podes |podias |pode |poderia )?)?(?:responde|responda|responde-?me|responder|fala|fale|fala-?me|falar|escreve|escreva|escreve-?me|escrever|explica|explique|explica-?me|explicar|muda|mude|mudar|troca|troque|trocar|continua|continue|continuar)(?: (?:em|para|a))? (?:portugues|ingles|vietnamita|chines(?: simplificado| tradicional)?|coreano|japones|frances|russo|tailandes|espanhol|castelhano)(?: por favor| obrigad[oa])?[!.,? ]*$"
+                    + "|^(?:(?:por favor )?(?:podes |podias |pode |poderia )?)?(?:responde|responda|responde-?me|responder|fala|fale|fala-?me|falar|escreve|escreva|escreve-?me|escrever|explica|explique|explica-?me|explicar|muda|mude|mudar|troca|troque|trocar|continua|continue|continuar)(?: (?:em|para|a))? (?:portugues|alemao|ingles|vietnamita|chines(?: simplificado| tradicional)?|coreano|japones|frances|russo|tailandes|espanhol|castelhano)(?: por favor| obrigad[oa])?[!.,? ]*$"
                     + "|^(?:por favor )?(?:em )?portugues(?: por favor| obrigad[oa])?[!.,? ]*$"
+                    + "|^(?:bitte )?(?:(?:kannst|konntest|koenntest) du |(?:konnen|koennen|konnten|koennten|wurden|wuerden|mochten|moechten) sie )?(?:mir |uns )?(?:bitte )?(?:antworte(?:n sie)?|beantworte(?:n sie)?|sprich|sprechen sie|rede(?:n sie)?|erklare(?:n sie)?|erklaere(?:n sie)?|schreib(?:e|en sie)?|wechsel(?:n sie)?|fahre(?:n sie)?|mach(?:e|en sie)?|nutze(?:n sie)?|verwende(?:n sie)?)(?: (?:auf|in|ins|zu|zur|zum))? (?:deutsch|englisch|vietnamesisch|chinesisch|koreanisch|japanisch|franzosisch|franzoesisch|spanisch|portugiesisch|russisch|thailandisch|thailaendisch)(?: bitte| danke)?[!.,? ]*$"
+                    + "|^(?:bitte )?(?:(?:auf|in|ins) )?deutsch(?: bitte| danke)?[!.,? ]*$"
                     + "|^(?:请|請|麻煩|麻烦)?\\s*(?:用|使用|以|改用|切换到|切換到|換成|换成)?(?:简体中文|简体汉语|繁体中文|繁體中文|正体中文|正體中文|台湾中文|台灣中文|臺灣中文|香港中文|中文|汉语|漢語|簡體中文|英语|英文|英語|越南语|越南語|韩语|韓語|韩文|韓文|日语|日語|日文)(?:回答|回复|回覆|解释|解釋|继续|繼續|交流|沟通|溝通)?[。！.! ]*$"
                     + "|^(?:한국어|한국말|조선말|영어|베트남어|중국어)(?:로|으로)?(?:\\s*(?:답변|대답|설명|말|이야기|계속|응답|작성|번역|해\\s*주|해주세요|해줘))?[.! ]*$"
                     + "|^(?:日本語|英語|ベトナム語|中国語|韓国語)(?:で|に)?(?:回答|返答|説明|話|書|お願い|続け|変更|切り替え)?(?:ください|お願いします)?[。！.! ]*$");
@@ -81,7 +83,7 @@ public class ProductCatalogToolAgent {
               "bundle_query": string | null,
               "min_days": integer (1..3650) | null,
               "max_budget_amount": positive number | null,
-              "max_budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | "BRL" | null,
+              "max_budget_currency": "VND" | "USD" | "EUR" | "CHF" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | "BRL" | null,
               "data_gb": positive number | null,
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
@@ -941,6 +943,7 @@ public class ProductCatalogToolAgent {
                 || ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)
                 || ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(trimmed)
                 || ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(trimmed)
+                || ReplyLanguagePolicy.isGermanLanguageOnlyRequest(trimmed)
                 || ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)) {
             return true;
         }

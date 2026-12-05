@@ -144,6 +144,18 @@ class ProductCatalogToolAgentTest {
         } finally {
             if (prevPt == null) System.clearProperty(ptFlag); else System.setProperty(ptFlag, prevPt);
         }
+        String deFlag = "blueai.chat.german-enabled";
+        String prevDe = System.getProperty(deFlag);
+        System.setProperty(deFlag, "true");
+        try {
+            for (String gate : List.of("Hallo", "Guten Morgen", "Guten Tag", "Guten Abend", "Servus",
+                    "Antworten Sie auf Deutsch", "Auf Deutsch bitte", "Deutsch bitte")) {
+                assertThat(agent.resolve(gate, List.of(), false, null).outcome())
+                        .as(gate).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            }
+        } finally {
+            if (prevDe == null) System.clearProperty(deFlag); else System.setProperty(deFlag, prevDe);
+        }
 
         verifyNoInteractions(completionClient);
     }
@@ -443,6 +455,11 @@ class ProductCatalogToolAgentTest {
                 .contains("SANDBOX")
                 .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("pt-PT", true)))
                 .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("pt-BR", true)));
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("de", true)))
+                .contains("SANDBOX")
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("de-DE", true)))
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("de-AT", true)))
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("de-CH", true)));
     }
 
     @Test

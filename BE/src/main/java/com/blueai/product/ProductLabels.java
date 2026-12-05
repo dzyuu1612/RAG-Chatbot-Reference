@@ -19,6 +19,7 @@ final class ProductLabels {
                 : lower.startsWith("ja") ? Locale.JAPAN : lower.startsWith("fr") ? Locale.FRANCE
                 : lower.startsWith("es") ? Locale.forLanguageTag("es-ES")
                 : lower.startsWith("pt") ? Locale.forLanguageTag("pt-PT")
+                : lower.startsWith("de") ? Locale.GERMANY
                 : lower.startsWith("th") ? Locale.forLanguageTag("th-TH")
                 : lower.startsWith("ru") ? Locale.forLanguageTag("ru-RU") : Locale.forLanguageTag("vi-VN");
     }

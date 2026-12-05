@@ -7,25 +7,26 @@ import java.util.regex.Pattern;
 /** A missing currency remains a pending field; it is never guessed or converted. */
 final class ProductBudgetInput {
     private ProductBudgetInput() { }
-    private static final Pattern MARKER=Pattern.compile("\\b(?:no more than|at most|up to|within|under|below|budget|maximum|max|presupuesto|menos de|como maximo|maximo|no mas de|hasta|orcamento|no maximo|nao mais de|nao mais que|ate|abaixo de|dentro de)\\b|khong qua|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?|予算(?:は|が|を)?|上限(?:は|が)?|\\b(?:moins de|au maximum|pas plus de)\\b");
-    private static final Pattern STRONG=Pattern.compile("\\b(?:budget|presupuesto|orcamento)\\b|ngan sach|预算|預算|예산|予算|งบ(?:ประมาณ)?");
-    private static final Pattern MONEY=Pattern.compile("(?<![a-z0-9.\\-])(vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong|đ|dollars?)?(?![a-z0-9])");
-    private static final Pattern NON_MONEY_UNIT=Pattern.compile("^\\s*(?:gb|mb|tb|go|mo|dias?|semanas?|mes(?:es)?|horas?|anos?|personas?|pessoas?|planes?|planos?|paquetes?|pacotes?|opcoes?|gigas?|megas?|teras?|jours?|semaines?|mois|heures?|ans?|annees?|personnes?|esims?|sims?|forfaits?|days?|weeks?|วัน|สัปดาห์|เดือน|ชั่วโมง|ปี|คน|รายการ|กิกะไบต์|เมกะไบต์|ngay|tuan|nguoi|people|persons?|天|日|일|명|개|週間|人|名|枚|гб|мб|тб|дн(?:я|ей)|день|недел[яиь]|месяц(?:а|ев)?|человек|людей|сим(?:ок|ка|ки)?|пакет(?:а|ов)?)(?![a-z\\p{IsCyrillic}])");
-    private static final Pattern REMOVE=Pattern.compile("(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없|予算(?:の)?(?:制限|上限)?(?:は|を)?(?:なし|不要|解除|取り消し|設けない)|(?:sans|pas de|aucune)\\s+limite\\s+de\\s+budget|sans\\s+budget|(?:supprimer|enlever|retirer)\\s+la\\s+limite\\s+de\\s+budget|(?:sin|quitar|eliminar|cancelar)\\s+(?:el\\s+)?(?:limite\\s+de\\s+)?presupuesto|presupuesto\\s+ilimitado|(?:sem|tirar|remover|eliminar|cancelar)\\s+(?:o\\s+)?(?:limite\\s+de\\s+)?orcamento|orcamento\\s+ilimitado|(?:без|убрать|убери|снять|отменить|удалить)\\s+(?:ограничени[яей]\\s+(?:по\\s+)?(?:бюджет[ау]?|budget)|бюджет(?:\\s+не\\s+ограничен)?|budget)|(?:бюджет|budget)\\s+не\\s+(?:ограничен|важен)|нет\\s+ограничений\\s+по\\s+бюджету|ไม่จำกัด(?:งบ(?:ประมาณ)?|\s*budget)|ไม่มี(?:งบ|budget)\s*จำกัด|ไม่จำกัดราคา|ยกเลิก(?:ขีดจำกัด)?(?:งบ(?:ประมาณ)?|\s*budget)|ลบ(?:ขีดจำกัด)?(?:งบ(?:ประมาณ)?|\s*budget)|ไม่ต้องจำกัด(?:งบ|\s*budget)|เอาวงเงิน(?:งบ|\s*budget)\s*ออก");
-    private static final Pattern VALUE=Pattern.compile("^(vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다|以内|以內|以下|まで|で|に|です|お願いします|お願い|探してください|おすすめしてください|にしてください|でお願いします|で探してください|でおすすめしてください|svp|s['’]?il\\s+vous\\s+plait|s\\s+il\\s+vous\\s+plait|merci|por\\s+favor|porfa|gracias|obrigad[oa]|no\\s+maximo|como\\s+maximo|maximum|maximo|max|пожалуйста|ครับ|ค่ะ|คะ|นะ))*[.!。 ]*$");
-    private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with)\\b)"));
-    private static final Pattern CURRENCY=Pattern.compile("^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|幣別(?:是|為)?|통화는|통화|通貨は|通貨|devise(?:\\s+est)?|(?:la\\s+)?(?:moneda|divisa)(?:\\s+es)?|(?:a\\s+)?moeda(?:\\s+e)?|em|en|валюта|в|สกุลเงิน(?:คือ|เป็น)?|เป็นสกุลเงิน|เป็น)\\s*[:：]?\\s*)?(vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong)(?:으로|로|で)?(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다|해\\s*주세요|お願いします|です|にしてください|svp|s['’]?il\\s+vous\\s+plait|s\\s+il\\s+vous\\s+plait|merci|por\\s+favor|porfa|gracias|obrigad[oa]|пожалуйста|ครับ|ค่ะ|คะ|นะ))?[.!。 ]*$");
+    private static final Pattern MARKER=Pattern.compile("(?iu)\\b(?:no more than|at most|up to|within|under|below|budget|maximum|max\\.?|presupuesto|menos de|como maximo|maximo|no mas de|hasta|orcamento|no maximo|nao mais de|nao mais que|ate|abaixo de|dentro de|weniger als|unter|h[oö]chstens|hoechstens|maximal|nicht mehr als|bis(?:\\s+zu)?|im rahmen von)\\b|khong qua|duoi|toi da|ngan sach|预算|預算|低于|低於|不超过|不超過|예산(?:은|이|을)?|최대\\s*(?:금액|가격)?|予算(?:は|が|を)?|上限(?:は|が)?|\\b(?:moins de|au maximum|pas plus de)\\b");
+    private static final Pattern STRONG=Pattern.compile("(?iu)\\b(?:budget|presupuesto|orcamento)\\b|ngan sach|预算|預算|예산|予算|งบ(?:ประมาณ)?");
+    private static final Pattern MONEY=Pattern.compile("(?<![a-z0-9.\\-])(vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong|đ|dollars?)?(?![a-z0-9])");
+    private static final Pattern NON_MONEY_UNIT=Pattern.compile("(?iu)^\\s*(?:gb|mb|tb|go|mo|gigabytes?|megabytes?|terabytes?|tage?n?|wochen?|monate?n?|stunden?|jahre?n?|personen?|leute|tarife?n?|pakete?n?|optionen?|dias?|semanas?|mes(?:es)?|horas?|anos?|personas?|pessoas?|planes?|planos?|paquetes?|pacotes?|opcoes?|gigas?|megas?|teras?|jours?|semaines?|mois|heures?|ans?|annees?|personnes?|esims?|sims?|forfaits?|days?|weeks?|วัน|สัปดาห์|เดือน|ชั่วโมง|ปี|คน|รายการ|กิกะไบต์|เมกะไบต์|ngay|tuan|nguoi|people|persons?|天|日|일|명|개|週間|人|名|枚|гб|мб|тб|дн(?:я|ей)|день|недел[яиь]|месяц(?:а|ев)?|человек|людей|сим(?:ок|ка|ки)?|пакет(?:а|ов)?)(?![a-z\\p{IsCyrillic}])");
+    private static final Pattern REMOVE=Pattern.compile("(?iu)(?:no|without|remove|drop|cancel)\\s+(?:the\\s+)?(?:budget(?:\\s+limit)?|price limit)|unlimited budget|khong gioi han ngan sach|bo (?:gioi han )?ngan sach|不限预算|不限預算|不限制预算|不限制預算|取消预算(?:限制)?|取消預算(?:限制)?|예산\\s*(?:제한)?(?:은|이|을|는)?\\s*(?:없|취소|제거|빼)|예산에\\s*제한.*없|予算(?:の)?(?:制限|上限)?(?:は|を)?(?:なし|不要|解除|取り消し|設けない)|(?:sans|pas de|aucune)\\s+limite\\s+de\\s+budget|sans\\s+budget|(?:supprimer|enlever|retirer)\\s+la\\s+limite\\s+de\\s+budget|(?:sin|quitar|eliminar|cancelar)\\s+(?:el\\s+)?(?:limite\\s+de\\s+)?presupuesto|presupuesto\\s+ilimitado|(?:sem|tirar|remover|eliminar|cancelar)\\s+(?:o\\s+)?(?:limite\\s+de\\s+)?orcamento|orcamento\\s+ilimitado|(?:kein(?:e|en)?|ohne|entfernen|streichen|l[oö]schen|loeschen)\\s+(?:(?:das|den|ein(?:en)?)\\s+)?(?:budget(?:limit)?|preislimit)|unbegrenztes\\s+budget|budget\\s+unbegrenzt|(?:без|убрать|убери|снять|отменить|удалить)\\s+(?:ограничени[яей]\\s+(?:по\\s+)?(?:бюджет[ау]?|budget)|бюджет(?:\\s+не\\s+ограничен)?|budget)|(?:бюджет|budget)\\s+не\\s+(?:ограничен|важен)|нет\\s+ограничений\\s+по\\s+бюджету|ไม่จำกัด(?:งบ(?:ประมาณ)?|\s*budget)|ไม่มี(?:งบ|budget)\s*จำกัด|ไม่จำกัดราคา|ยกเลิก(?:ขีดจำกัด)?(?:งบ(?:ประมาณ)?|\s*budget)|ลบ(?:ขีดจำกัด)?(?:งบ(?:ประมาณ)?|\s*budget)|ไม่ต้องจำกัด(?:งบ|\s*budget)|เอาวงเงิน(?:งบ|\s*budget)\s*ออก");
+    private static final Pattern VALUE=Pattern.compile("(?iu)^(vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|\\$|€|¥)?\\s*(\\d+(?:[.,]\\d+)*)(?:\\s*(k|nghin|ngan|trieu|million|만|천))?\\s*(vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong|đ|dollars?)?(?:\\s*(?:please|nhe|a|thoi|谢谢|謝謝|이하|이내|미만|까지|으로|로|예요|이에요|입니다|찾아\\s*주세요|추천해\\s*주세요|알려\\s*주세요|부탁합니다|부탁드립니다|以内|以內|以下|まで|で|に|です|お願いします|お願い|探してください|おすすめしてください|にしてください|でお願いします|で探してください|でおすすめしてください|svp|s['’]?il\\s+vous\\s+plait|s\\s+il\\s+vous\\s+plait|merci|por\\s+favor|porfa|gracias|obrigad[oa]|no\\s+maximo|como\\s+maximo|maximum|maximo|max|bitte|danke|vielen\\s+dank|h[oö]chstens|hoechstens|maximal|пожалуйста|ครับ|ค่ะ|คะ|นะ))*[.!。 ]*$");
+    private static final Pattern CLAUSE_VALUE=Pattern.compile(VALUE.pattern().replace("[.!。 ]*$","(?=$|[;，。]|,?\\s+(?:and|va|cho|for|with|und|f[uü]r|fuer|mit)\\b)"));
+    private static final Pattern CURRENCY=Pattern.compile("(?iu)^(?:(?:currency is|currency|tien te la|tien te|货币|貨幣|幣別(?:是|為)?|통화는|통화|通貨は|通貨|devise(?:\\s+est)?|(?:la\\s+)?(?:moneda|divisa)(?:\\s+es)?|(?:a\\s+)?moeda(?:\\s+e)?|w[aä]hrung(?:\\s+ist)?|waehrung(?:\\s+ist)?|in|em|en|валюта|в|สกุลเงิน(?:คือ|เป็น)?|เป็นสกุลเงิน|เป็น)\\s*[:：]?\\s*)?(vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong)(?:으로|로|で)?(?:\\s*(?:please|nhe|a|谢谢|謝謝|예요|이에요|입니다|해\\s*주세요|お願いします|です|にしてください|svp|s['’]?il\\s+vous\\s+plait|s\\s+il\\s+vous\\s+plait|merci|por\\s+favor|porfa|gracias|obrigad[oa]|bitte|danke|vielen\\s+dank|пожалуйста|ครับ|ค่ะ|คะ|นะ))?[.!。 ]*$");
     private static String normalizeCurrency(String code) {
         if(code==null)return null;
-        String folded=("dong".equals(code)||"đ".equals(code))?"vnd":code;
-        return folded.matches("vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn")?folded.toUpperCase(Locale.ROOT):null;
+        String lower=code.toLowerCase(Locale.ROOT);
+        String folded=("dong".equals(lower)||"đ".equals(lower))?"vnd":lower;
+        return folded.matches("vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn")?folded.toUpperCase(Locale.ROOT):null;
     }
     private static String currencyWords(String text) {
         String preserved=text
                 .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
                 .replaceAll("(?iu)^(\\s*(?:tiền\\s+tệ(?:\\s+là)?\\s*[:：]?\\s*)?)[đ₫]((?:\\s*(?:nhé|nhe|ạ|a|please))?[.!。 ]*)$","$1vnd$2");
         String value=JapaneseSalesInput.money(TraditionalChineseSalesInput.money(
-                ThaiSalesInput.money(RussianSalesInput.money(PortugueseSalesInput.money(FrenchSalesInput.money(SpanishSalesInput.money(preserved)))))))
+                ThaiSalesInput.money(RussianSalesInput.money(GermanSalesInput.money(PortugueseSalesInput.money(FrenchSalesInput.money(SpanishSalesInput.money(preserved))))))))
                 .replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");
         return value.replaceFirst("^원(?=[.!。 ]*$)","krw");
@@ -40,7 +41,7 @@ final class ProductBudgetInput {
             var marker=MARKER.matcher(text);
             boolean limit=false;
             while(marker.find()) {
-                String tail=text.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is|de|es(?:\\s+de)?|e(?:\\s+de)?)\\b|[:：]|[-—–](?=\\s)|は|が|を)?\\s*","");
+                String tail=text.substring(marker.end()).replaceFirst("(?iu)^\\s*(?:(?:la|is|de|es(?:\\s+de)?|e(?:\\s+de)?|ist|betr[aä]gt|betraegt|liegt\\s+bei|von)\\b|[:：]|[-—–](?=\\s)|は|が|を)?\\s*","");
                 var money=MONEY.matcher(tail);
                 if(money.lookingAt()&&!NON_MONEY_UNIT.matcher(tail.substring(money.end())).find())limit=true;
             }
@@ -49,7 +50,7 @@ final class ProductBudgetInput {
             return STRONG.matcher(text).find()||limit||explicitMoney||REMOVE.matcher(text).find()
                     ||(pending||amount!=null)&&CURRENCY.matcher(text.strip()).matches()
                     ||pending&&VALUE.matcher(text.strip()).matches()
-                    ||amount!=null&&Pattern.compile("^(?:increase|raise|change|tang|doi|改为|改為|提高|換成|調高|aumentar|subir|cambiar(?:lo)?|alterar|mudar|trocar)\\s*(?:it\\s*)?(?:to|len|thanh|為|a|en|para)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong)?[.!。 ]*$").matcher(text).matches();
+                    ||amount!=null&&Pattern.compile("(?iu)^(?:increase|raise|change|tang|doi|改为|改為|提高|換成|調高|aumentar|subir|cambiar(?:lo)?|alterar|mudar|trocar|erh[oö]hen|erhoehen|anheben|[aä]ndern|aendern|wechseln)\\s*(?:it\\s*|es\\s*)?(?:to|len|thanh|為|a|en|para|auf|zu|in)?\\s*\\d+(?:[.,]\\d+)*\\s*(?:k|vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|dong)?[.!。 ]*$").matcher(text).matches();
         }
         void apply(String text) {
             text=currencyWords(text);
@@ -61,9 +62,9 @@ final class ProductBudgetInput {
             String value=text.strip();
             var marker=MARKER.matcher(value);
             if(marker.find()) {
-                String afterMarker=value.substring(marker.end()).replaceFirst("^\\s*(?:(?:la|is|de|es(?:\\s+de)?|e(?:\\s+de)?)\\b|[:：]|[-—–](?=\\s)|は|が|を)?\\s*","");
+                String afterMarker=value.substring(marker.end()).replaceFirst("(?iu)^\\s*(?:(?:la|is|de|es(?:\\s+de)?|e(?:\\s+de)?|ist|betr[aä]gt|betraegt|liegt\\s+bei|von)\\b|[:：]|[-—–](?=\\s)|は|が|を)?\\s*","");
                 if(!afterMarker.replaceAll("\\D","").isEmpty()||CURRENCY.matcher(afterMarker).matches())value=afterMarker;
-            } else if(amount!=null)value=value.replaceFirst("^(?:increase|raise|change|tang|doi|改为|改為|提高|換成|調高|aumentar|subir|cambiar(?:lo)?|alterar|mudar|trocar)\\s*(?:it\\s*)?(?:to|len|thanh|為|a|en|para)?\\s*","");
+            } else if(amount!=null)value=value.replaceFirst("(?iu)^(?:increase|raise|change|tang|doi|改为|改為|提高|換成|調高|aumentar|subir|cambiar(?:lo)?|alterar|mudar|trocar|erh[oö]hen|erhoehen|anheben|[aä]ndern|aendern|wechseln)\\s*(?:it\\s*|es\\s*)?(?:to|len|thanh|為|a|en|para|auf|zu|in)?\\s*","");
             var codeOnly=CURRENCY.matcher(value);
             if(codeOnly.matches()){applyCurrency(normalizeCurrency(codeOnly.group(1)));return;}
             // Scan the money clause, never quantity/duration numbers elsewhere in the request.
@@ -80,7 +81,7 @@ final class ProductBudgetInput {
             String remainder=value.substring(span[1]).strip();
             String firstClause=remainder.split("[,;，、。]",2)[0].strip();
             if(!VALUE.matcher("1 vnd "+firstClause).matches()
-                    &&!Pattern.compile("^[,;，、。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom|et|pour|avec|par|y|e|para|con|com|por|cada|por pessoa|por esim|todo o grupo)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)|^(?<!\\p{L})(?:и|на|в|во|для|пожалуйста)(?!\\p{L})|^(?:สำหรับ|เพื่อ|ไป|ต่อคน|ต่อรายการ|ต่อซิม|ทั้งกลุ่ม|ทั้งหมด|รวม|และ|ครับ|ค่ะ|คะ|นะ)").matcher(remainder).find()) {
+                    &&!Pattern.compile("(?iu)^[,;，、。]|^(?:and|va|cho|for|with|moi nguoi|moi sim|per person|per esim|each person|ca nhom|et|pour|avec|par|y|e|para|con|com|por|cada|por pessoa|por esim|todo o grupo|und|f[uü]r|fuer|mit|pro\\s+person|pro\\s+esim|je\\s+person|je\\s+esim|f[uü]r\\s+die\\s+ganze\\s+gruppe|fuer\\s+die\\s+ganze\\s+gruppe|f[uü]r\\s+alle|fuer\\s+alle|bitte|danke)\\b|^每(?:人|张|張)|^1인당|^(?:1人|1枚|一人|一枚|グループ|全員)|^(?<!\\p{L})(?:и|на|в|во|для|пожалуйста)(?!\\p{L})|^(?:สำหรับ|เพื่อ|ไป|ต่อคน|ต่อรายการ|ต่อซิม|ทั้งกลุ่ม|ทั้งหมด|รวม|และ|ครับ|ค่ะ|คะ|นะ)").matcher(remainder).find()) {
                 amount=null;pending=true;return;
             }
             String prefix=matcher.group(1),suffix=matcher.group(4);
