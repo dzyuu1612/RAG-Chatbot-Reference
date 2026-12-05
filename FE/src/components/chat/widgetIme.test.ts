@@ -40,6 +40,7 @@ afterEach(() => {
 describe('standalone widget IME submission', () => {
   it.each([
     ['Chinese', '你', '你好，请问价格？'],
+    ['Traditional Chinese', '繁體', '請問有支援台灣的 eSIM 方案嗎？'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
     ['Thai', 'ช่วย', 'ติดตั้ง eSIM บน iPhone ยังไง'],
   ])('confirms %s composition without sending, guards Safari compositionend timing, then sends on the next Enter', async (_language, partial, complete) => {
@@ -168,7 +169,72 @@ describe('standalone widget IME submission', () => {
     expect(input.value).toBe('Quel forfait pour Paris ?');
   });
 
+  it('handles Traditional Chinese Content-Language on 429, !response.ok, 401/410 reconnect failure, and openSession errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'zh-TW', 'Retry-After': '19' },
+    }));
+    input.value = '請問台灣 eSIM 價格是多少？';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 秒'));
+    expect(input.value).toBe('請問台灣 eSIM 價格是多少？');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': 'zh-TW' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('無法傳送訊息，請稍後再試。'));
+    expect(input.value).toBe('請問台灣 eSIM 價格是多少？');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 410,
+      headers: { 'Content-Language': 'zh-TW' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'zh-TW', 'Retry-After': '12' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('對話工作階段已過期。請求次數過多，請於 12 秒後再試。'));
+    expect(input.value).toBe('請問台灣 eSIM 價格是多少？');
+  });
+
+  it('handles Traditional Chinese Content-Language on 401 reconnect failure and initial openSession errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 401,
+      headers: { 'Content-Language': 'zh-TW' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 503,
+      headers: { 'Content-Language': 'zh-TW' },
+    }));
+    input.value = '請問台灣 eSIM 價格是多少？';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('對話工作階段已過期。聊天機器人尚未發布或暫時無法使用。'));
+    expect(input.value).toBe('請問台灣 eSIM 價格是多少？');
+
+    const freshScript = document.createElement('script');
+    freshScript.dataset.botKey = 'ime-widget-zh-tw-open';
+    freshScript.dataset.apiBase = 'https://example.test';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
+    new Function(source)();
+    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-zh-tw-open"]')!;
+    try {
+      const freshShadow = freshMount.shadowRoot!;
+      fetchMock.mockResolvedValueOnce(new Response(null, {
+        status: 503,
+        headers: { 'Content-Language': 'zh-TW' },
+      }));
+      freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('聊天機器人尚未發布或暫時無法使用。'));
+    } finally {
+      freshMount.remove();
+    }
+  });
+
   it.each([
+    ['zh-TW', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
     ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
     ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
     ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],

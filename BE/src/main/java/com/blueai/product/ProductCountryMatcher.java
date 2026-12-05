@@ -36,9 +36,9 @@ final class ProductCountryMatcher {
     private static final Pattern US_VIETNAMESE = Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})");
     private static final Pattern ISO_TWO_LETTER = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])");
     private static final Pattern NEGATIVE_CLAUSE_SPLIT = Pattern.compile(
-            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到");
+            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到|只要去");
     private static final Pattern NEGATIVE_PREFIX = Pattern.compile(
-            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non|sans|sauf|hors|excepte)\\b|instead of|rather than|au lieu (?:de|du|des|d['’])|thay vi|不去|不去往|不是|而不是|除了|不包括");
+            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non|sans|sauf|hors|excepte)\\b|instead of|rather than|au lieu (?:de|du|des|d['’])|thay vi|不去|不去往|不要去|不是|而不是|除了|不包括|不含");
     private static final Pattern NEGATIVE_RUSSIAN_PREFIX = Pattern.compile(
             "(?<!\\p{L})(?:не(?:\\s+(?:хочу|буду|надо|нужна|нужен|поеду|еду|лечу|планирую))?(?:\\s+(?:в|во|на|для))?|кроме|без|вместо|за\\s+исключением)\\s*$");
     private static final Pattern NEGATIVE_KOREAN_SUFFIX = Pattern.compile(
@@ -59,7 +59,10 @@ final class ProductCountryMatcher {
 
     static CountryInput countryInput(String text, boolean shorthandAllowed, boolean countrySlot) {
         String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        String base = Normalizer.normalize(RussianSalesInput.destination(JapaneseSalesInput.destinationText(ThaiSalesInput.destinations(nfkc))), Normalizer.Form.NFC);
+        String base = Normalizer.normalize(
+                RussianSalesInput.destination(JapaneseSalesInput.destinationText(
+                        ThaiSalesInput.destinations(TraditionalChineseSalesInput.destinationText(nfkc)))),
+                Normalizer.Form.NFC);
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
         List<Integer> endMap = new ArrayList<>(base.length() + 8);
@@ -124,7 +127,7 @@ final class ProductCountryMatcher {
             if (accepted.stream().noneMatch(other -> match.start() < other.end() && other.start() < match.end())) {
                 accepted.add(match);
                 String before = ProductCatalogService.normalize(base.substring(0, Math.min(match.start(), base.length())));
-                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\b(?:not\\s+only|pas\\s+seulement)\\b", ""));
+                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\b(?:not\\s+only|pas\\s+seulement)\\b", ""), -1);
                 String clause = clauses.length == 0 ? "" : clauses[clauses.length - 1];
                 boolean negative = NEGATIVE_PREFIX.matcher(clause).find()
                         || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find();
@@ -376,8 +379,19 @@ final class ProductCountryMatcher {
         countries.put("гонконг", "HK");
         countries.put("ตุรกี", "TR");
         countries.put("台湾", "TW");
+        countries.put("臺灣", "TW");
+        countries.put("台灣", "TW");
         countries.put("香港", "HK");
         countries.put("韩国", "KR");
+        countries.put("南韓", "KR");
+        countries.put("韓國", "KR");
+        countries.put("紐西蘭", "NZ");
+        countries.put("澳洲", "AU");
+        countries.put("義大利", "IT");
+        countries.put("荷蘭", "NL");
+        countries.put("星加坡", "SG");
+        countries.put("中國大陸", "CN");
+        countries.put("大陸", "CN");
         countries.put("usa", "US");
         countries.put("アメリカ", "US");
         countries.put("米国", "US");

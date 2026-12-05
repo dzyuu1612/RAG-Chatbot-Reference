@@ -111,6 +111,7 @@ describe('Dialog language dictionaries', () => {
   });
 
   it.each([
+    ['zh-TW', 'zh-HK', '您好'],
     ['th-TH', 'th', 'สวัสดี'],
     ['ko-KR', 'ko', '안녕하세요'],
   ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
@@ -122,6 +123,7 @@ describe('Dialog language dictionaries', () => {
   });
 
   it.each([
+    ['zh-TW', 'zh-HK'],
     ['fr-FR', 'fr'],
     ['ru-RU', 'ru'],
     ['th-TH', 'th'],
@@ -132,6 +134,7 @@ describe('Dialog language dictionaries', () => {
       ...node,
       translations: {
         en: { responseText: 'Hello' },
+        'zh-HK': { responseText: 'zh-HK-legacy' },
         fr: { responseText: 'fr-legacy' },
         ru: { responseText: 'ru-legacy' },
         th: { responseText: 'th-legacy' },
@@ -143,8 +146,31 @@ describe('Dialog language dictionaries', () => {
     const edit = patchDialogReply(original, canonical, { responseText: 'canonical-after' });
     expect(edit.translations?.[legacy]).toBeUndefined();
     expect(edit.translations?.[canonical]).toEqual({ responseText: 'canonical-after', missingEntityPrompt: 'prompt' });
-    for (const otherLegacy of ['fr', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
+    for (const otherLegacy of ['zh-HK', 'fr', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
       expect(edit.translations?.[otherLegacy]).toEqual({ responseText: `${otherLegacy}-legacy` });
     }
+  });
+
+  it('migrates zh-HK to zh-TW on edit without dropping zh-CN or other locales', () => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'zh-CN': { responseText: '你好' },
+        'zh-HK': { responseText: '您好 {{location}}', missingEntityPrompt: '請問裝置型號？' },
+        ja: { responseText: 'こんにちは' },
+      },
+    };
+    expect(dialogReply(original, 'zh-TW')).toEqual({
+      responseText: '您好 {{location}}',
+      missingEntityPrompt: '請問裝置型號？',
+    });
+    const edit = patchDialogReply(original, 'zh-TW', { responseText: '歡迎來到 {{location}}' });
+    expect(edit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'zh-CN': { responseText: '你好' },
+      'zh-TW': { responseText: '歡迎來到 {{location}}', missingEntityPrompt: '請問裝置型號？' },
+      ja: { responseText: 'こんにちは' },
+    });
   });
 });

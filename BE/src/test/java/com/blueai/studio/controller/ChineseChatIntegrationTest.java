@@ -348,15 +348,17 @@ class ChineseChatIntegrationTest {
     }
 
     @Test
-    void previewDtoAcceptsZhCnReplyLanguage() throws Exception {
+    void previewDtoAcceptsZhCnZhTwAndZhHkReplyLanguages() throws Exception {
         var configuration = chineseDialog(false);
-        preview(configuration, "zh-CN").andExpect(status().isOk())
-                .andExpect(jsonPath("$.matchedIntent").value("greeting"));
+        for (String lang : List.of("zh-CN", "zh-TW", "zh-HK")) {
+            preview(configuration, lang).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.matchedIntent").value("greeting"));
+        }
         verifyNoInteractions(completion, clientFactory);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zh", "zh-TW", "de", "pt-BR"})
+    @ValueSource(strings = {"zh", "es-ES", "de", "pt-BR"})
     void previewDtoRejectsUnsupportedReplyLanguage(String language) throws Exception {
         var configuration = chineseDialog(false);
         var response = preview(configuration, language).andExpect(status().isBadRequest())

@@ -18,8 +18,8 @@ public final class ReplyLanguagePolicy {
             "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? (?:vietnamese|tieng viet)"
                     + "|(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng viet|vietnamese)");
     private static final Pattern CHINESE_REQUEST = Pattern.compile(
-            "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? (?:simplified chinese|chinese|tieng trung|tieng hoa)"
-                    + "|(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng trung|tieng hoa)(?: gian the)?"
+            "(?:(?:can|could|would) you )?(?:please )?(?:answer|reply|respond|explain|speak|continue|write|switch)(?: to me| me)?(?: back)?(?: to| in| using)? (?:simplified chinese|chinese|tieng trung(?! phon the)|tieng hoa(?! phon the))"
+                    + "|(?:hay )?(?:tra loi|giai thich|noi|viet|chuyen sang|dung|su dung)(?: bang)? (?:tieng trung|tieng hoa)(?! phon the)(?: gian the)?"
                     + "|(?:请|請)?(?:用|使用|以|切换到|切換到)(?:简体中文|简体汉语|中文|汉语|簡體中文)(?:回答|回复|回覆|解释|解釋|继续|繼續|交流|沟通|溝通)?");
     private static final Pattern CHINESE_ENGLISH_REQUEST = Pattern.compile("(?:请|請)?(?:用|使用|以|切换到|切換到)(?:英语|英文|英語)(?:回答|回复|回覆|解释|解釋|交流|沟通|溝通)?");
     private static final Pattern CHINESE_VIETNAMESE_REQUEST = Pattern.compile("(?:请|請)?(?:用|使用|以|切换到|切換到)(?:越南语|越南語)(?:回答|回复|回覆|解释|解釋|交流|沟通|溝通)?");
@@ -67,11 +67,14 @@ public final class ReplyLanguagePolicy {
             "bao", "nhieu", "han", "ngay", "luong", "ket", "noi", "bat", "du", "lich");
     private static final Set<String> CHINESE_NEUTRAL_SLOTS = Set.of(
             "日本", "東京", "东京", "越南", "韩国", "韓國", "美国", "美國", "泰国", "泰國",
-            "中国", "中國", "欧洲", "歐洲", "台北", "北京", "上海", "广州", "首尔", "首爾",
+            "中国", "中國", "欧洲", "歐洲", "台北", "臺北", "台中", "臺中", "高雄",
+            "台灣", "臺灣", "香港", "澳門", "新加坡", "馬來西亞", "印尼", "澳洲",
+            "法國", "德國", "英國", "義大利", "北京", "上海", "广州", "首尔", "首爾",
             "河内", "胡志明", "大阪", "京都"
     );
     private static final Pattern CHINESE_SHORT_QUERY = Pattern.compile(
-            ".*(?:多少|怎么|怎样|如何|什么|哪个|哪里|哪些|几天|几张|吗|呢|价格|费用|退款|安装|激活|购买|怎么买|套餐|流量|信号|漫游|客服|钱).*");
+            ".*(?:多少|怎么|怎样|如何|什么|哪个|哪里|哪些|几天|几张|吗|呢|价格|费用|退款|安装|激活|购买|怎么买|套餐|流量|信号|漫游|客服|钱"
+                    + "|怎麼|怎樣|什麼|哪個|哪裡|幾天|幾張|嗎|價格|費用|安裝|啟用|開通|購買|怎麼買|方案|網卡|上網卡|訊號|漫遊|錢|吃到飽).*");
     private static final Set<String> ENGLISH_DEVICE_QUERY_TERMS = Set.of(
             "coverage", "compatibility", "compatible", "cost", "buy", "purchase",
             "roaming", "hotspot", "speed", "carrier", "available", "works"
@@ -93,6 +96,7 @@ public final class ReplyLanguagePolicy {
         if (state != null && "fr-FR".equals(state.code()) && !ReplyLanguages.frenchEnabled()) state = null;
         if (state != null && "ru-RU".equals(state.code()) && !ReplyLanguages.russianEnabled()) state = null;
         if (state != null && "th-TH".equals(state.code()) && !ReplyLanguages.thaiEnabled()) state = null;
+        if (state != null && "zh-TW".equals(state.code()) && !ReplyLanguages.traditionalChineseEnabled()) state = null;
         if (state == null) {
             for (LlmChatMessage item : history) {
                 if ("user".equals(item.role())) state = next(item.content(), state);
@@ -105,7 +109,11 @@ public final class ReplyLanguagePolicy {
         String text = normalize(message);
         if (text.matches("(?:english|tieng anh)(?: please)?")) return new State("en", true);
         if (text.matches("(?:vietnamese|tieng viet)(?: please)?")) return new State("vi", true);
-        if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文)(?: please)?")) return new State("zh-CN", true);
+        if (ReplyLanguages.traditionalChineseEnabled()) {
+            String twRequest = TraditionalChineseLanguage.request(message, text);
+            if (twRequest != null) return new State(twRequest, true);
+        }
+        if (ReplyLanguages.chineseEnabled() && text.matches("(?:chinese|simplified chinese|tieng trung|tieng hoa|中文|简体中文|簡體中文)(?: please)?")) return new State("zh-CN", true);
         if (ReplyLanguages.koreanEnabled() && text.matches("(?:korean|tieng han|한국어|한국말)(?: please)?")) return new State("ko-KR", true);
         if (ReplyLanguages.japaneseEnabled() && text.matches("(?:japanese|tieng nhat|日本語)(?: please)?")) return new State("ja-JP", true);
         if (ReplyLanguages.russianEnabled() && RussianLanguage.isLanguageName(text)) return new State("ru-RU", true);
@@ -150,6 +158,10 @@ public final class ReplyLanguagePolicy {
             if (CHINESE_ENGLISH_REQUEST.matcher(command).lookingAt()) preference = "en";
             if (CHINESE_VIETNAMESE_REQUEST.matcher(command).lookingAt()) preference = "vi";
             if (ReplyLanguages.chineseEnabled() && CHINESE_REQUEST.matcher(command).lookingAt()) preference = "zh-CN";
+            if (ReplyLanguages.traditionalChineseEnabled()) {
+                String twPreference = TraditionalChineseLanguage.requestedLanguage(clause, command);
+                if (twPreference != null) preference = twPreference;
+            }
             if (ReplyLanguages.koreanEnabled() && KOREAN_REQUEST.matcher(command).lookingAt()
                     && !command.matches(".*(?:하지\\s*마|말아|아닌|말고|않|마세요|싫).*")) preference = "ko-KR";
             var koreanOther = KOREAN_OTHER_REQUEST.matcher(command);
@@ -174,6 +186,10 @@ public final class ReplyLanguagePolicy {
         if (previous != null && previous.explicit()) return previous;
         if (ReplyLanguages.thaiEnabled() && previous != null && ThaiLanguage.isQuantitySlot(message == null ? "" : message)) return previous;
         String detected = detect(message);
+        if (previous != null && "zh-TW".equals(previous.code()) && "zh-CN".equals(detected)
+                && !TraditionalChineseLanguage.hasSimplifiedChars(message)) {
+            return previous;
+        }
         return detected == null ? (previous == null ? new State("vi", false) : previous) : new State(detected, false);
     }
 
@@ -195,6 +211,12 @@ public final class ReplyLanguagePolicy {
     public static boolean isThaiLanguageOnlyRequest(String message) {
         if (!ReplyLanguages.thaiEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
         String requested = ThaiLanguage.request(message, normalize(message));
+        return requested != null && requested.equals(ReplyLanguages.canonical(requested));
+    }
+
+    public static boolean isTraditionalChineseLanguageOnlyRequest(String message) {
+        if (!ReplyLanguages.traditionalChineseEnabled() || message == null || QUOTED_TEXT.matcher(message).find()) return false;
+        String requested = TraditionalChineseLanguage.request(message, normalize(message));
         return requested != null && requested.equals(ReplyLanguages.canonical(requested));
     }
 
@@ -254,14 +276,28 @@ public final class ReplyLanguagePolicy {
             long latin = sample.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.LATIN).count();
             if (latin > han * 2) sample = sample.replaceAll("\\p{IsHan}+", " ");
             else {
-                if (!ReplyLanguages.chineseEnabled()) return null;
-                if (Set.of("你好", "您好", "早上好").contains(normalized)) return "zh-CN";
+                boolean zhCnEnabled = ReplyLanguages.chineseEnabled();
+                boolean zhTwEnabled = ReplyLanguages.traditionalChineseEnabled();
+                if (!zhCnEnabled && !zhTwEnabled) return null;
+                if (zhTwEnabled && TraditionalChineseLanguage.isGreeting(normalized)) return "zh-TW";
+                if (Set.of("你好", "您好", "早上好").contains(normalized)) return zhCnEnabled ? "zh-CN" : null;
                 if (CHINESE_NEUTRAL_SLOTS.contains(normalized) || normalized.matches("\\d+\\s*(?:天|日|月|年|人|张|張|个|個)")) return null;
                 if (han < 4) {
-                    return han >= 2 && CHINESE_SHORT_QUERY.matcher(normalized).matches() ? "zh-CN" : null;
+                    if (han >= 2 && CHINESE_SHORT_QUERY.matcher(normalized).matches()) {
+                        if (zhTwEnabled && TraditionalChineseLanguage.isTraditionalChinese(sample)) return "zh-TW";
+                        return zhCnEnabled ? "zh-CN" : null;
+                    }
+                    return null;
                 }
                 String detected = LocalLanguageDetector.detect(sample);
-                return "ja-JP".equals(detected) ? null : detected;
+                if ("ja-JP".equals(detected)) return null;
+                if ("zh-CN".equals(detected)) {
+                    if (zhTwEnabled && (TraditionalChineseLanguage.isTraditionalChinese(sample) || TraditionalChineseLanguage.isGreeting(normalized))) {
+                        return "zh-TW";
+                    }
+                    return zhCnEnabled ? "zh-CN" : null;
+                }
+                return detected;
             }
             normalized = normalize(sample);
         }
@@ -310,6 +346,9 @@ public final class ReplyLanguagePolicy {
                     + "日本語を使うことから国籍、居住地、出発地、目的地、元のSIMの国や通貨を日本またはJPYと推測しないでください。資料にあるベトナムという条件を日本に変えないでください。出発地が不明な場合は出発前や元のSIMという中立的な表現を使い、必要なら確認してください。 " : "")
                 + ("zh-CN".equals(state.code()) ? "请用简体中文完整回答，包括追问、信息不足提示、操作步骤和界面菜单名称。请将越南语参考资料中的说明和菜单翻译成中文，不能直接复制越南语句子。只保留必须保持原样的姓名、产品标识、URL、APN、错误代码和数值。 " : "")
                 + ("zh-CN".equals(state.code()) ? "术语参考（仅翻译相关来源，不补充未获证实的步骤或设备能力）：iPhone的Cài đặt为设置，Di động为蜂窝网络（或移动数据，具体以设备界面为准），Chuyển vùng dữ liệu为数据漫游，Bật đường dây này为启用此号码，eSIM du lịch为旅行eSIM，Chế độ máy bay为飞行模式，không có mạng为无网络，không có sóng为无信号。不要将越南语说明作为引文、括注或代码保留；这些说明必须译成中文。 " : "")
+                + ("zh-TW".equals(state.code()) ? "請全程使用自然、道地的繁體中文回答，包含說明、追問、操作步驟、介面選單名稱與資訊不足提示，絕對不要混用簡體字或直接複製越南語句子。僅保留必須維持原樣的人名、產品識別碼、SKU、URL、APN、錯誤代碼與數值。 "
+                    + "介面術語參考（僅在相關資料有依據時使用，勿補充未經證實的步驟或裝置功能）：Cài đặt=設定、Di động=行動服務、Dữ liệu di động=行動數據、Tùy chọn dữ liệu di động=行動數據選項、Chuyển vùng dữ liệu=數據漫遊、Bật đường dây này=開啟此號碼、Cho phép chuyển đổi dữ liệu di động=允許切換行動數據、eSIM du lịch=旅遊 eSIM、Chế độ máy bay=飛航模式、Thêm eSIM=加入 eSIM、Quét mã QR=掃描 QR Code、Kết nối=連接、Quản lý SIM=SIM 卡管理員、Các mạng di động=行動網路。請勿將越南語或簡體中文選單名稱保留在括號中。 "
+                    + "請勿因為使用者使用繁體中文就推測其國籍、居住地、出發地、目的地、原門號國家或幣別為台灣、香港、TWD 或 HKD；也不要將資料中的越南條件改為台灣或香港。若出發地不明，請使用「出發前」或「原門號」等中性說法。 " : "")
                 + ("ko-KR".equals(state.code()) ? "고객에게 보이는 모든 설명과 추가 질문은 정중한 한국어로 작성하세요. 베트남어 자료의 설명과 메뉴 명칭도 한국어로 옮기되, 근거에 없는 기능이나 절차를 추가하지 마세요. eSIM, iPhone, APN, SKU, URL과 검증된 수치 및 통화 코드는 그대로 유지하세요. "
                     + "메뉴 번역 참고: Cài đặt=설정, Kết nối=연결, Quản lý SIM=SIM 관리자, Thêm eSIM=eSIM 추가, Quét mã QR=QR 코드 스캔, Các mạng di động=모바일 네트워크, Chuyển vùng dữ liệu=데이터 로밍, Di động=셀룰러, Bật đường dây này=이 회선 켜기, Chế độ máy bay=비행기 모드. 관련 근거가 있을 때만 이 번역을 사용하세요. 베트남어 메뉴를 인용, 괄호 또는 코드로 반복하지 말고 한국어 메뉴명만 쓰세요. "
                     + "한국어를 쓴다는 이유로 고객의 국적, 거주지, 출발지, 목적지, 기본 SIM 국가나 통화를 한국 또는 KRW로 추정하지 마세요. 자료의 베트남이라는 조건을 한국으로 바꾸지 마세요. 출발지가 확인되지 않으면 출발 전 또는 기존 SIM처럼 중립적으로 설명하고, 필요한 경우 출발 국가를 물어보세요. " : "")
@@ -322,10 +361,14 @@ public final class ReplyLanguagePolicy {
     }
 
     public static String checkedAnswer(String answer, State language) {
-        if ("zh-CN".equals(language.code()) && OutputLanguageAssessment.assess(answer, language, List.of())
+        if (("zh-CN".equals(language.code()) || "zh-TW".equals(language.code()))
+                && OutputLanguageAssessment.assess(answer, language, List.of())
                 == OutputLanguageAssessment.Result.MISMATCH) {
             throw new com.blueai.auth.exception.ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY,
-                    "LLM_RESPONSE_LANGUAGE_MISMATCH", "暂时无法生成准确的简体中文回答，请稍后重试或联系人工客服。");
+                    "LLM_RESPONSE_LANGUAGE_MISMATCH",
+                    "zh-TW".equals(language.code())
+                            ? "暫時無法產生準確的繁體中文回答，請稍後再試或聯繫人工客服。"
+                            : "暂时无法生成准确的简体中文回答，请稍后重试或联系人工客服。");
         }
         return answer;
     }

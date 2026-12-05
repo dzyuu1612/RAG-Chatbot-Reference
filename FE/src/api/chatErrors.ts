@@ -20,7 +20,23 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
   const metadata = chatErrorMetadata(code, status);
   const seconds = typeof details?.retryAfterSeconds === 'number' && Number.isFinite(details.retryAfterSeconds)
     && details.retryAfterSeconds > 0 ? Math.ceil(details.retryAfterSeconds) : undefined;
-  const messages: Record<ChatError['category'], string> = details?.contentLanguage === 'th-TH' ? {
+  const messages: Record<ChatError['category'], string> = details?.contentLanguage === 'zh-TW' ? {
+    language: '目前無法以繁體中文回覆，請稍後再試或聯絡客服。',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? '訊息內容過長，請精簡內容或開啟新對話後再試。'
+      : code === 'SESSION_TURN_LIMIT'
+      ? '此對話已達訊息數量上限，請開啟新對話以繼續。'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'AI 使用額度已達上限，請等待額度重置後再試。'
+      : seconds
+      ? `傳送頻率過高，請於 ${seconds} 秒後再試。`
+      : '傳送頻率過高，請稍候再試。',
+    network: '無法連線至服務，請檢查網路連線後再試。',
+    access: status === 401
+      ? '登入工作階段已過期，請重新登入後繼續。'
+      : '無法存取此對話，請開啟其他對話或聯絡客服。',
+    service: '服務暫時無法使用，請稍後再試或聯絡客服。',
+  } : details?.contentLanguage === 'th-TH' ? {
     language: 'ยังไม่สามารถตอบเป็นภาษาไทยได้ กรุณาลองใหม่หรือติดต่อฝ่ายบริการลูกค้า',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
       ? 'ข้อความยาวเกินไป กรุณาย่อข้อความหรือเริ่มแชตใหม่'

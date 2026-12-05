@@ -75,13 +75,13 @@ describe('Dialog translation language selection', () => {
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
     expect(select.value).toBe('zh-CN');
     const fields = Array.from(host.querySelectorAll('textarea'));
-    expect(fields.map(field => field.labels?.[0].textContent)).toEqual([
+    expect(fields.map(field => field.labels?.[0].querySelector('span')?.textContent)).toEqual([
       'Nội dung trả lời — Tiếng Trung giản thể',
       'Câu hỏi bổ sung — Tiếng Trung giản thể',
       'Lời đáp khi chưa rõ — Tiếng Trung giản thể',
@@ -141,7 +141,7 @@ describe('Dialog translation language selection', () => {
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'ko-KR', 'ja-JP', 'fr-FR', 'ru-RU', 'th-TH']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'ru-RU', 'th-TH']);
     await selectLocale('ja-JP');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -216,6 +216,7 @@ describe('Dialog translation language selection', () => {
       .map(option => [option.value, option.textContent])).toEqual([['th-TH', 'Tiếng Thái']]);
 
     await selectLocale('es-ES');
+    expect(host.textContent).toContain('tiếng Trung phồn thể');
     expect(host.textContent).toContain('tiếng Pháp, tiếng Nga và tiếng Thái');
 
     await selectLocale('th-TH');
@@ -241,5 +242,48 @@ describe('Dialog translation language selection', () => {
     expect(current.englishResponseText).toBe('Hello');
     expect(current.englishMissingEntityPrompt).toBe('Your device?');
     expect(current.englishIrrelevantResponseText).toBe('Please repeat');
+  });
+
+  it('shows one Traditional Chinese option, hides legacy zh-HK, migrates on edit, and preserves other locales', async () => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'zh-CN': { responseText: '你好' },
+        'zh-HK': { responseText: '您好 {{location}}', missingEntityPrompt: '請問您使用哪款裝置？', irrelevantResponseText: '請再說一次' },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value === 'zh-TW' || option.value === 'zh-HK')
+      .map(option => [option.value, option.textContent])).toEqual([['zh-TW', 'Tiếng Trung phồn thể']]);
+
+    await selectLocale('zh-TW');
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields.map(field => field.labels?.[0].querySelector('span')?.textContent)).toEqual([
+      'Nội dung trả lời — Tiếng Trung phồn thể',
+      'Câu hỏi bổ sung — Tiếng Trung phồn thể',
+      'Lời đáp khi chưa rõ — Tiếng Trung phồn thể',
+    ]);
+    expect(fields.map(field => field.value)).toEqual([
+      '您好 {{location}}',
+      '請問您使用哪款裝置？',
+      '請再說一次',
+    ]);
+
+    await editText(fields[0], '歡迎使用 {{location}} eSIM');
+    expect(current.translations?.['zh-TW']).toEqual({
+      responseText: '歡迎使用 {{location}} eSIM',
+      missingEntityPrompt: '請問您使用哪款裝置？',
+      irrelevantResponseText: '請再說一次',
+    });
+    expect(current.translations?.['zh-HK']).toBeUndefined();
+    expect(current.translations?.['zh-CN']).toEqual({ responseText: '你好' });
+    expect(current.translations?.en).toEqual({ responseText: 'Hello' });
+
+    await editText(host.querySelectorAll('textarea')[1], '');
+    expect(current.translations?.['zh-TW']?.missingEntityPrompt).toBe('');
+    expect(host.querySelectorAll('textarea')[1].value).toBe('');
   });
 });

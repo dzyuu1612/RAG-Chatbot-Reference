@@ -959,4 +959,49 @@ class OrderSelectionFlowTest {
     void explicitEnglishMayDatePhrasesTriggerTravelDatesMentioned(String text) {
         assertThat(ProductTravelDates.parse(text).mentioned()).isTrue();
     }
+
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock(org.junit.jupiter.api.parallel.Resources.SYSTEM_PROPERTIES)
+    void traditionalChineseMultiTurnFlowAndDisplayedSkusGuardWorkEndToEnd() {
+        withChatFlag("blueai.chat.traditional-chinese-enabled", () -> {
+            var zhTw = new ReplyLanguagePolicy.State("zh-TW", true);
+            plans.add(fact("JP-TWD-500", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "500", "TWD", "SANDBOX"));
+            plans.add(fact("JP-HKD-200", Set.of("JP"), 7, BigDecimal.valueOf(10240), false, "200", "HKD", "SANDBOX"));
+
+            var open = advisor.grounding("我是台灣人，想找日本 eSIM 方案", List.of(), true, null);
+            assertThat(open.request().countries()).containsExactly("JP");
+            assertThat(open.details()).contains(ProductAdvisor.Detail.DAYS);
+            assertThat(open.deterministicReply(zhTw)).get().asString().contains("旅遊天數");
+
+            var month = advisor.grounding("1個月", List.of(), true, open.continuation());
+            assertThat(month.details()).contains(ProductAdvisor.Detail.CALENDAR_MONTH);
+            assertThat(month.deterministicReply(zhTw)).get().asString().contains("30 天或 31 天");
+
+            var list = advisor.grounding("預算 20 萬越南盾，去日本 7 天", List.of(), true, month.continuation());
+            assertThat(list.status()).isEqualTo(ProductAdvisor.Status.MATCHES);
+            assertThat(list.facts()).extracting(ProductFacts::sku).containsExactly("JP-CHEAP", "JP-MID");
+            String listReply = list.deterministicReply(zhTw).orElseThrow();
+            assertThat(listReply).contains("已同步目錄中的方案（2 個選項）：", "以上為 SANDBOX 測試資料，並非已核實的正式報價。");
+            assertThat(ProductSelection.displayedSkus(listReply)).containsExactly("JP-CHEAP", "JP-MID");
+
+            var second = advisor.grounding("我要第二個方案", List.of(), true, list.continuation());
+            assertThat(second.isOrderSelection()).isTrue();
+            assertThat(second.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-MID");
+            String orderReply = second.orderSelectionFallbackReply(zhTw).orElseThrow();
+            assertThat(orderReply).contains("您已選擇以下已同步目錄中的 eSIM 方案：", "已選方案編號：JP-MID");
+            assertThat(ProductSelection.displayedSkus(orderReply)).containsExactly("JP-MID");
+
+            var bareConfirm = advisor.grounding("請確認下單", List.of(), true, second.continuation());
+            assertThat(bareConfirm.isOrderSelection()).isTrue();
+            assertThat(bareConfirm.selectedProduct()).get().extracting(ProductFacts::sku).isEqualTo("JP-MID");
+
+            var twdFiltered = advisor.grounding("去日本 7 天 eSIM 方案，預算 NT$ 500", List.of(), true, null);
+            assertThat(twdFiltered.facts()).extracting(ProductFacts::sku).containsExactly("JP-TWD-500");
+
+            var hkdFiltered = advisor.grounding("去日本 7 天 eSIM 方案，預算 HK$ 200", List.of(), true, null);
+            assertThat(hkdFiltered.facts()).extracting(ProductFacts::sku).containsExactly("JP-HKD-200");
+        });
+        assertThat(ProductSelection.displayedSkus("已同步目錄中的方案（1 個選項）：\n- JP-CHEAP — JP")).isEmpty();
+        assertThat(ProductSelection.displayedSkus("您已選擇以下已同步目錄中的 eSIM 方案：\n- JP-MID — JP")).isEmpty();
+    }
 }

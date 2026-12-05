@@ -18,7 +18,7 @@ final class NetworkControlAdvice {
             new Terms("データローミング", "(?:モバイル|セルラー)データ通信の切り替え", "または|もしくは|あるいは", "許可|有効|オン", "別の設定|異なる|代わりにはなりません|同じではありません|しないで"),
             new Terms("data roaming", "(?:allow )?(?:cellular|mobile) data switching", "\\bor\\b", "\\benable\\b|turn on|\\ballow\\b", "\\bnot\\b|different|distinct|separate|do not"),
             new Terms("chuyển vùng dữ liệu", "(?:cho phép )?chuyển đổi dữ liệu di động", "hoặc|hay", "bật|cho phép", "không|khác nhau|riêng biệt"),
-            new Terms("数据漫游|數據漫遊", "(?:允许|允許)?(?:切换|切換)(?:蜂窝|蜂窩|移动|行動)数据|(?:蜂窝|蜂窩|移动|行動)数据切换", "或者|或是|或", "开启|開啟|打开|打開|允许|允許", "不是|不同|不能替代|不应|不應"),
+            new Terms("数据漫游|數據漫遊", "(?:允许|允許)?(?:切换|切換)(?:蜂窝|蜂窩|移动|行動|流動)(?:数据|數據)|(?:蜂窝|蜂窩|移动|行動|流動)(?:数据|數據)(?:切换|切換)", "或者|或是|或", "开启|開啟|打开|打開|允许|允許|啟用|启用", "不是|不同|不能替代|不应|不應|不能互相替代|別的設定|不同的設定"),
             new Terms("데이터\\s*로밍", "(?:셀룰러|모바일)\\s*데이터\\s*전환", "또는|혹은", "켜|활성|허용", "다른|별개|않|아닙|마세요"));
 
     static boolean conflatesControls(String text) {
