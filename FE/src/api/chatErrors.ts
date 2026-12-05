@@ -116,6 +116,22 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? 'Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an, um fortzufahren.'
       : 'Auf diese Unterhaltung kann nicht zugegriffen werden. Bitte öffnen Sie eine andere Unterhaltung oder wenden Sie sich an den Support.',
     service: 'Der Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Support.',
+  } : details?.contentLanguage === 'it-IT' ? {
+    language: 'Al momento non è possibile rispondere in italiano. Riprovi tra poco o contatti l’assistenza.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'Il messaggio è troppo lungo. La preghiamo di accorciarlo o di avviare una nuova conversazione.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Questa conversazione ha raggiunto il limite di messaggi. Avvii una nuova conversazione per continuare.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'La quota di utilizzo dell’IA è esaurita. Attenda il ripristino della quota e riprovi.'
+      : seconds
+      ? `Limite di invio raggiunto. Riprovi tra ${seconds} second${seconds > 1 ? 'i' : 'o'}.`
+      : 'Limite di invio raggiunto. Attenda un momento e riprovi.',
+    network: 'Impossibile connettersi al servizio. Verifichi la connessione Internet e riprovi.',
+    access: status === 401
+      ? 'La sessione è scaduta. Effettui nuovamente l’accesso per continuare.'
+      : 'Impossibile accedere a questa conversazione. Apra un’altra conversazione o contatti l’assistenza.',
+    service: 'Il servizio è temporaneamente non disponibile. Riprovi più tardi o contatti l’assistenza.',
   } : details?.contentLanguage === 'fr-FR' ? {
     language: 'Impossible de répondre en français pour le moment. Veuillez réessayer ou contacter le support.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413

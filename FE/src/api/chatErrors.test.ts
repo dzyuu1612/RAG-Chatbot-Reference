@@ -141,6 +141,28 @@ describe('chat request errors', () => {
   });
 
   it.each([
+    ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /italiano/i],
+    ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /troppo lungo/i],
+    ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /limite di messaggi/i],
+    ['AI_TOKEN_QUOTA_EXHAUSTED', 429, 'quota', undefined, /quota di utilizzo/i],
+    ['RAG_RATE_LIMITED', 429, 'quota', 1, /1 secondo\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', 17, /17 secondi\./],
+    ['RAG_RATE_LIMITED', 429, 'quota', undefined, /Attenda un momento/i],
+    ['API_UNREACHABLE', 0, 'network', undefined, /connessione Internet/i],
+    ['UNAUTHORIZED', 401, 'access', undefined, /sessione è scaduta/i],
+    ['FORBIDDEN', 403, 'access', undefined, /altra conversazione/i],
+    ['CONVERSATION_NOT_FOUND', 404, 'access', undefined, /altra conversazione/i],
+    ['LLM_REQUEST_FAILED', 502, 'service', undefined, /temporaneamente non disponibile/i],
+  ] as const)('localizes Italian %s (%i) without forwarding upstream details', (code, status, category, retryAfter, pattern) => {
+    const message = chatErrorToMessage(new BlueAiApiError(upstream, status, code, retryAfter, 'it-IT'));
+    expect(message.error).toEqual({ category, code });
+    expect(message.content).toMatch(pattern);
+    expect(message.content).not.toContain(upstream);
+    expect(message.content).not.toContain(code);
+    expect(message.content).not.toMatch(/private|internal\.example|API_KEY|model=/);
+  });
+
+  it.each([
     ['LLM_RESPONSE_LANGUAGE_MISMATCH', 502, 'language', undefined, /繁體中文/],
     ['AI_REQUEST_TOO_LARGE', 413, 'quota', undefined, /過長/],
     ['SESSION_TURN_LIMIT', 429, 'quota', undefined, /上限/],
@@ -186,6 +208,8 @@ describe('chat request errors', () => {
     ['pt-PT', 'WIDGET_RATE_LIMITED', 23, /23 segundos/],
     ['de-DE', 'RAG_RATE_LIMITED', 23, /23 Sekunden/],
     ['de-DE', 'WIDGET_RATE_LIMITED', 23, /23 Sekunden/],
+    ['it-IT', 'RAG_RATE_LIMITED', 23, /23 secondi/],
+    ['it-IT', 'WIDGET_RATE_LIMITED', 23, /23 secondi/],
     ['fr-FR', 'RAG_RATE_LIMITED', 23, /23 secondes/],
     ['fr-FR', 'WIDGET_RATE_LIMITED', 23, /23 secondes/],
     ['ru-RU', 'RAG_RATE_LIMITED', 23, /через 23 сек\./],

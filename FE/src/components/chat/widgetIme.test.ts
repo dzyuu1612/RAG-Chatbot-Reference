@@ -426,11 +426,81 @@ describe('standalone widget IME submission', () => {
     }
   });
 
+  it('handles Italian Content-Language on 429 (plural and singular), !response.ok, and 410 reconnect failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'it-IT', 'Retry-After': '19' },
+    }));
+    input.value = 'Quale piano eSIM consiglia per Roma?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 secondi'));
+    expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'it-IT', 'Retry-After': '1' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('1 secondo.'));
+    expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': 'it-IT' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('Impossibile inviare il messaggio. Riprovi più tardi.'));
+    expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 410,
+      headers: { 'Content-Language': 'it-IT' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La sessione di chat è scaduta. Invii nuovamente il messaggio per avviare una nuova sessione.'));
+    expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+  });
+
+  it('handles Italian Content-Language on 401 reconnect failure and initial openSession errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 401,
+      headers: { 'Content-Language': 'it-IT' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'it-IT', 'Retry-After': '1' },
+    }));
+    input.value = 'Quale piano eSIM consiglia per Roma?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La sessione di chat è scaduta. Troppe richieste. Riprovi tra 1 secondo.'));
+    expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+
+    const freshScript = document.createElement('script');
+    freshScript.dataset.botKey = 'ime-widget-it-it-open';
+    freshScript.dataset.apiBase = 'https://example.test';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
+    new Function(source)();
+    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-it-it-open"]')!;
+    try {
+      const freshShadow = freshMount.shadowRoot!;
+      fetchMock.mockResolvedValueOnce(new Response(null, {
+        status: 503,
+        headers: { 'Content-Language': 'it-IT' },
+      }));
+      freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('Il chatbot non è ancora stato pubblicato o è temporaneamente non disponibile.'));
+    } finally {
+      freshMount.remove();
+    }
+  });
+
   it.each([
     ['zh-TW', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
     ['es-ES', 'WIDGET_RATE_LIMITED', '27', '27 segundos'],
     ['pt-PT', 'WIDGET_RATE_LIMITED', '27', '27 segundos'],
     ['de-DE', 'WIDGET_RATE_LIMITED', '27', '27 Sekunden'],
+    ['it-IT', 'WIDGET_RATE_LIMITED', '27', '27 secondi'],
     ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
     ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
     ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],

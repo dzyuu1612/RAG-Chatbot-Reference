@@ -118,6 +118,8 @@ describe('Dialog language dictionaries', () => {
     ['de-DE', 'de', 'Hallo'],
     ['de-DE', 'de-AT', 'Servus'],
     ['de-DE', 'de-CH', 'Grüezi'],
+    ['it-IT', 'it', 'Ciao'],
+    ['it-IT', 'it-CH', 'Salve'],
     ['th-TH', 'th', 'สวัสดี'],
     ['ko-KR', 'ko', '안녕하세요'],
   ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
@@ -333,6 +335,63 @@ describe('Dialog language dictionaries', () => {
     const canonicalEdit = patchDialogReply(allFour, 'de-DE', { responseText: 'Aktualisiert' });
     expect(canonicalEdit.translations).toEqual({
       'de-DE': { responseText: 'Aktualisiert', missingEntityPrompt: 'Gerät?' },
+      fr: { responseText: 'fr-legacy' },
+    });
+  });
+
+  it('prefers it-IT over it over it-CH on read and deletes both legacy Italian aliases on patch', () => {
+    const itChOnly = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'it-CH': { responseText: 'Salve {{location}}', missingEntityPrompt: 'Quale dispositivo?' },
+        'es-ES': { responseText: 'Hola' },
+      },
+    };
+    expect(dialogReply(itChOnly, 'it-IT')).toEqual({
+      responseText: 'Salve {{location}}',
+      missingEntityPrompt: 'Quale dispositivo?',
+    });
+    const itChEdit = patchDialogReply(itChOnly, 'it-IT', { responseText: 'Ciao {{location}}' });
+    expect(itChEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'it-IT': { responseText: 'Ciao {{location}}', missingEntityPrompt: 'Quale dispositivo?' },
+      'es-ES': { responseText: 'Hola' },
+    });
+
+    const bothLegacy = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        it: { responseText: 'Ciao {{location}}', missingEntityPrompt: 'Quale dispositivo utilizza?' },
+        'it-CH': { responseText: 'Salve {{location}}', missingEntityPrompt: 'Quale dispositivo (CH)?' },
+        es: { responseText: 'es-legacy' },
+      },
+    };
+    expect(dialogReply(bothLegacy, 'it-IT')).toEqual({
+      responseText: 'Ciao {{location}}',
+      missingEntityPrompt: 'Quale dispositivo utilizza?',
+    });
+    const itEdit = patchDialogReply(bothLegacy, 'it-IT', { responseText: 'Benvenuto a {{location}}' });
+    expect(itEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'it-IT': { responseText: 'Benvenuto a {{location}}', missingEntityPrompt: 'Quale dispositivo utilizza?' },
+      es: { responseText: 'es-legacy' },
+    });
+
+    const allThree = {
+      ...node,
+      translations: {
+        'it-IT': { responseText: 'Canonico', missingEntityPrompt: 'Dispositivo?' },
+        it: { responseText: 'it-legacy' },
+        'it-CH': { responseText: 'it-CH-legacy' },
+        fr: { responseText: 'fr-legacy' },
+      },
+    };
+    expect(dialogReply(allThree, 'it-IT')).toEqual({ responseText: 'Canonico', missingEntityPrompt: 'Dispositivo?' });
+    const canonicalEdit = patchDialogReply(allThree, 'it-IT', { responseText: 'Aggiornato' });
+    expect(canonicalEdit.translations).toEqual({
+      'it-IT': { responseText: 'Aggiornato', missingEntityPrompt: 'Dispositivo?' },
       fr: { responseText: 'fr-legacy' },
     });
   });
