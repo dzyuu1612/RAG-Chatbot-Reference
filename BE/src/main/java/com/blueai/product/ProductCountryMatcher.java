@@ -36,11 +36,14 @@ final class ProductCountryMatcher {
     private static final Pattern US_VIETNAMESE = Pattern.compile("(?iu)(?<!\\p{L})(?:Mỹ|Hoa Kỳ)(?!\\p{L})");
     private static final Pattern ISO_TWO_LETTER = Pattern.compile("(?<![A-Za-z])[A-Z]{2}(?![A-Za-z])");
     private static final Pattern NEGATIVE_CLAUSE_SPLIT = Pattern.compile(
-            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement|pero|sino|solo|solamente|unicamente)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到|只要去");
+            "[,;.!?，。；！？]|\\b(?:but|only|nhung|chi|ma|mais|seulement|uniquement|pero|sino|solo|solamente|unicamente|mas|apenas|somente)\\b|(?<!\\p{L})(?:но|только)(?!\\p{L})|(?<!ตั้ง|แม้)แต่|แค่|เฉพาะ|而是|但是|只去|只到|只要去");
     private static final Pattern NEGATIVE_PREFIX = Pattern.compile(
-            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non|sans|sauf|hors|excepte|sin|excepto|salvo|excluyendo|excluida|excluido)\\b"
-                    + "|instead of|rather than|au lieu (?:de|du|des|d['’])|en (?:lugar|vez) de|thay vi|不去|不去往|不要去|不是|而不是|除了|不包括|不含"
+            "\\b(?:not(?!\\s+only)|except|excluding|without|khong|tru|pas|non|sans|sauf|hors|excepte|sin|excepto|exceto|salvo|excluyendo|excluindo|excluida|excluido|sem)\\b"
+                    + "|instead of|rather than|au lieu (?:de|du|des|d['’])|en (?:lugar|vez) de|em vez d[eao]s?|no lugar d[eao]s?|thay vi|不去|不去往|不要去|不是|而不是|除了|不包括|不含"
                     + "|\\bno(?:\\s+(?:quiero|voy|vamos|ire|iria|necesito|busco|es))?(?:\\s+(?:ir|viajar|volar))?(?:\\s+(?:a|en|para|de))?\\s*$");
+    private static final Pattern NEGATIVE_PORTUGUESE_NAO = Pattern.compile(
+            "\\bnao(?:\\s+(?:quero|vou|vamos|irei|iria|preciso|procuro|e))?(?:\\s+(?:ir|viajar|voar))?(?:\\s+(?:a|ao|aos|as|o|os|em|no|na|nos|nas|para|de|do|da))?\\s*$");
+    private static final Pattern VIETNAMESE_NAO_GUARD = Pattern.compile("(?iu)\\bnào\\b|[ăđươĂĐƯƠ]|\\bở\\b");
     private static final Pattern NEGATIVE_RUSSIAN_PREFIX = Pattern.compile(
             "(?<!\\p{L})(?:не(?:\\s+(?:хочу|буду|надо|нужна|нужен|поеду|еду|лечу|планирую))?(?:\\s+(?:в|во|на|для))?|кроме|без|вместо|за\\s+исключением)\\s*$");
     private static final Pattern NEGATIVE_KOREAN_SUFFIX = Pattern.compile(
@@ -64,7 +67,8 @@ final class ProductCountryMatcher {
         String base = Normalizer.normalize(
                 RussianSalesInput.destination(JapaneseSalesInput.destinationText(
                         ThaiSalesInput.destinations(TraditionalChineseSalesInput.destinationText(
-                                SpanishSalesInput.maskLanguageMentions(nfkc))))),
+                                PortugueseSalesInput.maskLanguageMentions(
+                                        SpanishSalesInput.maskLanguageMentions(nfkc)))))),
                 Normalizer.Form.NFC);
         StringBuilder foldedBuilder = new StringBuilder(base.length());
         List<Integer> startMap = new ArrayList<>(base.length() + 8);
@@ -129,10 +133,14 @@ final class ProductCountryMatcher {
         for (CountryMatch match : matches) {
             if (accepted.stream().noneMatch(other -> match.start() < other.end() && other.start() < match.end())) {
                 accepted.add(match);
-                String before = ProductCatalogService.normalize(base.substring(0, Math.min(match.start(), base.length())));
-                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\b(?:not\\s+only|pas\\s+seulement|no\\s+solo|no\\s+solamente)\\b", ""), -1);
+                String rawBefore = base.substring(0, Math.min(match.start(), base.length()));
+                String[] rawClauses = NEGATIVE_CLAUSE_SPLIT.split(rawBefore, -1);
+                String rawClause = rawClauses.length == 0 ? "" : rawClauses[rawClauses.length - 1];
+                String before = ProductCatalogService.normalize(rawBefore);
+                String[] clauses = NEGATIVE_CLAUSE_SPLIT.split(before.replaceAll("\\b(?:not\\s+only|pas\\s+seulement|no\\s+solo|no\\s+solamente|nao\\s+(?:so|apenas|somente))\\b", ""), -1);
                 String clause = clauses.length == 0 ? "" : clauses[clauses.length - 1];
                 boolean negative = NEGATIVE_PREFIX.matcher(clause).find()
+                        || (!VIETNAMESE_NAO_GUARD.matcher(rawClause).find() && NEGATIVE_PORTUGUESE_NAO.matcher(clause).find())
                         || RussianSalesInput.enabled(clause) && NEGATIVE_RUSSIAN_PREFIX.matcher(clause).find();
                 String after = ProductCatalogService.normalize(base.substring(Math.min(match.end(), base.length())));
                 negative |= NEGATIVE_KOREAN_SUFFIX.matcher(after).find();
@@ -176,7 +184,7 @@ final class ProductCountryMatcher {
     }
 
     private static boolean hasIsoCountryContext(String beforeNorm, int start, int end, List<CountryMatch> matches) {
-        return beforeNorm.matches("(?s).*(?:country|destination|pais|destino|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|viaj(?:o|ar|ando)?\\s+a|voy\\s+a|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|esim\\s+(?:for|in|para|en)|\\b(?:di|den|sang|toi|tai|o|for|in|para|en|hacia))\\s*[:\\-]?\\s*$")
+        return beforeNorm.matches("(?s).*(?:country|destination|pais|destino|quoc gia|nuoc|diem den|travel(?:ing|ling)?\\s+to|visit(?:ing)?|viaj(?:o|ar|ando)?\\s+(?:a|para)|voy\\s+a|vou\\s+(?:a|ao|para)|ir\\s+(?:a|ao|para)|go(?:ing)?\\s+to|fly(?:ing)?\\s+to|trip\\s+to|viagem\\s+(?:a|ao|para)|esim\\s+(?:for|in|para|en|em)|\\b(?:di|den|sang|toi|tai|o|for|in|para|en|em|no|na|ao|hacia))\\s*(?:(?:o|a|os|as)\\s+)?[:\\-]?\\s*$")
                 || matches.stream().anyMatch(other -> other.end() <= start || end <= other.start());
     }
 
@@ -361,7 +369,7 @@ final class ProductCountryMatcher {
         Locale thaiLocale = Locale.forLanguageTag("th-TH");
         for (String code : Locale.getISOCountries()) {
             Locale country = new Locale.Builder().setRegion(code).build();
-            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("ru"), thaiLocale)) {
+            for (Locale language : List.of(Locale.ENGLISH, Locale.forLanguageTag("vi"), Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.KOREAN, Locale.JAPAN, Locale.FRENCH, Locale.forLanguageTag("es-ES"), Locale.forLanguageTag("pt-PT"), Locale.forLanguageTag("ru"), thaiLocale)) {
                 String normalized = ProductCatalogService.normalize(country.getDisplayCountry(language));
                 if (language.equals(thaiLocale) && ThaiSalesInput.PLACES.containsKey(normalized)) {
                     continue;
@@ -421,6 +429,28 @@ final class ProductCountryMatcher {
         countries.put("emiratos arabes", "AE");
         countries.put("republica checa", "CZ");
         countries.put("chequia", "CZ");
+        countries.put("eua", "US");
+        countries.put("japao", "JP");
+        countries.put("coreia", "KR");
+        countries.put("coreia do sul", "KR");
+        countries.put("tailandia", "TH");
+        countries.put("franca", "FR");
+        countries.put("gra-bretanha", "GB");
+        countries.put("gra bretanha", "GB");
+        countries.put("suica", "CH");
+        countries.put("nova zelandia", "NZ");
+        countries.put("cingapura", "SG");
+        countries.put("vietna", "VN");
+        countries.put("vietname", "VN");
+        countries.put("macau", "MO");
+        countries.put("emirados arabes unidos", "AE");
+        countries.put("emirados arabes", "AE");
+        countries.put("republica tcheca", "CZ");
+        countries.put("egito", "EG");
+        countries.put("africa do sul", "ZA");
+        countries.put("suecia", "SE");
+        countries.put("polonia", "PL");
+        countries.put("espanha", "ES");
         countries.put("rusia", "RU");
         countries.put("egipto", "EG");
         countries.put("sudafrica", "ZA");

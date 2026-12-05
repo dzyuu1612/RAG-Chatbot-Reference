@@ -144,6 +144,10 @@ class SpanishSalesInputTest {
                 .containsExactly("JP");
         assertThat(ProductCountryMatcher.countryCodes("Quiero hablar español y necesito una eSIM para España"))
                 .containsExactly("ES");
+        assertThat(ProductCountryMatcher.countryCodes("Quiero hablar español y necesito una eSIM para Portugal"))
+                .containsExactly("PT");
+        assertThat(ProductCountryMatcher.countryCodes("Quiero hablar español y necesito una eSIM para Brasil"))
+                .containsExactly("BR");
         assertThat(ProductCountryMatcher.countryCodes("eSIM para España 7 días")).containsExactly("ES");
         assertThat(ProductCountryMatcher.countryCodes("Voy a España")).containsExactly("ES");
 
