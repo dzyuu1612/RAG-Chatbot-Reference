@@ -1265,4 +1265,62 @@ class OrderSelectionHandoffIntegrationTest {
             if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
         }
     }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void portugueseMultiTurnCheckoutAndLanguageMaskingWorkAcrossAllEntryPoints() throws Exception {
+        String flag = "blueai.chat.portuguese-enabled";
+        String previous = System.getProperty(flag);
+        System.setProperty(flag, "true");
+        try {
+            when(upstream.fetchAll()).thenReturn(List.of(
+                    plan("JP-PT-01", "JP", 7, 3, "86000"),
+                    plan("JP-PT-02", "JP", 7, 10, "150000"),
+                    plan("PT-LOCAL-01", "PT", 7, 3, "60000")
+            ));
+            catalog.sync();
+            clearInvocations(upstream);
+
+            var bot = botWithoutCheckoutNode();
+            String address = "127.20.1.71";
+            var session = runtime.createSession(bot.bot().publicKey(), address);
+            var conversation = conversations.saveAndFlush(new Conversation(owner, "pt-PT multi-turn flow"));
+
+            expectKbRetrievalSuccess(3);
+            when(completion.complete(anyList())).thenAnswer(invocation -> {
+                List<LlmChatMessage> messages = invocation.getArgument(0);
+                assertThat(messages.getFirst().content()).contains("Portuguese (pt-PT)");
+                return "Selecionou JP-PT-02 por 150.000 VND. Os dados provêm do catálogo de testes SANDBOX.";
+            });
+
+            String ask = "Responde em português, preciso de uma eSIM para o Japão 7 dias";
+            var previewOffers = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(ask, null));
+            var chatOffers = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(ask));
+            var widgetOffers = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), ask), address);
+
+            for (String text : List.of(previewOffers.message(), chatOffers.assistantMessage().content(), widgetOffers.result().message())) {
+                assertThat(text).contains("Planos do catálogo sincronizado", "JP-PT-01", "JP-PT-02", "SANDBOX")
+                        .doesNotContain("PT-LOCAL-01");
+            }
+
+            String choose = "Quero a segunda opção";
+            var previewOrder = studio.preview(owner.getId(), bot.bot().id(), new PreviewRequest(choose, previewOffers.context()));
+            var chatOrder = chat.ask(owner.getId(), conversation.getId(), new AskQuestionRequest(choose));
+            var widgetOrder = runtime.message(session.sessionId(), session.accessToken(),
+                    new RuntimeMessageRequest(UUID.randomUUID().toString(), choose), address);
+
+            for (String text : List.of(previewOrder.message(), chatOrder.assistantMessage().content(), widgetOrder.result().message())) {
+                assertThat(text.replaceAll("\\h", " ")).contains("JP-PT-02", "150 000 VND", "SANDBOX");
+            }
+            assertThat(previewOrder.context().replyLanguage()).isEqualTo("pt-PT");
+            assertThat(previewOrder.context().productState().selectedSku()).isEqualTo("JP-PT-02");
+            assertThat(persistedChatSelectedSku(conversation.getId())).isEqualTo("JP-PT-02");
+            assertThat(persistedWidgetSelectedSku(session.sessionId())).isEqualTo("JP-PT-02");
+
+            retrieval.verify();
+        } finally {
+            if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
+        }
+    }
 }

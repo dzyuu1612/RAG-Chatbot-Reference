@@ -132,6 +132,18 @@ class ProductCatalogToolAgentTest {
         } finally {
             if (prevEs == null) System.clearProperty(esFlag); else System.setProperty(esFlag, prevEs);
         }
+        String ptFlag = "blueai.chat.portuguese-enabled";
+        String prevPt = System.getProperty(ptFlag);
+        System.setProperty(ptFlag, "true");
+        try {
+            for (String gate : List.of("Olá", "Oi", "Bom dia", "Boa tarde", "Boa noite", "Tudo bem",
+                    "Responde em português", "Em português por favor")) {
+                assertThat(agent.resolve(gate, List.of(), false, null).outcome())
+                        .as(gate).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            }
+        } finally {
+            if (prevPt == null) System.clearProperty(ptFlag); else System.setProperty(ptFlag, prevPt);
+        }
 
         verifyNoInteractions(completionClient);
     }
@@ -427,6 +439,10 @@ class ProductCatalogToolAgentTest {
         assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("es", true)))
                 .contains("SANDBOX")
                 .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("es-ES", true)));
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("pt", true)))
+                .contains("SANDBOX")
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("pt-PT", true)))
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("pt-BR", true)));
     }
 
     @Test
@@ -614,7 +630,8 @@ class ProductCatalogToolAgentTest {
                     plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB"),
                     plan("TW-1", "TW", "Asia", 7, "3072", 1, "500", "TWD"),
                     plan("HK-1", "HK", "Asia", 7, "3072", 1, "200", "HKD"),
-                    plan("MX-1", "MX", "North America", 7, "3072", 1, "450", "MXN")
+                    plan("MX-1", "MX", "North America", 7, "3072", 1, "450", "MXN"),
+                    plan("BR-1", "BR", "South America", 7, "3072", 1, "100", "BRL")
             );
             assertThat(realCatalog.searchForLlmTool(Set.of("TH"), null, null, 7,
                     new ProductCatalogService.Budget(new BigDecimal("400"), "THB"), null, null,
@@ -636,6 +653,10 @@ class ProductCatalogToolAgentTest {
                     new ProductCatalogService.Budget(new BigDecimal("500"), "MXN"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
                     .extracting(ProductFacts::sku).containsExactly("MX-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("BR"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("100"), "BRL"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("BR-1");
         }
     }
 }

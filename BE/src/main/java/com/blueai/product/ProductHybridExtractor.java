@@ -44,7 +44,7 @@ public class ProductHybridExtractor {
     private static final BigDecimal MAX_DATA_MB = new BigDecimal("1000000000");
 
     private static final Set<String> ISO_COUNTRIES = Set.of(Locale.getISOCountries());
-    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN");
+    private static final Set<String> VALID_CURRENCIES = Set.of("VND", "USD", "EUR", "GBP", "CNY", "JPY", "KRW", "RUB", "THB", "TWD", "HKD", "MXN", "BRL");
     private static final Set<String> VALID_NETWORKS = Set.of("4G", "5G");
     private static final Pattern VALID_SKU = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 ._-]{0,159}$");
     private static final Map<String, String> CANONICAL_REGIONS = Map.of(
@@ -70,7 +70,7 @@ public class ProductHybridExtractor {
               "bundle_name": string | null,
               "days": integer (1..3650) | null,
               "budget_amount": positive number | null,
-              "budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | null,
+              "budget_currency": "VND" | "USD" | "EUR" | "GBP" | "CNY" | "JPY" | "KRW" | "RUB" | "THB" | "TWD" | "HKD" | "MXN" | "BRL" | null,
               "data_gb": positive number | null,
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
