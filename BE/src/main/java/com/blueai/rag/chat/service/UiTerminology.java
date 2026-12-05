@@ -26,6 +26,15 @@ final class UiTerminology {
         aliases(keys,"connections",List.of("Kết nối"),List.of("Connections"));
         aliases(keys,"simManager",List.of("Quản lý SIM"),List.of("SIM Manager"));
         aliases(keys,"mobileNetworks",List.of("Các mạng di động"),List.of("Mobile Networks"));
+        aliases(keys,"noService",List.of("Không có dịch vụ","Không có sóng"),List.of("No Service"));
+        aliases(keys,"noSimRestrictions",List.of("Không giới hạn SIM"),List.of("No SIM restrictions"));
+        aliases(keys,"carrierLock",List.of("Khóa nhà mạng","Khóa mạng"),List.of("Carrier Lock"));
+        aliases(keys,"simLocked",List.of("SIM bị khóa"),List.of("SIM Locked"));
+        aliases(keys,"general",List.of("Cài đặt chung"),List.of("General"));
+        aliases(keys,"about",List.of("Giới thiệu"),List.of("About"));
+        aliases(keys,"networkSelection",List.of("Lựa chọn mạng"),List.of("Network Selection"));
+        aliases(keys,"resetNetwork",List.of("Đặt lại cài đặt mạng","Đặt lại mạng"),List.of("Reset Network Settings","Reset Network"));
+        aliases(keys,"dualSim",List.of("SIM kép"),List.of("Dual SIM"));
         KEYS=Map.copyOf(keys);
         String alternatives=keys.keySet().stream().sorted(Comparator.comparingInt(String::length).reversed())
                 .map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));

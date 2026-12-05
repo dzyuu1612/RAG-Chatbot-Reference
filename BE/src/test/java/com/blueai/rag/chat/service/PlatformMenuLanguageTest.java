@@ -102,4 +102,52 @@ class PlatformMenuLanguageTest {
         assertThat(UiTerminology.normalize("設定 (設定)と設定（Cài đặt）を確認してください。",ja,List.of()))
                 .isEqualTo("設定と設定を確認してください。");
     }
+
+    @Test
+    void iPhoneRegionCheckAndNoServiceRecoveryTermsStayAnsweredWithoutRepair() {
+        var vi = new ReplyLanguagePolicy.State("vi", false);
+        var completion = mock(RagCompletionClient.class);
+        String s1 = "Máy bản Mỹ LL/A có hỗ trợ eSIM, còn bản Trung Quốc CH/A dùng Dual SIM vật lý không hỗ trợ eSIM. "
+                + "Bạn bấm *#06# để xem EID và IMEI, hoặc vào Settings > General > About kiểm tra mục Carrier Lock: "
+                + "nếu hiện No SIM restrictions là máy quốc tế, còn SIM Locked là máy khóa mạng.";
+        String s2 = "Khi hạ cánh bị No Service (Không có dịch vụ), bạn thử bật rồi tắt Airplane Mode, "
+                + "vào Settings > Cellular bật Data Roaming và kiểm tra Network Selection, nếu vẫn lỗi hãy Reset Network Settings.";
+        var messages1 = List.of(new LlmChatMessage("user", "LL/A và CH/A"));
+        var messages2 = List.of(new LlmChatMessage("user", "No Service"));
+        when(completion.complete(messages1)).thenReturn(s1);
+        when(completion.complete(messages2)).thenReturn(s2);
+
+        var composer = new GroundedReplyComposer(completion, new ObjectMapper());
+        var reply1 = composer.compose(messages1, vi, List.of());
+        var reply2 = composer.compose(messages2, vi, List.of());
+
+        assertThat(reply1.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(reply1.repaired()).isFalse();
+        assertThat(reply1.text()).contains("LL/A", "CH/A", "*#06#", "Cài đặt", "Cài đặt chung", "Giới thiệu", "Khóa nhà mạng", "Không giới hạn SIM", "SIM bị khóa", "SIM kép");
+        assertThat(reply2.status()).isEqualTo(AnswerStatus.ANSWERED);
+        assertThat(reply2.repaired()).isFalse();
+        assertThat(reply2.text()).contains("Không có dịch vụ", "Chế độ máy bay", "Chuyển vùng dữ liệu", "Lựa chọn mạng", "Đặt lại cài đặt mạng");
+        verify(completion, times(2)).complete(anyList());
+        verifyNoMoreInteractions(completion);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "vi", "en", "zh-CN", "zh-TW", "ja-JP", "ko-KR", "fr-FR", "es-ES",
+            "pt-PT", "de-DE", "it-IT", "ru-RU", "th-TH", "hi-IN", "lo-LA", "km-KH", "ar-SA"
+    })
+    void all17LocaleBundlesContainAll23GlossaryKeys(String code) {
+        var bundle = java.util.ResourceBundle.getBundle(
+                "com.blueai.rag.chat.ui_terms",
+                java.util.Locale.forLanguageTag(code),
+                java.util.ResourceBundle.Control.getNoFallbackControl(java.util.ResourceBundle.Control.FORMAT_DEFAULT));
+        assertThat(bundle.keySet()).containsExactlyInAnyOrder(
+                "settings", "cellular", "cellularData", "cellularOptions", "roaming", "lineOn",
+                "dataSwitching", "travelEsim", "airplane", "addEsim", "scanQr", "connections",
+                "simManager", "mobileNetworks", "noService", "noSimRestrictions", "carrierLock",
+                "simLocked", "general", "about", "networkSelection", "resetNetwork", "dualSim");
+        for (String key : bundle.keySet()) {
+            assertThat(bundle.getString(key)).as("%s[%s]", code, key).isNotBlank();
+        }
+    }
 }

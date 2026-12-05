@@ -226,6 +226,40 @@ class ProductCatalogReplyGuardTest {
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
                 "Plan BLU-ESIM-04-SOUTH -7D-3072-5A665956 for Korea (SANDBOX)", allowed)).isFalse();
         assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
+                "Plan BLU-ESIM-04-SOUTH-7D-3072-5A665956 for Korea (SANDBOX)", allowed)).isFalse();
+        assertThat(ProductCatalogReplyGuard.containsUnauthorizedSkuToken(
                 "Plan BLU-ESIM-04-SOUTH -7D-3072-FAKE9999 for Korea (SANDBOX)", allowed)).isTrue();
+    }
+
+    @Test
+    void canonicalizesBluEsimWhitespaceBeforeHyphenAndAllowsIntegerMultiplesUpTo20() {
+        String catalogSku = "BLU-ESIM-04-SOUTH -5D-UNL-BD8ABFB1";
+        var f1 = fact(catalogSku, "95000", "VND", "SANDBOX");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        String canonicalInReply = "Gói BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1 có giá 95.000 VND/eSIM. Tổng 2 eSIM là 190.000 VND (SANDBOX).";
+        assertThat(ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(canonicalInReply), g, VI).text())
+                .isEqualTo(canonicalInReply);
+
+        String twentyMultiples = "Gói BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1 cho 20 eSIM là 1.900.000 VND (SANDBOX).";
+        assertThat(ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(twentyMultiples), g, VI).text())
+                .isEqualTo(twentyMultiples);
+
+        var twentyOneMultiples = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Gói BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1 cho 21 eSIM là 1.995.000 VND (SANDBOX)."),
+                g, VI);
+        assertThat(twentyOneMultiples.text()).contains(catalogSku).doesNotContain("1.995.000");
+
+        var fakePrice = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Gói BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1 giá 123.000 VND (SANDBOX)."),
+                g, VI);
+        assertThat(fakePrice.text()).contains(catalogSku).doesNotContain("123.000");
+
+        var wrongCurrencyMultiple = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered("Gói BLU-ESIM-04-SOUTH-5D-UNL-BD8ABFB1 cho 2 eSIM là $190,000 (SANDBOX)."),
+                g, VI);
+        assertThat(wrongCurrencyMultiple.text()).contains(catalogSku).doesNotContain("$190,000");
     }
 }

@@ -346,7 +346,7 @@ class ItalianLanguageSupportTest {
 
         var frTerms = loadProps("/com/blueai/rag/chat/ui_terms_fr.properties");
         var itTerms = loadProps("/com/blueai/rag/chat/ui_terms_it.properties");
-        assertThat(itTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(14);
+        assertThat(itTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(23);
     }
 
     @ParameterizedTest

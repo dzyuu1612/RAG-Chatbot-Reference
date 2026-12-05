@@ -153,7 +153,7 @@ class HindiLanguageUnitTest {
     @Test
     void verifiesHindiBundlesHaveNoBomExactKeyParityPlaceholdersAndPoliteRegister() throws IOException {
         verifyBundle("com/blueai/rag/chat/messages_th.properties", "com/blueai/rag/chat/messages_hi.properties", 15);
-        verifyBundle("com/blueai/rag/chat/ui_terms_th.properties", "com/blueai/rag/chat/ui_terms_hi.properties", 14);
+        verifyBundle("com/blueai/rag/chat/ui_terms_th.properties", "com/blueai/rag/chat/ui_terms_hi.properties", 23);
         verifyBundle("com/blueai/product/labels_th.properties", "com/blueai/product/labels_hi.properties", 63);
 
         Properties labelsHi = loadProperties("com/blueai/product/labels_hi.properties");

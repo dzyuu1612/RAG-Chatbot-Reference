@@ -24,6 +24,8 @@ public final class ProductCatalogReplyGuard {
     private static final Pattern CITATION_MARKER = Pattern.compile("\\[S\\d+]");
     private static final Pattern BLU_ESIM_SKU = Pattern.compile(
             "(?i)(?<![A-Za-z0-9_])BLU-ESIM-(?:[A-Za-z0-9_-]|\\.(?=[A-Za-z0-9_-]))+(?![A-Za-z0-9_])");
+    private static final Pattern BLU_ESIM_SPACED_SKU = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_])BLU-ESIM-(?:[A-Za-z0-9_.-]|\\h+-(?=[A-Za-z0-9_]))+(?![A-Za-z0-9_])");
     private static final Pattern EXPLICIT_SKU_PREFIX = Pattern.compile(
             "(?i)(?<![A-Za-z0-9_])SKU\\s*(?:[:=]\\s*([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)"
                     + "|(?=[A-Za-z0-9_-]*(?:\\d|-|_))([A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)"
@@ -95,10 +97,11 @@ public final class ProductCatalogReplyGuard {
         if (text == null) {
             return false;
         }
+        String canonicalText = canonicalizeBluEsimSkus(text);
         if (allowedSkus == null || allowedSkus.isEmpty()) {
-            return BLU_ESIM_SKU.matcher(text).find() || EXPLICIT_SKU_PREFIX.matcher(text).find();
+            return BLU_ESIM_SKU.matcher(canonicalText).find() || EXPLICIT_SKU_PREFIX.matcher(canonicalText).find();
         }
-        String masked = maskAllowedSkus(text, allowedSkus);
+        String masked = maskAllowedSkus(canonicalText, allowedSkus);
         return BLU_ESIM_SKU.matcher(masked).find() || EXPLICIT_SKU_PREFIX.matcher(masked).find();
     }
 
@@ -118,20 +121,42 @@ public final class ProductCatalogReplyGuard {
     }
 
     private static boolean hasUnauthorizedSku(String text, Set<String> allowedSkus) {
-        String masked = maskAllowedSkus(text, allowedSkus);
+        String masked = maskAllowedSkus(canonicalizeBluEsimSkus(text), allowedSkus);
         return BLU_ESIM_SKU.matcher(masked).find()
                 || EXPLICIT_SKU_PREFIX.matcher(masked).find()
                 || hasUnauthorizedHyphenatedCode(masked, Set.of());
+    }
+
+    private static String canonicalizeBluEsimSkus(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        Matcher matcher = BLU_ESIM_SPACED_SKU.matcher(text);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            String normalized = matcher.group().replaceAll("\\h+-", "-");
+            matcher.appendReplacement(out, Matcher.quoteReplacement(normalized));
+        }
+        matcher.appendTail(out);
+        return out.toString();
     }
 
     private static String maskAllowedSkus(String text, Set<String> allowedSkus) {
         if (text == null || text.isEmpty() || allowedSkus == null || allowedSkus.isEmpty()) {
             return text;
         }
-        List<String> sortedSkus = allowedSkus.stream()
-                .filter(sku -> sku != null && !sku.isBlank())
-                .map(sku -> sku.trim().toUpperCase(Locale.ROOT))
-                .distinct()
+        Set<String> expanded = new LinkedHashSet<>();
+        for (String sku : allowedSkus) {
+            if (sku == null || sku.isBlank()) {
+                continue;
+            }
+            String upper = sku.trim().toUpperCase(Locale.ROOT);
+            expanded.add(upper);
+            if (upper.startsWith("BLU-ESIM-")) {
+                expanded.add(upper.replaceAll("\\s+-", "-"));
+            }
+        }
+        List<String> sortedSkus = expanded.stream()
                 .sorted(Comparator.comparingInt(String::length).reversed())
                 .toList();
         String masked = text;
@@ -172,10 +197,25 @@ public final class ProductCatalogReplyGuard {
             boolean matchedFact = grounding.facts().stream().anyMatch(fact ->
                     fact.sellingPrice() != null
                             && fact.currencyCode() != null
-                            && amount.compareTo(fact.sellingPrice()) == 0
+                            && isAllowedPriceAmount(amount, fact.sellingPrice())
                             && CheckoutQuoteText.currencyMatches(prefix, fact.currencyCode())
                             && CheckoutQuoteText.currencyMatches(suffix, fact.currencyCode()));
             if (!matchedFact) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedPriceAmount(BigDecimal amount, BigDecimal unitPrice) {
+        if (amount.compareTo(unitPrice) == 0) {
+            return true;
+        }
+        if (unitPrice.signum() <= 0) {
+            return false;
+        }
+        for (int k = 2; k <= 20; k++) {
+            if (amount.compareTo(unitPrice.multiply(BigDecimal.valueOf(k))) == 0) {
                 return true;
             }
         }

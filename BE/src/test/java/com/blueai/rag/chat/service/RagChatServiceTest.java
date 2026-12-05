@@ -6,15 +6,17 @@ import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.product.ProductAdvisor;
 import com.blueai.product.ProductConversationState;
+import com.blueai.product.ProductFacts;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.chat.dto.AskQuestionRequest;
 import com.blueai.rag.context.ConversationContextService;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.rag.conversation.model.Conversation;
-import com.blueai.rag.conversation.repository.ConversationMessageRepository;
 import com.blueai.rag.conversation.repository.ConversationRepository;
+import com.blueai.rag.conversation.repository.ConversationMessageRepository;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
+import com.blueai.studio.dto.BotStudioDtos.PreviewRequest;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeResponse;
 import com.blueai.studio.repository.BotReleaseRepository;
 import com.blueai.studio.repository.BotRepository;
@@ -41,9 +43,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
@@ -166,5 +171,134 @@ class RagChatServiceTest {
             if (prevRu == null) System.clearProperty(ruFlag); else System.setProperty(ruFlag, prevRu);
             if (prevTh == null) System.clearProperty(thFlag); else System.setProperty(thFlag, prevTh);
         }
+    }
+
+    @Test
+    void answerWidgetKbOnlyClearsProductStateOnCancelAndOffTopicWhilePreservingDeviceFollowups() {
+        var props = new RagChatProperties();
+        props.setConversationalModeEnabled(true);
+        var service = new RagChatService(
+                userRepository, conversationRepository, messageRepository, documentRepository,
+                props, restClientFactory, contextService, completionClient, eventPublisher,
+                botRepository, releaseRepository, dialogRuntimeService, objectMapper,
+                "worker-key", rateLimiter, 30, bilingualReplies);
+
+        User activeUser = mock(User.class);
+        when(activeUser.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(userRepository.findById("owner-1")).thenReturn(Optional.of(activeUser));
+        when(completionClient.complete(anyList())).thenReturn("Dạ, mình đã ghi nhận và hỗ trợ bạn ngay nhé.");
+
+        var snapshot = new BotSnapshot(1, "bot", "owner-1", "Bot", "", 1, "vi-VN", "Asia/Ho_Chi_Minh",
+                true, "", null, List.of(), List.of(), List.of());
+        var staleState = new ProductConversationState(
+                1, Set.of("JP"), List.of(5), false, false, false, false,
+                null, null, null, null, false, null, false,
+                null, false, List.of("BLU-ESIM-JP-5D"), null, null);
+        var vi = new ReplyLanguagePolicy.State("vi", false);
+        var en = new ReplyLanguagePolicy.State("en", false);
+
+        for (String cancelOrOffTopic : List.of(
+                "Thôi hủy không mua nữa, kết thúc cuộc trò chuyện.",
+                "stop buying",
+                "cancel",
+                "What is the weather in Tokyo tomorrow and can you write Python code to sort a list?")) {
+            var reply = service.answerWidgetKbOnly(snapshot, cancelOrOffTopic, List.of(), vi, staleState);
+            assertThat(reply.productState()).as("cleared for: %s", cancelOrOffTopic).isNull();
+        }
+
+        for (String validFollowUp : List.of(
+                "mình sử dụng iphone lock",
+                "Đi Thái Lan tháng 12 thời tiết thế nào?")) {
+            var reply = service.answerWidgetKbOnly(snapshot, validFollowUp, List.of(), vi, staleState);
+            assertThat(reply.productState()).as("preserved for: %s", validFollowUp).isSameAs(staleState);
+        }
+
+        assertThat(RagChatReplyBuilder.shouldClearProductStateOnKbTurn("chính sách hủy đơn thế nào?")).isFalse();
+        assertThat(RagChatReplyBuilder.shouldClearProductStateOnKbTurn("cancellation policy")).isFalse();
+    }
+
+    @Test
+    void pureEmojiAndGibberishShortCircuitWithoutCallingLlmAcrossWidgetAndPreview() {
+        var props = new RagChatProperties();
+        props.setConversationalModeEnabled(true);
+        var service = new RagChatService(
+                userRepository, conversationRepository, messageRepository, documentRepository,
+                props, restClientFactory, contextService, completionClient, eventPublisher,
+                botRepository, releaseRepository, dialogRuntimeService, objectMapper,
+                "worker-key", rateLimiter, 30, bilingualReplies);
+
+        User activeUser = mock(User.class);
+        when(activeUser.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(userRepository.findById("owner-1")).thenReturn(Optional.of(activeUser));
+
+        var snapshot = new BotSnapshot(1, "bot", "owner-1", "Bot", "", 1, "vi-VN", "Asia/Ho_Chi_Minh",
+                true, "", null, List.of(), List.of(), List.of());
+        var vi = new ReplyLanguagePolicy.State("vi", false);
+
+        var emojiWidget = service.answerWidgetKbOnly(snapshot, "😊👍❓", List.of(), vi, null);
+        assertThat(emojiWidget.reply().status()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+        assertThat(emojiWidget.reply().text()).isNotBlank();
+
+        var emojiTurn = service.answerForWidgetTurn(snapshot, "😊👍❓", List.of(), vi, null);
+        assertThat(emojiTurn.reply().status()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+
+        var emojiTier3 = service.resolveTier3CatalogForWidgetTurn(snapshot, "😊👍❓", List.of(), null);
+        assertThat(emojiTier3.outcome()).isEqualTo(com.blueai.product.ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        var emojiPreview = service.previewWithSnapshot("owner-1", snapshot, new PreviewRequest("😊👍❓", null));
+        assertThat(emojiPreview.answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
+
+        var gibWidget = service.answerWidgetKbOnly(snapshot, "asdfghjkl qwerty zxcvbnm ???", List.of(), vi, null);
+        assertThat(gibWidget.reply().status()).isEqualTo(AnswerStatus.INSUFFICIENT_EVIDENCE);
+
+        var gibPreview = service.previewWithSnapshot("owner-1", snapshot, new PreviewRequest("asdfghjkl qwerty zxcvbnm ???", null));
+        assertThat(gibPreview.answerStatus()).isEqualTo(AnswerStatus.INSUFFICIENT_EVIDENCE);
+        assertThat(gibPreview.fallback()).isTrue();
+
+        verifyNoInteractions(completionClient);
+        assertThat(RagChatService.isGibberish("BLU-ESIM-JP-7D")).isFalse();
+        assertThat(RagChatService.isGibberish("iPhone 15 Pro")).isFalse();
+        assertThat(RagChatService.isPureEmojiOrPunctuation("😊👍❓")).isTrue();
+        assertThat(RagChatService.isPureEmojiOrPunctuation("10GB")).isFalse();
+    }
+
+    @Test
+    void orderSelectionLockDirectiveForbidsOrderConfirmedClaimAndGuidesPaymentAndSupport() {
+        User activeUser = mock(User.class);
+        when(activeUser.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(userRepository.findById("owner-1")).thenReturn(Optional.of(activeUser));
+
+        var replyBuilder = new RagChatReplyBuilder(
+                messageRepository, documentRepository, new RagChatProperties(), restClientFactory,
+                completionClient, eventPublisher, objectMapper, "worker-key",
+                () -> null, () -> null, () -> null, () -> null);
+
+        var selected = new ProductFacts(
+                "BLU-ESIM-JP-7D", "Japan 7D", Set.of("JP"), 7,
+                new ProductFacts.DataAllowance(java.math.BigDecimal.valueOf(3072), "MB", ProductFacts.DataAllowance.Period.TOTAL),
+                java.math.BigDecimal.valueOf(150000), "VND",
+                new ProductFacts.Provenance("https://catalog.test", "SANDBOX", "snap-1", java.time.Instant.now()));
+        var grounding = new ProductAdvisor.Grounding(
+                "PRODUCT CATALOGUE", List.of(), ProductAdvisor.Status.MATCHES,
+                List.of(selected), Set.of(ProductAdvisor.Detail.ORDER_SELECTION));
+
+        var captured = org.mockito.ArgumentCaptor.forClass(List.class);
+        when(completionClient.complete(captured.capture())).thenReturn(
+                "Mình đã ghi nhận gói BLU-ESIM-JP-7D giá 150.000 VND. Bạn có thể tiến hành thanh toán hoặc liên hệ CSKH qua Zalo/Hotline nếu cần hỗ trợ. Dữ liệu SANDBOX.");
+
+        // Direct check on buildSystemPrompt + order selection lock via composeOrderSelectionHandoff
+        var context = new com.blueai.rag.context.ResolvedConversationContext(
+                "mua gói này", List.of(), "", List.of(), List.of(), List.of(), false);
+        replyBuilder.composeOrderSelectionHandoff(
+                "owner-1", "mua gói này", context, grounding, null, "Bot", "", new ReplyLanguagePolicy.State("vi", false));
+
+        @SuppressWarnings("unchecked")
+        List<LlmChatMessage> sent = captured.getValue();
+        String systemPrompt = sent.getFirst().content();
+        assertThat(systemPrompt).contains(
+                "SELECTED_PRODUCT_CHECKOUT_LOCK",
+                "noted the selected SKU and package details",
+                "Zalo, Hotline, or a live support agent",
+                "NEVER write \"xác nhận đơn hàng\", \"đơn hàng đã được xác nhận\"");
     }
 }

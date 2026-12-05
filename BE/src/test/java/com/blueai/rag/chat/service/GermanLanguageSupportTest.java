@@ -338,7 +338,7 @@ class GermanLanguageSupportTest {
 
         var frTerms = loadProps("/com/blueai/rag/chat/ui_terms_fr.properties");
         var deTerms = loadProps("/com/blueai/rag/chat/ui_terms_de.properties");
-        assertThat(deTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(14);
+        assertThat(deTerms.keySet()).containsExactlyInAnyOrderElementsOf(frTerms.keySet()).hasSize(23);
     }
 
     @ParameterizedTest

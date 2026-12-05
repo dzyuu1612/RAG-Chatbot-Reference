@@ -215,7 +215,7 @@ class TraditionalChineseLanguageSupportTest {
 
         var cnTerms = loadProps("/com/blueai/rag/chat/ui_terms_zh_CN.properties");
         var twTerms = loadProps("/com/blueai/rag/chat/ui_terms_zh_TW.properties");
-        assertThat(twTerms.keySet()).containsExactlyInAnyOrderElementsOf(cnTerms.keySet()).hasSize(14);
+        assertThat(twTerms.keySet()).containsExactlyInAnyOrderElementsOf(cnTerms.keySet()).hasSize(23);
     }
 
     @Test

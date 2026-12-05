@@ -115,7 +115,7 @@ class ArabicLanguageUnitTest {
         ResourceBundle uiTh = ResourceBundle.getBundle("com.blueai.rag.chat.ui_terms", Locale.forLanguageTag("th-TH"), control);
         ResourceBundle uiAr = ResourceBundle.getBundle("com.blueai.rag.chat.ui_terms", Locale.forLanguageTag("ar-SA-u-nu-latn"), control);
         assertThat(uiAr.keySet()).containsExactlyInAnyOrderElementsOf(uiTh.keySet());
-        assertThat(uiAr.keySet()).hasSize(14);
+        assertThat(uiAr.keySet()).hasSize(23);
         assertThat(uiAr.getString("settings")).isEqualTo("الإعدادات");
         assertThat(uiAr.getString("roaming")).isEqualTo("تجوال البيانات");
         assertThat(uiAr.getString("addEsim")).isEqualTo("إضافة eSIM");
