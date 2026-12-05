@@ -75,7 +75,7 @@ describe('Dialog translation language selection', () => {
     const select = host.querySelector('select')!;
     expect(select.labels?.[0].textContent).toContain('Ngôn ngữ bản dịch');
     expect(Array.from(select.options, option => [option.value, option.textContent])).toEqual([
-      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'],
+      ['en', 'Tiếng Anh'], ['zh-CN', 'Tiếng Trung giản thể'], ['zh-TW', 'Tiếng Trung phồn thể'], ['ko-KR', 'Tiếng Hàn'], ['ja-JP', 'Tiếng Nhật'], ['fr-FR', 'Tiếng Pháp'], ['es-ES', 'Tiếng Tây Ban Nha'], ['ru-RU', 'Tiếng Nga'], ['th-TH', 'Tiếng Thái'], ['pt-PT', 'Tiếng Bồ Đào Nha'],
     ]);
     expect(select.value).toBe('en');
     await selectLocale('zh-CN');
@@ -141,7 +141,7 @@ describe('Dialog translation language selection', () => {
   it('keeps existing locales selectable without duplicating Chinese or offering the Vietnamese source', async () => {
     current = { ...node, translations: { 'zh-CN': { responseText: '你好' }, ja: { responseText: 'こんにちは' }, vi: { responseText: 'Xin chào' } } };
     await renderEditor();
-    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH']);
+    expect(Array.from(host.querySelector('select')!.options, option => option.value)).toEqual(['en', 'zh-CN', 'zh-TW', 'ko-KR', 'ja-JP', 'fr-FR', 'es-ES', 'ru-RU', 'th-TH', 'pt-PT']);
     await selectLocale('ja-JP');
     expect(host.querySelector('textarea')!.value).toBe('こんにちは');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -217,7 +217,7 @@ describe('Dialog translation language selection', () => {
 
     await selectLocale('de-DE');
     expect(host.textContent).toContain('tiếng Trung phồn thể');
-    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga và tiếng Thái');
+    expect(host.textContent).toContain('tiếng Pháp, tiếng Tây Ban Nha, tiếng Nga, tiếng Thái và tiếng Bồ Đào Nha');
 
     await selectLocale('th-TH');
     expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
@@ -315,5 +315,60 @@ describe('Dialog translation language selection', () => {
     });
     expect(current.translations?.es).toBeUndefined();
     expect(current.translations?.en.responseText).toBe('Hello');
+  });
+
+  it('shows one Portuguese option, hides legacy pt and pt-BR, and migrates both on edit', async () => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        pt: { responseText: 'Olá {{location}}', missingEntityPrompt: 'Que dispositivo utiliza?' },
+        'pt-BR': { responseText: 'Oi {{location}}' },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value.startsWith('pt'))
+      .map(option => [option.value, option.textContent])).toEqual([['pt-PT', 'Tiếng Bồ Đào Nha']]);
+    await selectLocale('pt-PT');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields.map(field => field.labels?.[0].querySelector('span')?.textContent)).toEqual([
+      'Nội dung trả lời — Tiếng Bồ Đào Nha',
+      'Câu hỏi bổ sung — Tiếng Bồ Đào Nha',
+      'Lời đáp khi chưa rõ — Tiếng Bồ Đào Nha',
+    ]);
+    expect(fields[0].value).toBe('Olá {{location}}');
+    expect(host.textContent).not.toContain('Bản dịch này được lưu để mở rộng');
+    await editText(fields[0], 'Bem-vindo a {{location}}');
+    expect(current.translations?.['pt-PT']).toEqual({
+      responseText: 'Bem-vindo a {{location}}',
+      missingEntityPrompt: 'Que dispositivo utiliza?',
+    });
+    expect(current.translations?.pt).toBeUndefined();
+    expect(current.translations?.['pt-BR']).toBeUndefined();
+    expect(current.translations?.en.responseText).toBe('Hello');
+  });
+
+  it('migrates legacy pt-BR to pt-PT when pt is absent', async () => {
+    current = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'pt-BR': { responseText: 'Olá de {{location}}', missingEntityPrompt: 'Qual aparelho?' },
+      },
+    };
+    await renderEditor();
+    const select = host.querySelector('select')!;
+    expect(Array.from(select.options).filter(option => option.value.startsWith('pt'))
+      .map(option => [option.value, option.textContent])).toEqual([['pt-PT', 'Tiếng Bồ Đào Nha']]);
+    await selectLocale('pt-PT');
+    const fields = Array.from(host.querySelectorAll('textarea'));
+    expect(fields[0].value).toBe('Olá de {{location}}');
+    await editText(fields[0], 'Olá {{location}}');
+    expect(current.translations?.['pt-PT']).toEqual({
+      responseText: 'Olá {{location}}',
+      missingEntityPrompt: 'Qual aparelho?',
+    });
+    expect(current.translations?.['pt-BR']).toBeUndefined();
   });
 });
