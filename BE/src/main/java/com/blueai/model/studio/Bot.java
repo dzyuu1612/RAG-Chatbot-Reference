@@ -128,11 +128,30 @@ public class Bot {
     @Column(name = "widget_document_ids", length = 4000)
     private String widgetDocumentIds;
 
+    @Column(name = "allowed_origins", length = 2000)
+    private String allowedOrigins;
+
+    @Column(name = "widget_rpm")
+    private Integer widgetRpm;
+
+    @Column(name = "widget_rpd")
+    private Integer widgetRpd;
+
     public boolean isDialogEnabled() { return !Boolean.FALSE.equals(dialogEnabled); }
     public String getWidgetDocumentIds() { return widgetDocumentIds; }
+    public String getAllowedOrigins() { return allowedOrigins; }
+    public Integer getWidgetRpm() { return widgetRpm; }
+    public Integer getWidgetRpd() { return widgetRpd; }
+
     public void updateRuntimeOptions(boolean dialogEnabled, String widgetDocumentIds) {
         this.dialogEnabled = dialogEnabled;
         this.widgetDocumentIds = widgetDocumentIds;
+    }
+
+    public void updateWidgetSecurityOptions(String allowedOrigins, Integer widgetRpm, Integer widgetRpd) {
+        this.allowedOrigins = allowedOrigins;
+        this.widgetRpm = widgetRpm;
+        this.widgetRpd = widgetRpd;
     }
 
     protected Bot() {

@@ -71,7 +71,7 @@ public class PublishedBotApiService {
 
     @Transactional(readOnly = true)
     public Map<String, Object> settings(String actorId, String botId) {
-        return settings(actorId, botId, false);
+        return settings(actorId, botId, true);
     }
 
     @Transactional(readOnly = true)
@@ -106,7 +106,7 @@ public class PublishedBotApiService {
         var rows = jdbc.queryForList("select bot_id from studio_bot_api_settings where bot_id=?", botId);
         if (rows.isEmpty()) jdbc.update("insert into studio_bot_api_settings(bot_id,requests_per_minute) values(?,?)", botId, limit.intValue());
         else jdbc.update("update studio_bot_api_settings set requests_per_minute=? where bot_id=?", limit.intValue(), botId);
-        return settings(actorId, botId, false);
+        return settings(actorId, botId, true);
     }
 
     @Transactional

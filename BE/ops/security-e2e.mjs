@@ -197,12 +197,32 @@ const crossDelete = await request(`/api/v1/conversations/${encodeURIComponent(co
 status(crossDelete, 404, 'user B delete user A conversation'); json(crossDelete, 'user B delete user A conversation');
 
 if (widgetKey) {
-  const allowedPreflight = await request(`/api/v1/widget/${encodeURIComponent(widgetKey)}/sessions`, { method: 'OPTIONS', headers: { origin: process.env.ALLOWED_ORIGIN, 'access-control-request-method': 'POST' } });
+  const allowedPreflight = await request(`/api/v1/widget/${encodeURIComponent(widgetKey)}/sessions`, {
+    method: 'OPTIONS',
+    headers: {
+      origin: process.env.ALLOWED_ORIGIN,
+      'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type,x-widget-token,x-source-url,x-customer-context,x-request-id',
+    },
+  });
   assert([200, 204].includes(allowedPreflight.response.status), `allowed widget preflight: expected 200/204, got ${allowedPreflight.response.status}`);
   assert(allowedPreflight.response.headers.get('access-control-allow-origin') === process.env.ALLOWED_ORIGIN, 'allowed widget preflight: ACAO mismatch');
-  const deniedPreflight = await request(`/api/v1/widget/${encodeURIComponent(widgetKey)}/sessions`, { method: 'OPTIONS', headers: { origin: process.env.DENIED_ORIGIN, 'access-control-request-method': 'POST' } });
-  assert(deniedPreflight.response.status >= 400, `denied widget preflight: expected 4xx, got ${deniedPreflight.response.status}`);
-  assert(!deniedPreflight.response.headers.has('access-control-allow-origin'), 'denied widget preflight: ACAO must not be granted');
+
+  const deniedSession = await request(`/api/v1/widget/${encodeURIComponent(widgetKey)}/sessions`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json', origin: process.env.DENIED_ORIGIN },
+    body: '{}',
+  });
+  status(deniedSession, 403, 'denied widget origin session create'); json(deniedSession, 'denied widget origin session create');
+  assert(deniedSession.body.code === 'WIDGET_ORIGIN_NOT_ALLOWED', `denied widget origin: expected WIDGET_ORIGIN_NOT_ALLOWED, got ${deniedSession.body.code}`);
+
+  const missingOriginSession = await request(`/api/v1/widget/${encodeURIComponent(widgetKey)}/sessions`, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: '{}',
+  });
+  status(missingOriginSession, 403, 'missing widget origin session create'); json(missingOriginSession, 'missing widget origin session create');
+  assert(missingOriginSession.body.code === 'WIDGET_ORIGIN_NOT_ALLOWED', `missing widget origin: expected WIDGET_ORIGIN_NOT_ALLOWED, got ${missingOriginSession.body.code}`);
 }
 
 } finally {
@@ -229,7 +249,7 @@ console.log(JSON.stringify({
     'cross-user list/get/delete isolation',
     'soft-deleted conversation hidden from get/search',
     'token/header assertions',
-    widgetKey ? 'allowed/denied CORS preflight' : 'CORS skipped (WIDGET_PUBLIC_KEY not set)',
+    widgetKey ? 'allowed CORS preflight and server-side denied/missing Origin 403 WIDGET_ORIGIN_NOT_ALLOWED' : 'CORS/Origin skipped (WIDGET_PUBLIC_KEY not set)',
     'public worker route edge boundary 403/404 (no worker secret sent)',
     'public email password-reset endpoints disabled (403/404)',
     process.env.RUN_ACCOUNT_MUTATION_E2E === 'true' ? 'ADMIN temporary reset, restricted session, personal password change, session revocation, and USER soft-delete checks' : 'admin account mutation checks skipped (RUN_ACCOUNT_MUTATION_E2E != true)',

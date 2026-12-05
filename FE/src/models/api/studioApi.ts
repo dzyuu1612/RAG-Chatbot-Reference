@@ -54,6 +54,9 @@ export function createStudioApi(client: BlueAiHttpClient) {
         widgetDocumentIds?: string[];
         customInstructions?: string;
         customization?: StudioCustomization;
+        allowedOrigins?: string | null;
+        widgetRpm?: number | null;
+        widgetRpd?: number | null;
       },
     ): Promise<StudioBotConfiguration> {
       return client.authorizedRequest<StudioBotConfiguration>(
@@ -81,10 +84,18 @@ export function createStudioApi(client: BlueAiHttpClient) {
       );
     },
 
-    async getStudioApiKey(botId: string): Promise<StudioApiKeySettings> {
+    async getStudioApiKey(botId: string, options?: { masked?: boolean }): Promise<StudioApiKeySettings> {
+      const query = options?.masked === false ? '?masked=false' : '';
       return client.authorizedRequest<StudioApiKeySettings>(
-        `/api/v1/studio/bots/${encodeURIComponent(botId)}/api-key`,
+        `/api/v1/studio/bots/${encodeURIComponent(botId)}/api-key${query}`,
         { method: 'GET' },
+      );
+    },
+
+    async rotateStudioApiKey(botId: string): Promise<StudioApiKeySettings> {
+      return client.authorizedRequest<StudioApiKeySettings>(
+        `/api/v1/studio/bots/${encodeURIComponent(botId)}/api-key/rotate`,
+        { method: 'POST' },
       );
     },
 

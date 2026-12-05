@@ -326,9 +326,7 @@ public class BilingualReplyService {
                 englishOrDefault(translated.missingEntityPrompt(), node.missingEntityPrompt()), node.nextStep(), node.jumpToNode(),
                 englishOrDefault(translated.irrelevantResponseText(), node.irrelevantResponseText()), node.priority(), node.contextReusePolicy());
         }).toList();
-        return new BotSnapshot(snapshot.schemaVersion(), snapshot.botId(), snapshot.ownerId(), snapshot.name(), snapshot.description(),
-                snapshot.revision(), snapshot.locale(), snapshot.timezone(), snapshot.blueAiCoreEnabled(), snapshot.customInstructions(),
-                snapshot.customization(), snapshot.intents(), snapshot.entities(), nodes, snapshot.dialogEnabled(), snapshot.widgetDocumentIds());
+        return snapshot.withDialogNodes(nodes);
     }
 
     public RuntimeResponse dialogReply(RuntimeResponse result, ReplyLanguagePolicy.State language, Boolean coreEnabled) {

@@ -37,7 +37,11 @@ public class BotRuntimeController {
             HttpServletRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(runtimeService.createSession(publicKey, clientAddressResolver.resolve(request)));
+                .body(runtimeService.createSession(
+                        publicKey,
+                        clientAddressResolver.resolve(request),
+                        request.getHeader("Origin")
+                ));
     }
 
     @PostMapping("/api/v1/runtime/sessions/{sessionId}/messages")
@@ -47,6 +51,12 @@ public class BotRuntimeController {
             @Valid @RequestBody RuntimeMessageRequest request,
             HttpServletRequest httpRequest
     ) {
-        return runtimeService.message(sessionId, accessToken, request, clientAddressResolver.resolve(httpRequest));
+        return runtimeService.message(
+                sessionId,
+                accessToken,
+                request,
+                clientAddressResolver.resolve(httpRequest),
+                httpRequest.getHeader("Origin")
+        );
     }
 }

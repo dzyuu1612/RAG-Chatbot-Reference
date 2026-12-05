@@ -45,7 +45,7 @@ class PublishedCitationResponseIntegrationTest {
                         .content("{\"name\":\"Citation test\",\"includeStarterTemplate\":true}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("bot").path("id").asText();
         mvc.perform(post("/api/v1/studio/bots/" + botId + "/publish").with(auth)).andExpect(status().isOk());
-        String apiKey = mapper.readTree(mvc.perform(get("/api/v1/studio/bots/" + botId + "/api-key").with(auth))
+        String apiKey = mapper.readTree(mvc.perform(get("/api/v1/studio/bots/" + botId + "/api-key").param("masked", "false").with(auth))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("apiKey").asText();
         String raw = "**Cài đặt** > <b>Thêm eSIM</b> **[S4]**.\n\nDùng Wi-Fi ổn định [S2, S4].";
         String clean = "Cài đặt > Thêm eSIM.\n\nDùng Wi-Fi ổn định.";

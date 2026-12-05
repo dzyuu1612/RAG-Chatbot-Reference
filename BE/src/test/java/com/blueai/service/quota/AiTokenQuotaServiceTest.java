@@ -183,4 +183,78 @@ class AiTokenQuotaServiceTest {
         quota.confirm(reserve("one", 10, 0), 10, 0, 10);
         assertThat(quota.snapshot("one").fiveHour().used()).isEqualTo(20);
     }
+
+    @Test void publicWidgetFloodExhaustsOnlyWidgetProjectAndBotAccountPoolsWhileInternalUsersAndEmbeddingsProceed() {
+        properties.setChatRpm(2);
+        properties.setWidgetChatRpm(2);
+        properties.setFiveHourTokens(500);
+        properties.setWidgetBotFiveHourTokenLimit(500);
+
+        AiTokenQuotaService.Reservation w1;
+        AiTokenQuotaService.Reservation w2;
+        try (var ignored = AiUsageActor.forPublicWidget("admin-1", "bot-A", "COMPLETION")) {
+            assertThat(AiUsageActor.current()).isEqualTo("admin-1");
+            assertThat(AiUsageActor.isPublicWidget()).isTrue();
+            assertThat(AiUsageActor.widgetBotId()).isEqualTo("bot-A");
+            w1 = quota.reserve("COMPLETION", 150, 50);
+            w2 = quota.reserve("COMPLETION", 150, 50);
+            assertThatThrownBy(() -> quota.reserve("COMPLETION", 50, 50))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            err -> assertThat(err.getCode()).isEqualTo("AI_PROJECT_RATE_LIMITED"));
+        }
+
+        // Confirm widget turns: unused TPM must settle on PUBLIC_WIDGET:<model>, not INTERNAL <model>.
+        quota.confirm(w1, 100, 30, 130);
+        quota.confirm(w2, 120, 40, 160);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_project_windows WHERE model=?",
+                Integer.class,
+                AiTokenQuotaService.PUBLIC_WIDGET_MODEL_PREFIX + properties.getChatModel()
+        )).isEqualTo(2);
+
+        // Worker endpoint must never be allowed to settle widget reservations.
+        try (var ignored = AiUsageActor.forPublicWidget("admin-1", "bot-A", "EMBEDDING")) {
+            var widgetEmbedding = quota.reserve("EMBEDDING", 50, 0);
+            assertThatThrownBy(() -> quota.confirmWorkerEmbedding(widgetEmbedding, 10, "COUNT_TOKENS"))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            err -> assertThat(err.getCode()).isEqualTo("WORKER_EMBEDDING_RESERVATION_REQUIRED"));
+            quota.confirmCountedInput(widgetEmbedding, 10);
+        }
+
+        // Meanwhile internal workspace chat & S2S IntegrationClient calls for "admin-1" proceed 100% unblocked!
+        try (var ignored = AiUsageActor.forOwner("admin-1", "COMPLETION")) {
+            assertThat(AiUsageActor.isPublicWidget()).isFalse();
+            var internalTurn = quota.reserve("COMPLETION", 100, 50);
+            var s2sTurn = quota.reserve("COMPLETION", 80, 40);
+            quota.confirm(internalTurn, 60, 20, 80);
+            quota.confirm(s2sTurn, 50, 20, 70);
+        }
+        assertThat(quota.snapshot("admin-1").fiveHour().used())
+                .as("admin personal account quota must reflect ONLY internal/S2S usage, zero widget tokens")
+                .isEqualTo(150);
+        assertThat(quota.widgetBotSnapshot("bot-A").fiveHour().used()).isEqualTo(300);
+
+        // Advance 1 minute so RPM resets, then exhaust bot-A's 5-hour widget token budget (500).
+        now.set(now.get().plusSeconds(60));
+        try (var ignored = AiUsageActor.forPublicWidget("admin-1", "bot-A", "COMPLETION")) {
+            quota.confirm(quota.reserve("COMPLETION", 150, 50), 150, 50, 200);
+            assertThatThrownBy(() -> quota.reserve("COMPLETION", 10, 0))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            err -> assertThat(err.getCode()).isEqualTo("AI_TOKEN_QUOTA_EXHAUSTED"));
+        }
+
+        // Bot-B owned by the same admin AND internal admin-1 remain completely unaffected!
+        try (var ignored = AiUsageActor.forPublicWidget("admin-1", "bot-B", "COMPLETION")) {
+            var botBTurn = quota.reserve("COMPLETION", 150, 50);
+            assertThat(botBTurn).isNotNull();
+            quota.confirm(botBTurn, 90, 30, 120);
+        }
+        try (var ignored = AiUsageActor.forOwner("admin-1", "COMPLETION")) {
+            var internalAfterBotAExhausted = quota.reserve("COMPLETION", 100, 50);
+            assertThat(internalAfterBotAExhausted).isNotNull();
+            quota.confirm(internalAfterBotAExhausted, 40, 10, 50);
+        }
+        assertThat(quota.snapshot("admin-1").fiveHour().used()).isEqualTo(200);
+        assertThat(quota.widgetBotSnapshot("bot-B").fiveHour().used()).isEqualTo(120);
+    }
 }

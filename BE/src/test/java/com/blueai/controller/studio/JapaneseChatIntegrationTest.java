@@ -191,7 +191,7 @@ class JapaneseChatIntegrationTest {
         verify(completion,times(2)).complete(anyList());
     }
     @Test void publishedIntegrationApiKeepsSessionAndExactMessageReplay()throws Exception {
-        var b=bot(false,true,true);studio.publish(owner.getId(),b.bot().id());String key=(String)published.settings(owner.getId(),b.bot().id()).get("apiKey");
+        var b=bot(false,true,true);studio.publish(owner.getId(),b.bot().id());String key=(String)published.settings(owner.getId(),b.bot().id(),false).get("apiKey");
         String question="日本語で回答してください。eSIMはどうインストールしますか？";retrieval(question,"iPhone 15");
         var body=mapper.createObjectNode().put("userId","japanese-qa").put("conversationId","trip-qa").put("channel","telegram").put("messageId","one").put("message",question);
         var first=api(key,body);body.put("messageId","two").put("message","iPhone 15");var second=api(key,body);var replay=api(key,body);

@@ -53,8 +53,33 @@ public final class BotStudioDtos {
             boolean active,
             CustomizationInput customization,
             boolean dialogEnabled,
-            List<String> widgetDocumentIds
+            List<String> widgetDocumentIds,
+            String allowedOrigins,
+            Integer widgetRpm,
+            Integer widgetRpd
     ) {
+        public BotSummaryResponse(
+                String id,
+                String name,
+                String description,
+                String locale,
+                String timezone,
+                boolean blueAiCoreEnabled,
+                String customInstructions,
+                BotStatus status,
+                String publicKey,
+                long draftRevision,
+                String publishedReleaseId,
+                Instant updatedAt,
+                boolean active,
+                CustomizationInput customization,
+                boolean dialogEnabled,
+                List<String> widgetDocumentIds
+        ) {
+            this(id, name, description, locale, timezone, blueAiCoreEnabled, customInstructions,
+                    status, publicKey, draftRevision, publishedReleaseId, updatedAt, active,
+                    customization, dialogEnabled, widgetDocumentIds, null, null, null);
+        }
     }
 
     /**
@@ -217,8 +242,30 @@ public final class BotStudioDtos {
             @NotNull List<@Valid DialogNodeInput> dialogNodes,
             @Valid CustomizationInput customization,
             Boolean dialogEnabled,
-            @Size(max = 100) List<@NotBlank @Pattern(regexp = "[0-9a-fA-F-]{36}") String> widgetDocumentIds
+            @Size(max = 100) List<@NotBlank @Pattern(regexp = "[0-9a-fA-F-]{36}") String> widgetDocumentIds,
+            @Size(max = 2000) String allowedOrigins,
+            @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(10000) Integer widgetRpm,
+            @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(1000000) Integer widgetRpd
     ) {
+        public SaveConfigurationRequest(
+                long expectedRevision,
+                String name,
+                String description,
+                String locale,
+                String timezone,
+                Boolean blueAiCoreEnabled,
+                String customInstructions,
+                List<IntentInput> intents,
+                List<EntityInput> entities,
+                List<DialogNodeInput> dialogNodes,
+                CustomizationInput customization,
+                Boolean dialogEnabled,
+                List<String> widgetDocumentIds
+        ) {
+            this(expectedRevision, name, description, locale, timezone, blueAiCoreEnabled,
+                    customInstructions, intents, entities, dialogNodes, customization,
+                    dialogEnabled, widgetDocumentIds, null, null, null);
+        }
     }
 
     public record BotConfigurationResponse(

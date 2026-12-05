@@ -21,11 +21,15 @@ public class WidgetProtectionProperties {
     private String clientKeySalt = "local-widget-client-key-salt-change-before-production";
     private boolean trustForwardedHeaders;
     private List<String> trustedProxyCidrs = new ArrayList<>();
+    private String trustedProxySecret = "";
+    private boolean requireOrigin = false;
     private Duration sessionTtl = Duration.ofMinutes(30);
     private Duration rateLimitWindow = Duration.ofMinutes(1);
     private int maxSessionCreationsPerWindow = 10;
     private int maxMessagesPerWindowPerClient = 30;
     private int maxMessagesPerWindowPerSession = 12;
+    private int maxMessagesPerMinutePerBot = 60;
+    private int maxMessagesPerDayPerBot = 2000;
     private int maxMessagesPerSession = 120;
     private int duplicateReplayLimit = 2;
     private Duration duplicateWindow = Duration.ofMinutes(2);
@@ -53,6 +57,14 @@ public class WidgetProtectionProperties {
         this.trustedProxyCidrs = trustedProxyCidrs == null ? new ArrayList<>() : new ArrayList<>(trustedProxyCidrs);
     }
 
+    public String getTrustedProxySecret() { return trustedProxySecret; }
+    public void setTrustedProxySecret(String trustedProxySecret) {
+        this.trustedProxySecret = trustedProxySecret == null ? "" : trustedProxySecret;
+    }
+
+    public boolean isRequireOrigin() { return requireOrigin; }
+    public void setRequireOrigin(boolean requireOrigin) { this.requireOrigin = requireOrigin; }
+
     public Duration getSessionTtl() { return sessionTtl; }
     public void setSessionTtl(Duration sessionTtl) { this.sessionTtl = sessionTtl; }
 
@@ -67,6 +79,12 @@ public class WidgetProtectionProperties {
 
     public int getMaxMessagesPerWindowPerSession() { return maxMessagesPerWindowPerSession; }
     public void setMaxMessagesPerWindowPerSession(int value) { this.maxMessagesPerWindowPerSession = value; }
+
+    public int getMaxMessagesPerMinutePerBot() { return maxMessagesPerMinutePerBot; }
+    public void setMaxMessagesPerMinutePerBot(int value) { this.maxMessagesPerMinutePerBot = value; }
+
+    public int getMaxMessagesPerDayPerBot() { return maxMessagesPerDayPerBot; }
+    public void setMaxMessagesPerDayPerBot(int value) { this.maxMessagesPerDayPerBot = value; }
 
     public int getMaxMessagesPerSession() { return maxMessagesPerSession; }
     public void setMaxMessagesPerSession(int value) { this.maxMessagesPerSession = value; }

@@ -170,16 +170,17 @@ public class SecurityConfig {
         applicationConfiguration.setMaxAge(3600L);
 
         // The embedded widget is intentionally public and never sends browser
-        // credentials. It must therefore use its own origin policy instead of
-        // inheriting the authenticated application policy above. Origin
-        // patterns allow the documented "*" default and explicit production
-        // allowlists via APP_WIDGET_ALLOWED_ORIGINS.
+        // credentials. Browser CORS echoes the caller Origin while server-side
+        // per-bot / fallback allowlists are enforced by WidgetOriginValidator.
         CorsConfiguration widgetConfiguration = new CorsConfiguration();
-        widgetConfiguration.setAllowedOriginPatterns(properties.getWidgetAllowedOrigins());
+        widgetConfiguration.setAllowedOriginPatterns(List.of("*"));
         widgetConfiguration.setAllowedMethods(List.of("POST", "OPTIONS"));
-        widgetConfiguration.setAllowedHeaders(List.of("Content-Type", "X-Widget-Token"));
-        // widget.js reads this header to tell a visitor when a 429 can be retried.
-        widgetConfiguration.setExposedHeaders(List.of("Retry-After"));
+        widgetConfiguration.setAllowedHeaders(List.of(
+                "Content-Type", "Accept", "X-Widget-Token",
+                "X-Request-ID", "X-Request-Id", "traceparent",
+                "X-Source-Url", "X-Customer-Context", "X-Embed-Viewer-Token"
+        ));
+        widgetConfiguration.setExposedHeaders(List.of("X-Request-ID", "X-Request-Id", "Retry-After"));
         widgetConfiguration.setAllowCredentials(false);
         widgetConfiguration.setMaxAge(3600L);
 
