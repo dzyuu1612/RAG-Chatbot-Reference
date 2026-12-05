@@ -120,6 +120,18 @@ class ProductCatalogToolAgentTest {
         } finally {
             if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
         }
+        String esFlag = "blueai.chat.spanish-enabled";
+        String prevEs = System.getProperty(esFlag);
+        System.setProperty(esFlag, "true");
+        try {
+            for (String gate : List.of("Hola", "¡Hola!", "Buenos días", "Buenas tardes", "Buenas noches",
+                    "Responde en español", "En castellano por favor")) {
+                assertThat(agent.resolve(gate, List.of(), false, null).outcome())
+                        .as(gate).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+            }
+        } finally {
+            if (prevEs == null) System.clearProperty(esFlag); else System.setProperty(esFlag, prevEs);
+        }
 
         verifyNoInteractions(completionClient);
     }
@@ -412,6 +424,9 @@ class ProductCatalogToolAgentTest {
         } finally {
             if (previous == null) System.clearProperty(flag); else System.setProperty(flag, previous);
         }
+        assertThat(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("es", true)))
+                .contains("SANDBOX")
+                .isEqualTo(ProductCatalogToolAgent.sandboxNotice(new ReplyLanguagePolicy.State("es-ES", true)));
     }
 
     @Test
@@ -598,7 +613,8 @@ class ProductCatalogToolAgentTest {
                     plan("TH-1", "TH", "Asia", 7, "3072", 1, "350", "THB"),
                     plan("RU-1", "RU", "Asia", 7, "3072", 1, "900", "RUB"),
                     plan("TW-1", "TW", "Asia", 7, "3072", 1, "500", "TWD"),
-                    plan("HK-1", "HK", "Asia", 7, "3072", 1, "200", "HKD")
+                    plan("HK-1", "HK", "Asia", 7, "3072", 1, "200", "HKD"),
+                    plan("MX-1", "MX", "North America", 7, "3072", 1, "450", "MXN")
             );
             assertThat(realCatalog.searchForLlmTool(Set.of("TH"), null, null, 7,
                     new ProductCatalogService.Budget(new BigDecimal("400"), "THB"), null, null,
@@ -616,6 +632,10 @@ class ProductCatalogToolAgentTest {
                     new ProductCatalogService.Budget(new BigDecimal("200"), "HKD"), null, null,
                     ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
                     .extracting(ProductFacts::sku).containsExactly("HK-1");
+            assertThat(realCatalog.searchForLlmTool(Set.of("MX"), null, null, 7,
+                    new ProductCatalogService.Budget(new BigDecimal("500"), "MXN"), null, null,
+                    ProductCatalogService.SortOrder.PRICE_ASC, 4).facts())
+                    .extracting(ProductFacts::sku).containsExactly("MX-1");
         }
     }
 }
