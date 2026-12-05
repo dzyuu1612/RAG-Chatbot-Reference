@@ -123,7 +123,11 @@ final class ProductReplyRenderer {
         return String.join(" ", prompts);
     }
     private static String matches(String language, List<ProductFacts> facts) {
-        StringBuilder text = new StringBuilder(tr(language, "reply.list",facts.size()));
+        String header = tr(language, "reply.list", facts.size());
+        if (facts.size() == 1 && language.startsWith("en")) {
+            header = header.replace("(1 options)", "(1 option)");
+        }
+        StringBuilder text = new StringBuilder(header);
         appendFactDetails(language, facts, text);
         return text.toString();
     }

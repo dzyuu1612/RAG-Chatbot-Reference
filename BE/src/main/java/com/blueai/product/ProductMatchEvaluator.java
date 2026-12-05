@@ -38,14 +38,66 @@ final class ProductMatchEvaluator {
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) {
             return result(catalog.requiresVerifiedCatalog() ? ProductAdvisor.Status.UNAVAILABLE : ProductAdvisor.Status.NONE, List.of(), Set.of());
         }
-        // Missing customer facts are resolved before any product lookup or model call.
-        if (query.details().stream().anyMatch(detail -> !PRE_LOOKUP_ALLOWED_DETAILS.contains(detail)
-                && (detail != ProductAdvisor.Detail.COMPARISON || query.comparisonSkus().isEmpty()))) {
-            return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), query.details(), query.info());
-        }
         // Installing the optional catalogue must not disable existing approved-KB answers.
         ProductSalesRequirements requirements = query.continuation() == null ? ProductSalesRequirements.empty() : query.continuation().requirements();
         if (requirements == null) requirements = ProductSalesRequirements.empty();
+        boolean hasBlockingDetails = query.details().stream().anyMatch(detail -> !PRE_LOOKUP_ALLOWED_DETAILS.contains(detail)
+                && (detail != ProductAdvisor.Detail.COMPARISON || query.comparisonSkus().isEmpty()));
+        if (query.sku() != null && hasBlockingDetails) {
+            ProductCatalogService.AdviceSnapshot skuProbe;
+            try {
+                skuProbe = catalog.adviceSnapshot(Set.of(), null, null, query.sku());
+            } catch (DataAccessException | ApiException unavailable) {
+                return result(ProductAdvisor.Status.UNAVAILABLE, List.of(), Set.of());
+            }
+            if (skuProbe != null) {
+                if (skuProbe.availability() == ProductCatalogService.Availability.UNAVAILABLE) {
+                    return result(ProductAdvisor.Status.UNAVAILABLE, List.of(), Set.of());
+                }
+                if (skuProbe.availability() == ProductCatalogService.Availability.STALE) {
+                    return result(ProductAdvisor.Status.STALE, List.of(), Set.of());
+                }
+                if (skuProbe.facts().stream().noneMatch(ProductQuality::eligible)) {
+                    return result(ProductAdvisor.Status.NO_MATCHES, List.of(), Set.of(), query.info());
+                }
+            }
+        }
+        if (query.details().contains(ProductAdvisor.Detail.ALTERNATIVES) && !query.countries().isEmpty()) {
+            boolean anySnapshot = false;
+            boolean anyMatched = false;
+            for (String country : query.countries()) {
+                ProductCatalogService.AdviceSnapshot candidateSnapshot;
+                try {
+                    candidateSnapshot = fetchCountryProbeSnapshot(country, query, requirements);
+                } catch (DataAccessException | ApiException unavailable) {
+                    return result(ProductAdvisor.Status.UNAVAILABLE, List.of(), Set.of());
+                }
+                if (candidateSnapshot == null) continue;
+                anySnapshot = true;
+                if (candidateSnapshot.availability() == ProductCatalogService.Availability.UNAVAILABLE) {
+                    return result(ProductAdvisor.Status.UNAVAILABLE, List.of(), Set.of());
+                }
+                if (candidateSnapshot.availability() == ProductCatalogService.Availability.STALE) {
+                    return result(ProductAdvisor.Status.STALE, List.of(), Set.of());
+                }
+                final ProductSalesRequirements verifiedReq = requirements;
+                boolean matched = candidateSnapshot.facts().stream()
+                        .filter(ProductQuality::eligible)
+                        .filter(verifiedReq::matches)
+                        .anyMatch(fact -> query.data() == null || query.data().matches(fact));
+                if (matched) {
+                    anyMatched = true;
+                    break;
+                }
+            }
+            if (anySnapshot && !anyMatched) {
+                return result(ProductAdvisor.Status.NO_MATCHES, List.of(), Set.of(), query.info());
+            }
+        }
+        // Missing customer facts are resolved before any product lookup or model call.
+        if (hasBlockingDetails) {
+            return result(ProductAdvisor.Status.NEEDS_DETAILS, List.of(), query.details(), query.info());
+        }
         List<String> previousDisplayed = query.continuation() == null ? List.of() : query.continuation().displayedSkus();
         boolean strictPriceSelection = query.priceChoice() != null
                 || (query.selectionPreference() == ProductSelection.Preference.HIGHEST_PRICE && !previousDisplayed.isEmpty());
@@ -418,5 +470,17 @@ final class ProductMatchEvaluator {
         return query.data() == null
                 ? catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku())
                 : catalog.adviceSnapshot(query.countries(), query.days(), query.budget(), query.sku(), query.data());
+    }
+
+    private ProductCatalogService.AdviceSnapshot fetchCountryProbeSnapshot(String country,
+                                                                           ProductQueryParser.Query query,
+                                                                           ProductSalesRequirements requirements) {
+        Set<String> singleCountry = Set.of(country);
+        if (requirements.filtersCatalogue()) {
+            return catalog.adviceSnapshot(singleCountry, query.days(), query.budget(), null, query.data(), requirements);
+        }
+        return query.data() == null
+                ? catalog.adviceSnapshot(singleCountry, query.days(), query.budget(), null)
+                : catalog.adviceSnapshot(singleCountry, query.days(), query.budget(), null, query.data());
     }
 }

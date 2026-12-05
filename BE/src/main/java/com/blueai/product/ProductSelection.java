@@ -180,7 +180,7 @@ final class ProductSelection {
             +"|주문할게|주문하겠|주문하고\\s*싶|주문할래|주문\\s*(?:해\\s*주|진행|확정)|이걸로\\s*(?:할게|주세|구매|주문|결정)|(?:요금제|상품)으로\\s*(?:할게|주세|주문)"
             +"|\\b(?:je confirme (?:la commande|mon choix)|je passe commande)\\b|注文したい|注文します|注文お願い|申し込|これに(?:します|する|決めた)|この(?:プラン|商品)に(?:します|する)|購入したい|購入します");
     private static final Pattern PURE_PRICE_OR_INFO_QUESTION=Pattern.compile(
-            "gia\\s+bao\\s+nhieu|bao\\s+nhieu\\s+tien|\\b(?:gia|chi\\s+tiet|thong\\s+tin)\\s+(?:cua\\s+)?(?:goi|sku)|xem\\s+(?:lai|chi\\s+tiet|them)|\\bgoi\\s+nao\\b|co\\s+goi\\s+nao|so\\s+sanh"
+            "gia\\s+bao\\s+nhieu|bao\\s+nhieu\\s+tien|\\b(?:gia|chi\\s+tiet|thong\\s+tin)\\s+(?:cua\\s+)?(?:goi|sku)|xem\\s+(?:lai|chi\\s+tiet|them)|\\bgoi\\s+nao\\b|co\\s+goi\\s+nao|so\\s+sanh|\\b(?:khac\\s+gi|khac\\s+nhau|so\\s+voi|hon\\s+gi)\\b"
             +"|\\b(?:how\\s+much|price\\s+(?:for|of)|what(?:'s|\\s+is)\\s+the\\s+price|cost\\s+of|tell\\s+me\\s+(?:more|about)|details\\s+(?:of|for|about)|which\\s+(?:one|plan|package)|what\\s+(?:one|plan|package)|compare|show\\s+(?:me\\s+)?(?:again|details))\\b"
             +"|\\b(?:cuanto\\s+(?:cuesta|vale)|cual\\s+es\\s+el\\s+precio|que\\s+precio\\s+tiene|mas\\s+(?:detalles|informacion)|detalles\\s+(?:de|del)|comparar)\\b"
             +"|\\b(?:quanto\\s+(?:custa|vale)|qual\\s+e\\s+o\\s+preco|que\\s+preco\\s+tem|mais\\s+(?:detalhes|informacoes)|detalhes\\s+(?:de|do|da)|comparar)\\b"
@@ -555,7 +555,93 @@ final class ProductSelection {
         if(Pattern.compile("^\\s*(?:days?\\b|ngay\\b|tuan\\b|thang\\b|nguoi\\b|esims?\\b|sims?\\b|k\\b|vnd\\b|usd\\b|eur\\b|jpy\\b|krw\\b|dong\\b|天|日|gb\\b|mb\\b)").matcher(normalized.substring(match.end())).find())return null;
         String value=null;for(int i=1;i<=6;i++)if(match.group(i)!=null)value=match.group(i);
         if(value==null)return null;
+        return parseOrdinalToken(value);
+    }
+
+    private static Integer parseOrdinalToken(String value) {
         return switch(value){case "first","nhat","dau"->1;case "second"->2;case "third"->3;case "fourth","tu"->4;case "fifth"->5;case "sixth"->6;default->ProductQuantities.number(value.replaceFirst("(?:st|nd|rd|th)$",""));};
+    }
+
+    /** Extracts all distinct 1-based ordinals in order of appearance (for multi-option comparison queries). */
+    static List<Integer> ordinals(String text) {
+        if (text == null || text.isBlank()) return List.of();
+        String normalized = ProductCatalogService.normalize(text);
+        String withoutSetContext = SET_MEMBERSHIP_PLURAL.matcher(normalized).replaceAll(" ");
+        if (PLURAL_CHOICE.matcher(withoutSetContext).find()) return List.of();
+        Set<Integer> result = new LinkedHashSet<>();
+        var match = ORDINAL.matcher(normalized);
+        while (match.find()) {
+            if (Pattern.compile("^\\s*(?:days?\\b|ngay\\b|tuan\\b|thang\\b|nguoi\\b|esims?\\b|sims?\\b|k\\b|vnd\\b|usd\\b|eur\\b|jpy\\b|krw\\b|dong\\b|天|日|gb\\b|mb\\b)")
+                    .matcher(normalized.substring(match.end())).find()) {
+                continue;
+            }
+            String value = null;
+            for (int i = 1; i <= 6; i++) {
+                if (match.group(i) != null) { value = match.group(i); break; }
+            }
+            if (value != null) {
+                Integer parsed = parseOrdinalToken(value);
+                if (parsed != null && parsed >= 1 && parsed <= 6) result.add(parsed);
+            }
+        }
+        var enPair = Pattern.compile("\\b(first|second|third|fourth|fifth|sixth|\\d{1,2}(?:st|nd|rd|th))\\b(?=\\s+(?:and|or|vs\\.?|to|with|option|plan|package|one)\\b)").matcher(normalized);
+        while (enPair.find()) {
+            Integer parsed = parseOrdinalToken(enPair.group(1));
+            if (parsed != null && parsed >= 1 && parsed <= 6) result.add(parsed);
+        }
+        var japanese = Pattern.compile("(?<![0-9])([1-9]\\d?|一|二|三|四|五|六)\\s*(?:番目|つ目|個目)").matcher(normalized);
+        while (japanese.find()) {
+            Integer parsed = ProductQuantities.number(japanese.group(1));
+            if (parsed != null && parsed >= 1 && parsed <= 6) result.add(parsed);
+        }
+        var korean = Pattern.compile("(?<![\\p{IsHangul}\\d])(?:제\\s*)?([1-9]\\d?|첫|두|둘|세|셋|네|넷|다섯|여섯)\\s*(?:번째|번)(?![0-9])").matcher(normalized);
+        while (korean.find()) {
+            Integer parsed = ProductQuantities.number(korean.group(1));
+            if (parsed != null && parsed >= 1 && parsed <= 6) result.add(parsed);
+        }
+        if (result.isEmpty()) {
+            Integer single = ordinal(text);
+            if (single != null && single >= 1 && single <= 6) result.add(single);
+        }
+        return List.copyOf(result);
+    }
+
+    private static final Pattern EXPLICIT_ASSISTANT_SKU = Pattern.compile(
+            "(?<![A-Za-z0-9-])(?:(?i:SKU\\s*[:=]?\\s*)?(BLU-ESIM-[A-Za-z0-9 ._-]{1,140}-[a-f0-9]{8})|(?i:SKU\\s*[:=]?\\s*)([A-Za-z0-9][A-Za-z0-9_-]{1,159})|((?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\\d)[A-Za-z0-9]{1,16}(?:-[A-Za-z0-9]{1,32}){1,6}))(?![A-Za-z0-9-])");
+    private static final Pattern NETWORK_PAIR_TOKEN = Pattern.compile("(?i)^[2-5]G(?:-[2-5]G)+$");
+
+    /**
+     * Extracts displayed SKUs from an assistant reply, supporting both strict deterministic list templates
+     * and conversational assistant replies that name explicit SKUs (including known session SKUs).
+     */
+    static List<String> extractDisplayedSkus(String content, List<String> knownDisplayed) {
+        List<String> strict = displayedSkus(content);
+        if (!strict.isEmpty() || content == null || content.isBlank()) {
+            return strict;
+        }
+        record SkuHit(int pos, String sku) { }
+        List<SkuHit> hits = new ArrayList<>();
+        Set<String> seenUpper = new HashSet<>();
+        if (knownDisplayed != null) {
+            for (String known : knownDisplayed) {
+                if (known == null || known.isBlank()) continue;
+                var m = Pattern.compile("(?i)(?<![A-Za-z0-9-])" + Pattern.quote(known) + "(?![A-Za-z0-9-])").matcher(content);
+                if (m.find() && seenUpper.add(known.toUpperCase(Locale.ROOT))) {
+                    hits.add(new SkuHit(m.start(), known));
+                }
+            }
+        }
+        var explicit = EXPLICIT_ASSISTANT_SKU.matcher(content);
+        while (explicit.find()) {
+            String code = explicit.group(1) != null ? explicit.group(1)
+                    : (explicit.group(2) != null ? explicit.group(2) : explicit.group(3));
+            if (code == null || code.isBlank() || NETWORK_PAIR_TOKEN.matcher(code).matches()) continue;
+            if (seenUpper.add(code.toUpperCase(Locale.ROOT))) {
+                hits.add(new SkuHit(explicit.start(), code));
+            }
+        }
+        hits.sort(Comparator.comparingInt(SkuHit::pos));
+        return hits.stream().map(SkuHit::sku).limit(6).toList();
     }
     static List<String> displayedSkus(String content) {
         if (content == null || content.isBlank()) return List.of();
