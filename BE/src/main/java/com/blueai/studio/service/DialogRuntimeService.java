@@ -1,5 +1,7 @@
 package com.blueai.studio.service;
 
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.service.ReplyLanguages;
 import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
 import com.blueai.studio.dto.BotStudioDtos.CustomizationInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityInput;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.ResourceBundle;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -35,6 +38,18 @@ public class DialogRuntimeService {
     private static final int MAX_AUTOMATIC_STEPS = 20;
     private static final Pattern ORDER_CHECKOUT_INTENT = Pattern.compile(
             "(?i).*(?:order|checkout|purchase|buy_confirm|chot_don|dat_mua|dat_hang|mua_hang|xac_nhan_don).*"
+    );
+    private static final Pattern NATURAL_CANCEL_PHRASE = Pattern.compile(
+            "(?:^| )(?:thoi huy|huy khong mua(?: nua)?|thoi khong mua(?: nua)?|ket thuc cuoc tro chuyen|cancel order|stop buying)(?: |$)"
+    );
+    private static final Pattern CANCEL_QUESTION_CUE = Pattern.compile(
+            "(?:^| )(?:lam sao|the nao|co duoc khong|duoc khong|chinh sach|phi|bao lau|how to|how do|can i|policy|when)(?: |$)"
+    );
+    private static final Pattern DESTINATION_CUE = Pattern.compile(
+            "(?:^| )(?:viet nam|vietnam|nhat ban|japan|han quoc|korea|thai lan|thailand|trung quoc|china|dai loan|taiwan|singapore|malaysia|indonesia|chau au|europe|usa|australia|france|germany|italy|spain)(?: |$)"
+    );
+    private static final Set<String> DESTINATION_ENTITY_NAMES = Set.of(
+            "destination", "country", "location", "chi_nhanh", "diem_den", "quoc_gia"
     );
 
     public DialogRuntimeService() {
@@ -50,6 +65,50 @@ public class DialogRuntimeService {
             return new RuntimeResponse("Xin chào! Mình có thể giúp gì cho bạn?", null, Map.of(), null, emptyContext(), false);
         }
         return respondFromNode(snapshot, welcome, null, Map.of(), Map.of(), null, false);
+    }
+
+    public RuntimeResponse welcome(BotSnapshot snapshot, ReplyLanguagePolicy.State language) {
+        if (language == null) {
+            return welcome(snapshot);
+        }
+        String code = ReplyLanguages.canonical(language.code());
+        ReplyLanguagePolicy.State canonicalLanguage = new ReplyLanguagePolicy.State(code, language.explicit());
+        if ("vi".equals(code)) {
+            RuntimeResponse base = welcome(snapshot);
+            PreviewContext context = base.context() == null ? emptyContext() : base.context();
+            return new RuntimeResponse(
+                    base.message(), base.matchedIntent(), base.recognizedEntities(), base.matchedNode(),
+                    context.withLanguage(canonicalLanguage), base.fallback(), base.dialogHandled(),
+                    base.trace(), base.sources(), base.contextSources(), base.answerStatus());
+        }
+        if (!snapshot.isDialogEnabled()) {
+            return new RuntimeResponse(localizedGreeting(code, true), null, Map.of(), null,
+                    emptyContext().withLanguage(canonicalLanguage), false);
+        }
+        DialogNodeInput welcome = snapshot.dialogNodes().stream()
+                .filter(node -> node.type() == DialogNodeType.WELCOME)
+                .min(Comparator.comparingInt(DialogNodeInput::priority))
+                .orElse(null);
+        if (welcome == null) {
+            return new RuntimeResponse(localizedGreeting(code, false), null, Map.of(), null,
+                    emptyContext().withLanguage(canonicalLanguage), false);
+        }
+        String translatedText = resolveWelcomeTranslation(welcome, code);
+        if (translatedText != null) {
+            DialogNodeInput translatedNode = new DialogNodeInput(
+                    welcome.name(), welcome.type(), welcome.parentNode(), welcome.matchIntent(),
+                    welcome.matchEntityName(), welcome.matchEntityValue(), welcome.requiredEntityName(),
+                    translatedText, welcome.missingEntityPrompt(), welcome.nextStep(), welcome.jumpToNode(),
+                    welcome.irrelevantResponseText(), welcome.priority(), welcome.contextReusePolicy());
+            RuntimeResponse rendered = respondFromNode(snapshot, translatedNode, null, Map.of(), Map.of(), null, false);
+            PreviewContext context = rendered.context() == null ? emptyContext() : rendered.context();
+            return new RuntimeResponse(
+                    rendered.message(), rendered.matchedIntent(), rendered.recognizedEntities(), rendered.matchedNode(),
+                    context.withLanguage(canonicalLanguage), rendered.fallback(), rendered.dialogHandled(),
+                    rendered.trace(), rendered.sources(), rendered.contextSources(), rendered.answerStatus());
+        }
+        return new RuntimeResponse(localizedGreeting(code, false), null, Map.of(), welcome.name(),
+                emptyContext().withLanguage(canonicalLanguage), false);
     }
 
     public RuntimeResponse evaluate(BotSnapshot snapshot, PreviewContext suppliedContext, String message) {
@@ -78,17 +137,7 @@ public class DialogRuntimeService {
         }
         PreviewContext current = suppliedContext == null ? emptyContext() : suppliedContext;
         String normalizedMessage = normalize(message);
-        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer",
-                "cancelar", "reiniciar", "empezar de nuevo", "comecar de novo", "recomecar",
-                "abbrechen", "abbruch", "neu starten", "neustarten", "von vorne",
-                "annulla", "annullare", "ricomincia", "ricominciare", "ripartire", "da capo",
-                "取消", "重新开始", "重新開始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から",
-                "отмена", "отменить", "отмени", "отмените", "начать заново", "сначала", "сброс", "сбросить",
-                "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่",
-                "रद्द", "रद्द करें", "कैंसल", "फिर से शुरू", "फिर से शुरू करें", "रीसेट",
-                "ຍົກເລີກ", "ຍົກເລີກເຈົ້າ", "ເລີ່ມໃໝ່", "ເລີ່ມໃໝ່ເຈົ້າ", "ເລີ່ມຕົ້ນໃໝ່",
-                "បោះបង់", "បោះបង", "ចាប់ផ្តើមឡើងវិញ", "ចាប់ផ្ដើមឡើងវិញ", "កំណត់ឡើងវិញ",
-                "الغاء", "الغي", "الغ", "اعادة البدء", "ابدا من جديد", "اعادة تعيين").contains(normalizedMessage)) {
+        if (isCancelRequest(snapshot, message, normalizedMessage)) {
             return new RuntimeResponse(
                     "Đã hủy yêu cầu hiện tại. Bạn muốn mình hỗ trợ việc gì tiếp theo?",
                     null,
@@ -632,8 +681,12 @@ public class DialogRuntimeService {
 
     private double similarity(String left, String right) {
         if (left.equals(right)) return 1;
+        int leftWords = wordCount(left);
+        int rightWords = wordCount(right);
+        boolean shortExampleLongQuery = (leftWords >= 8 && rightWords >= 1 && rightWords <= 3)
+                || (rightWords >= 8 && leftWords >= 1 && leftWords <= 3);
         int minPhraseLength = (hasLaoOrKhmer(left) && hasLaoOrKhmer(right)) ? 2 : 4;
-        if (left.length() >= minPhraseLength && right.length() >= minPhraseLength
+        if (!shortExampleLongQuery && left.length() >= minPhraseLength && right.length() >= minPhraseLength
                 && (containsPhrase(left, right) || containsPhrase(right, left))) return 0.88;
         Set<String> leftTokens = tokens(left);
         Set<String> rightTokens = tokens(right);
@@ -641,6 +694,99 @@ public class DialogRuntimeService {
         int overlap = 0;
         for (String token : leftTokens) if (rightTokens.contains(token)) overlap++;
         return (2.0 * overlap) / (leftTokens.size() + rightTokens.size());
+    }
+
+    private static int wordCount(String input) {
+        if (input == null || input.isBlank()) return 0;
+        return input.trim().split("\\s+").length;
+    }
+
+    private boolean isCancelRequest(BotSnapshot snapshot, String rawMessage, String normalizedMessage) {
+        if (Set.of("huy", "cancel", "bat dau lai", "restart", "reset", "annuler", "annulez", "recommencer",
+                "cancelar", "reiniciar", "empezar de nuevo", "comecar de novo", "recomecar",
+                "abbrechen", "abbruch", "neu starten", "neustarten", "von vorne",
+                "annulla", "annullare", "ricomincia", "ricominciare", "ripartire", "da capo",
+                "取消", "重新开始", "重新開始", "취소", "취소해 주세요", "취소해줘", "다시 시작", "처음부터", "キャンセル", "キャンセルしてください", "最初から",
+                "отмена", "отменить", "отмени", "отмените", "начать заново", "сначала", "сброс", "сбросить",
+                "ยกเลิก", "ยกเลิกครับ", "ยกเลิกค่ะ", "เริ่มใหม่", "เริ่มใหม่ครับ", "เริ่มใหม่ค่ะ", "เอาใหม่",
+                "रद्द", "रद्द करें", "कैंसल", "फिर से शुरू", "फिर से शुरू करें", "रीसेट",
+                "ຍົກເລີກ", "ຍົກເລີກເຈົ້າ", "ເລີ່ມໃໝ່", "ເລີ່ມໃໝ່ເຈົ້າ", "ເລີ່ມຕົ້ນໃໝ່",
+                "បោះបង់", "បោះបង", "ចាប់ផ្តើមឡើងវិញ", "ចាប់ផ្ដើមឡើងវិញ", "កំណត់ឡើងវិញ",
+                "الغاء", "الغي", "الغ", "اعادة البدء", "ابدا من جديد", "اعادة تعيين").contains(normalizedMessage)) {
+            return true;
+        }
+        if (rawMessage != null && (rawMessage.contains("?") || rawMessage.contains("？") || rawMessage.contains("؟"))) {
+            return false;
+        }
+        if (CANCEL_QUESTION_CUE.matcher(normalizedMessage).find()
+                || !NATURAL_CANCEL_PHRASE.matcher(normalizedMessage).find()) {
+            return false;
+        }
+        if (DESTINATION_CUE.matcher(normalizedMessage).find()) {
+            return false;
+        }
+        Map<String, String> entities = snapshot == null ? Map.of() : extractEntities(snapshot.entities(), normalizedMessage);
+        return entities.keySet().stream().noneMatch(key -> DESTINATION_ENTITY_NAMES.contains(key.toLowerCase(Locale.ROOT)));
+    }
+
+    private static String resolveWelcomeTranslation(DialogNodeInput welcome, String canonicalCode) {
+        Map<String, com.blueai.studio.dto.BotStudioDtos.DialogReplyInput> translations = welcome.replyTranslations();
+        if (translations == null || translations.isEmpty()) {
+            return null;
+        }
+        List<String> candidates = switch (canonicalCode) {
+            case "ko-KR" -> List.of("ko-KR", "ko");
+            case "ja-JP" -> List.of("ja-JP", "ja");
+            case "fr-FR" -> List.of("fr-FR", "fr");
+            case "es-ES" -> List.of("es-ES", "es", "es-419", "es-MX");
+            case "pt-PT" -> List.of("pt-PT", "pt", "pt-BR");
+            case "de-DE" -> List.of("de-DE", "de", "de-AT", "de-CH");
+            case "it-IT" -> List.of("it-IT", "it", "it-CH");
+            case "ru-RU" -> List.of("ru-RU", "ru");
+            case "th-TH" -> List.of("th-TH", "th");
+            case "hi-IN" -> List.of("hi-IN", "hi");
+            case "lo-LA" -> List.of("lo-LA", "lo");
+            case "km-KH" -> List.of("km-KH", "km");
+            case "ar-SA" -> List.of("ar-SA", "ar", "ar-AE", "ar-EG", "ar-QA", "ar-KW", "ar-MA",
+                    "ar-BH", "ar-OM", "ar-JO", "ar-LB", "ar-IQ", "ar-TN", "ar-DZ", "ar-001");
+            case "zh-TW" -> List.of("zh-TW", "zh-HK");
+            default -> List.of(canonicalCode);
+        };
+        for (String key : candidates) {
+            var reply = translations.get(key);
+            if (reply != null && reply.responseText() != null && !reply.responseText().isBlank()) {
+                return reply.responseText();
+            }
+        }
+        return null;
+    }
+
+    private static String localizedGreeting(String canonicalCode, boolean lookup) {
+        String key = lookup ? "greetingLookup" : "greeting";
+        return switch (canonicalCode) {
+            case "en" -> lookup ? "Hello! What would you like to know?" : "Hello! How can I help you?";
+            case "zh-CN" -> lookup ? "您好！您想查询什么信息？" : "您好！有什么可以帮您？";
+            case "ko-KR" -> lookup ? "안녕하세요! 어떤 정보를 찾고 계신가요?" : "안녕하세요! 무엇을 도와드릴까요?";
+            case "ja-JP" -> bundleMessage(Locale.JAPANESE, key);
+            case "zh-TW" -> bundleMessage(Locale.TRADITIONAL_CHINESE, key);
+            case "fr-FR" -> bundleMessage(Locale.FRENCH, key);
+            case "es-ES" -> bundleMessage(Locale.forLanguageTag("es-ES"), key);
+            case "pt-PT" -> bundleMessage(Locale.forLanguageTag("pt-PT"), key);
+            case "de-DE" -> bundleMessage(Locale.GERMAN, key);
+            case "it-IT" -> bundleMessage(Locale.ITALIAN, key);
+            case "ru-RU" -> bundleMessage(Locale.forLanguageTag("ru-RU"), key);
+            case "th-TH" -> bundleMessage(Locale.forLanguageTag("th-TH"), key);
+            case "hi-IN" -> bundleMessage(Locale.forLanguageTag("hi-IN"), key);
+            case "lo-LA" -> bundleMessage(Locale.forLanguageTag("lo-LA"), key);
+            case "km-KH" -> bundleMessage(Locale.forLanguageTag("km-KH"), key);
+            case "ar-SA" -> bundleMessage(Locale.forLanguageTag("ar-SA-u-nu-latn"), key);
+            default -> lookup ? "Xin chào! Bạn muốn tra cứu thông tin gì?" : "Xin chào! Mình có thể giúp gì cho bạn?";
+        };
+    }
+
+    private static String bundleMessage(Locale locale, String key) {
+        return ResourceBundle.getBundle("com.blueai.rag.chat.messages", locale,
+                ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_DEFAULT)).getString(key);
     }
 
     private static boolean hasLaoOrKhmer(String text) {

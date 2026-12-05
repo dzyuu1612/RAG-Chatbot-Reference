@@ -1,9 +1,11 @@
 package com.blueai.studio.service;
 
+import com.blueai.rag.chat.service.ReplyLanguagePolicy;
 import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityValueInput;
 import com.blueai.studio.dto.BotStudioDtos.IntentInput;
+import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
 import com.blueai.studio.model.DialogContextReusePolicy;
 import com.blueai.studio.model.DialogNextStep;
 import com.blueai.studio.model.DialogNodeType;
@@ -87,5 +89,86 @@ class DialogRuntimeServiceTest {
 
         var matchedSku = runtime.evaluate(bot, null, "แพ็กเกจjp-first-86kค่ะ");
         assertThat(matchedSku.recognizedEntities()).containsEntry("sku", "JP-FIRST-86K");
+    }
+
+    @Test
+    void naturalCancelPhrasesResetContextUnlessDestinationOrQuestionIsPresent() {
+        var bot = snapshot();
+        var pending = new PreviewContext("consult", "country", "consult", Map.of("extra", "1"), "AskCountry");
+        for (String cancel : List.of(
+                "thôi hủy", "hủy không mua", "thôi không mua nữa",
+                "kết thúc cuộc trò chuyện", "cancel order", "stop buying")) {
+            var cancelled = runtime.evaluate(bot, pending, cancel);
+            assertThat(cancelled.context().pendingEntity()).as("cancel: %s", cancel).isNull();
+            assertThat(cancelled.context().variables()).as("vars: %s", cancel).isEmpty();
+            assertThat(cancelled.message()).startsWith("Đã hủy yêu cầu hiện tại");
+        }
+
+        var withDestination = runtime.evaluate(bot, pending, "thôi hủy nhật bản япония");
+        assertThat(withDestination.recognizedEntities()).containsEntry("country", "JP");
+
+        var cancelQuestion = runtime.evaluate(bot, pending, "how to cancel order?");
+        assertThat(cancelQuestion.trace().route()).isEqualTo("CORE");
+    }
+
+    @Test
+    void shortIntentExampleDoesNotHijackLongKbQuestion() {
+        List<IntentInput> intents = List.of(
+                new IntentInput("quote", "Quote", List.of("báo giá")),
+                new IntentInput("greeting", "Greeting", List.of("xin chào"))
+        );
+        List<DialogNodeInput> nodes = List.of(
+                new DialogNodeInput("QuoteNode", DialogNodeType.ROUTE, null, "quote", null, null, null,
+                        "Đây là báo giá mẫu.", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 1),
+                new DialogNodeInput("GreetNode", DialogNodeType.ROUTE, null, "greeting", null, null, null,
+                        "Chào bạn!", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 2)
+        );
+        var bot = new BotSnapshot(3, "bot", "owner", "Test", "", 1, "vi-VN", "Asia/Ho_Chi_Minh",
+                true, "", null, intents, List.of(), nodes);
+
+        var longKbQuestion = runtime.evaluate(bot, null,
+                "xin chào cho tôi hỏi chính sách hoàn tiền và báo giá có bao gồm thuế VAT hay không ạ");
+        assertThat(longKbQuestion.matchedIntent()).isNull();
+        assertThat(longKbQuestion.trace().route()).isEqualTo("CORE");
+    }
+
+    @Test
+    void welcomeOverloadLocalizesAcrossAllCanonicalLanguages() {
+        List<String> flagKeys = List.of(
+                "blueai.chat.traditional-chinese-enabled",
+                "blueai.chat.russian-enabled",
+                "blueai.chat.thai-enabled",
+                "blueai.chat.spanish-enabled",
+                "blueai.chat.portuguese-enabled",
+                "blueai.chat.german-enabled",
+                "blueai.chat.italian-enabled",
+                "blueai.chat.hindi-enabled",
+                "blueai.chat.lao-enabled",
+                "blueai.chat.khmer-enabled",
+                "blueai.chat.arabic-enabled"
+        );
+        Map<String, String> previous = new java.util.HashMap<>();
+        for (String key : flagKeys) {
+            previous.put(key, System.getProperty(key));
+            System.setProperty(key, "true");
+        }
+        try {
+            var botNoNodes = new BotSnapshot(3, "bot", "owner", "Test", "", 1, "vi-VN", "Asia/Ho_Chi_Minh",
+                    true, "", null, List.of(), List.of(), List.of());
+            for (String code : List.of("vi", "en", "zh-CN", "zh-TW", "ko-KR", "ja-JP", "fr-FR", "es-ES",
+                    "pt-PT", "de-DE", "it-IT", "ru-RU", "th-TH", "hi-IN", "lo-LA", "km-KH", "ar-SA")) {
+                var welcomed = runtime.welcome(botNoNodes, new ReplyLanguagePolicy.State(code, false));
+                assertThat(welcomed.message()).as("welcome %s", code).isNotBlank();
+                assertThat(welcomed.context().replyLanguage()).isEqualTo(code);
+                if (!"vi".equals(code)) {
+                    assertThat(welcomed.message()).as("non-vi welcome %s", code).doesNotContain("Xin chào");
+                }
+            }
+        } finally {
+            previous.forEach((key, value) -> {
+                if (value == null) System.clearProperty(key);
+                else System.setProperty(key, value);
+            });
+        }
     }
 }

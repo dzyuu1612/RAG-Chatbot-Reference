@@ -7,10 +7,16 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface BotTurnRepository extends JpaRepository<BotTurn, String> {
     Optional<BotTurn> findBySession_IdAndRequestId(String sessionId, String requestId);
+
+    List<BotTurn> findBySession_IdOrderByCreatedAtAscIdAsc(String sessionId);
+
+    List<BotTurn> findBySession_IdInOrderByCreatedAtAscIdAsc(Collection<String> sessionIds);
 
     @Modifying
     @Query("delete from BotTurn turn where turn.session.expiresAt < :cutoff")

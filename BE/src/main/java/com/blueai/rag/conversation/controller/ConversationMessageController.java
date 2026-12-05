@@ -3,6 +3,7 @@ package com.blueai.rag.conversation.controller;
 import com.blueai.rag.chat.controller.RagChatController;
 import com.blueai.rag.conversation.dto.ConversationMessageResponse;
 import com.blueai.rag.conversation.dto.CreateUserMessageRequest;
+import com.blueai.rag.conversation.dto.MessageFeedbackRequest;
 import com.blueai.rag.conversation.service.ConversationMessageService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -56,5 +57,21 @@ public class ConversationMessageController {
             return messages;
         }
         return messages.stream().map(ConversationMessageResponse::withoutDocumentSources).toList();
+    }
+
+    @PostMapping("/{messageId}/feedback")
+    ResponseEntity<ConversationMessageResponse> submitFeedback(
+            @AuthenticationPrincipal Jwt jwt,
+            Authentication authentication,
+            @PathVariable String conversationId,
+            @PathVariable String messageId,
+            @Valid @RequestBody(required = false) MessageFeedbackRequest request
+    ) {
+        ConversationMessageResponse response = messageService.submitFeedback(
+                jwt.getSubject(), conversationId, messageId, request);
+        if (!RagChatController.isAdminCaller(jwt, authentication)) {
+            response = response.withoutDocumentSources();
+        }
+        return ResponseEntity.ok(response);
     }
 }

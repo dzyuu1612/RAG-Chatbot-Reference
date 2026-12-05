@@ -30,9 +30,7 @@ public class GlobalExceptionHandler {
         );
         ResponseEntity.BodyBuilder response = ResponseEntity.status(exception.getStatus());
         String locale = com.blueai.rag.chat.service.ReplyLanguages.canonical(language);
-        if ("fr-FR".equals(locale) || "es-ES".equals(locale) || "pt-PT".equals(locale) || "de-DE".equals(locale)
-                || "it-IT".equals(locale) || "ru-RU".equals(locale) || "th-TH".equals(locale) || "zh-TW".equals(locale)
-                || "hi-IN".equals(locale) || "lo-LA".equals(locale) || "km-KH".equals(locale) || "ar-SA".equals(locale)) {
+        if (language != null && (!"vi".equals(locale) || "vi".equalsIgnoreCase(language) || "vi-VN".equalsIgnoreCase(language))) {
             response.header(HttpHeaders.CONTENT_LANGUAGE, locale);
         }
         if (exception.getStatus() == HttpStatus.TOO_MANY_REQUESTS) {

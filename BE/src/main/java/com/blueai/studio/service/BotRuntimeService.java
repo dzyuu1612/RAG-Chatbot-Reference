@@ -9,11 +9,14 @@ import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.RagChatService.WidgetCoreReply;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.service.ReplyLanguages;
 import com.blueai.rag.chat.service.BilingualReplyService;
 import com.blueai.studio.config.WidgetProtectionProperties;
 import com.blueai.studio.dto.BotStudioDtos.CreateWidgetSessionResponse;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
 import com.blueai.studio.dto.BotStudioDtos.PublicRuntimeOutput;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeFeedbackRequest;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeFeedbackResponse;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeResponse;
@@ -40,14 +43,25 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 @Service
 public class BotRuntimeService {
+
+    private static final Pattern POLICY_FOLLOWUP_CUE = Pattern.compile(
+            "(?:hotspot|fup|throttl|tether|chia se|phat wifi|giam toc|gioi han|chinh sach|policy|speed|toc do|"
+                    + "locked|khoa mang|compatible|tuong thich|hoan tien|refund|cai dat|install|kich hoat|activate|"
+                    + "apn|sms|nghe goi|voice|call|phone number|sim lock|sim-lock)"
+    );
 
     private final BotRepository botRepository;
     private final BotReleaseRepository releaseRepository;
@@ -132,15 +146,27 @@ public class BotRuntimeService {
 
     @Transactional
     public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress) {
-        return createSessionInternal(publicKey, clientAddress, true);
+        return createSession(publicKey, clientAddress, null);
+    }
+
+    @Transactional
+    public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress, String requestedLang) {
+        return createSessionInternal(publicKey, clientAddress, true, requestedLang);
     }
 
     @Transactional
     public CreateWidgetSessionResponse createIntegrationSession(String publicKey) {
-        return createSessionInternal(publicKey, "integration", false);
+        return createSessionInternal(publicKey, "integration", false, null);
     }
 
-    private CreateWidgetSessionResponse createSessionInternal(String publicKey, String clientAddress, boolean widget) {
+    private CreateWidgetSessionResponse createSessionInternal(
+            String publicKey,
+            String clientAddress,
+            boolean widget,
+            String requestedLang
+    ) {
+        ReplyLanguagePolicy.State initialLanguage = resolveInitialLanguage(requestedLang);
+        BilingualReplyService.bindLanguage(initialLanguage);
         if (widget) rateLimiter.check(
                 "session:" + rateLimiter.clientKey(clientAddress),
                 protectionProperties.getMaxSessionCreationsPerWindow(),
@@ -154,12 +180,14 @@ public class BotRuntimeService {
         BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
         String accessToken = UUID.randomUUID() + "." + UUID.randomUUID();
         Instant expiresAt = Instant.now().plus(protectionProperties.getSessionTtl());
-        RuntimeResponse welcome = dialogRuntimeService.welcome(snapshot);
+        RuntimeResponse welcome = (requestedLang == null || requestedLang.isBlank())
+                ? dialogRuntimeService.welcome(snapshot)
+                : dialogRuntimeService.welcome(bilingualReplies.dialogSnapshot(snapshot, initialLanguage), initialLanguage);
         BotSession session = sessionRepository.saveAndFlush(new BotSession(
                 bot,
                 release.getId(),
                 sha256(accessToken),
-                writeJson(welcome.context()),
+                writeJson(new WidgetState(welcome.context(), List.of())),
                 expiresAt
         ));
         return new CreateWidgetSessionResponse(
@@ -385,6 +413,21 @@ public class BotRuntimeService {
                 RuntimeResponse result;
                 if (product != null && product.isOrderSelection()) {
                     result = handleWidgetOrderSelection(snapshot, state, trimmedMessage, language, product);
+                } else if (isCapabilitiesPolicyKbFollowup(product, trimmedMessage, originalProductState)) {
+                    var turn = ragChatService.answerWidgetKbOnly(
+                            snapshot, trimmedMessage, state.history(), language, originalProductState);
+                    if (turn == null) {
+                        turn = new WidgetCoreReply(
+                                GroundedReplyComposer.safeFallback(language), originalProductState);
+                    }
+                    var reply = turn.reply();
+                    result = new RuntimeResponse(
+                            reply.text(), null, Map.of(), "BlueAI Core",
+                            new PreviewContext(null, null, null, Map.of())
+                                    .withLanguage(language)
+                                    .withProductState(turn.productState()),
+                            reply.fallback())
+                            .withAnswerStatus(reply.status());
                 } else if (ragChatService.isEligibleForTier1LlmConsultation(product)) {
                     var turn = ragChatService.answerWidgetTier1CatalogConsultation(
                             snapshot, trimmedMessage, state.history(), language, product);
@@ -418,9 +461,19 @@ public class BotRuntimeService {
                                 bilingualReplies.dialogSnapshot(snapshot, language), state.dialogContext(), trimmedMessage,
                                 Map.of(), checkout == null ? Map.of() : checkout.selectedProductVariables(language));
                         boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
+                        if (handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
+                                && result.context().pendingEntity() == null
+                                && isCannedNonAnswer(result.message())) {
+                            handled = false;
+                        }
                         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+                            ProductConversationState fallbackProductState = (product != null
+                                    && product.status() == ProductAdvisor.Status.NONE
+                                    && product.continuation() == null)
+                                    ? null
+                                    : originalProductState;
                             ProductCatalogToolAgent.Resolution tier3 = ragChatService.resolveTier3CatalogForWidgetTurn(
-                                    snapshot, trimmedMessage, state.history(), originalProductState);
+                                    snapshot, trimmedMessage, state.history(), fallbackProductState);
                             if (tier3 != null && tier3.outcome() == ProductCatalogToolAgent.Outcome.ORDER_SELECTION) {
                                 result = handleWidgetOrderSelection(
                                         snapshot, state, trimmedMessage, language, tier3.grounding());
@@ -430,7 +483,7 @@ public class BotRuntimeService {
                                     turn = deferredTier1Comparison != null
                                             ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                             : ragChatService.answerForWidgetTurn(
-                                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                                    snapshot, trimmedMessage, state.history(), language, fallbackProductState);
                                 } else {
                                     turn = switch (tier3.outcome()) {
                                         case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
@@ -439,12 +492,12 @@ public class BotRuntimeService {
                                         case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
                                                 ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                                                 : ragChatService.answerWidgetKbOnly(
-                                                        snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                                        snapshot, trimmedMessage, state.history(), language, fallbackProductState);
                                     };
                                 }
                                 if (turn == null) {
                                     turn = new WidgetCoreReply(
-                                            GroundedReplyComposer.safeFallback(language), originalProductState);
+                                            GroundedReplyComposer.safeFallback(language), fallbackProductState);
                                 }
                                 var reply = turn.reply();
                                 result = new RuntimeResponse(
@@ -465,7 +518,7 @@ public class BotRuntimeService {
                         managedSession.getId(),
                         release.getId(),
                         release.getRevision(),
-                        PublicRuntimeOutput.from(result)
+                        PublicRuntimeOutput.from(result).withRequestId(request.requestId())
                 );
 
                 String responseJson = writeJson(response);
@@ -473,7 +526,10 @@ public class BotRuntimeService {
                 updatedHistory.add(new LlmChatMessage("user", trimmedMessage));
                 updatedHistory.add(new LlmChatMessage("assistant", result.message()));
                 List<LlmChatMessage> boundedHistory = updatedHistory.subList(Math.max(0, updatedHistory.size() - 12), updatedHistory.size());
-                managedSession.updateState(writeJson(new WidgetState(result.context(), boundedHistory)));
+                Map<String, String> updatedUserMessages = new LinkedHashMap<>(state.userMessages());
+                updatedUserMessages.put(request.requestId(), trimmedMessage);
+                managedSession.updateState(writeJson(new WidgetState(
+                        result.context(), boundedHistory, state.feedback(), updatedUserMessages)));
                 managedSession.incrementTurnCount();
                 sessionRepository.saveAndFlush(managedSession);
                 turnRepository.saveAndFlush(new BotTurn(managedSession, request.requestId(), digest, responseJson));
@@ -516,6 +572,145 @@ public class BotRuntimeService {
                 .withAnswerStatus(reply.status());
     }
 
+    public RuntimeFeedbackResponse submitFeedback(
+            String sessionId,
+            String accessToken,
+            RuntimeFeedbackRequest request
+    ) {
+        BotSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+        requireValidToken(session, accessToken);
+        if (session.getExpiresAt().isBefore(Instant.now())) {
+            throw new ApiException(HttpStatus.GONE, "SESSION_EXPIRED", "Phiên chatbot đã hết hạn. Hãy bắt đầu phiên mới.");
+        }
+        turnRepository.findBySession_IdAndRequestId(sessionId, request.requestId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TURN_NOT_FOUND", "Không tìm thấy lượt hội thoại."));
+
+        String normalizedRating = (request.rating() == null || request.rating().isBlank())
+                ? null
+                : request.rating().trim().toLowerCase(Locale.ROOT);
+        try (WidgetSessionRequestCoordinator.LockHandle lock = requestCoordinator.tryAcquire(sessionId)) {
+            if (!lock.acquired()) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "WIDGET_REQUEST_IN_PROGRESS",
+                        "Another message for this chat session is still being processed. Retry with the same requestId."
+                );
+            }
+            return inWriteTransaction(() -> {
+                BotSession managedSession = sessionRepository.findById(sessionId)
+                        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "Không tìm thấy phiên chatbot."));
+                WidgetState current = readWidgetState(managedSession.getStateJson());
+                Map<String, String> updatedFeedback = new LinkedHashMap<>(current.feedback());
+                if (normalizedRating == null) {
+                    updatedFeedback.remove(request.requestId());
+                } else {
+                    updatedFeedback.put(request.requestId(), normalizedRating);
+                }
+                managedSession.updateState(writeJson(new WidgetState(
+                        current.dialogContext(), current.history(), updatedFeedback, current.userMessages())));
+                sessionRepository.saveAndFlush(managedSession);
+                return new RuntimeFeedbackResponse(managedSession.getId(), request.requestId(), normalizedRating);
+            });
+        }
+    }
+
+    private static boolean isCapabilitiesPolicyKbFollowup(
+            ProductAdvisor.Grounding product,
+            String message,
+            ProductConversationState originalProductState
+    ) {
+        if (product == null
+                || originalProductState == null
+                || product.isOrderSelection()
+                || !product.details().contains(ProductAdvisor.Detail.CAPABILITIES)
+                || product.details().contains(ProductAdvisor.Detail.DESTINATION_CHANGE)) {
+            return false;
+        }
+        Set<String> origCountries = originalProductState.countries() == null ? Set.of() : originalProductState.countries();
+        Set<String> reqCountries = product.request() == null || product.request().countries() == null
+                ? Set.of()
+                : product.request().countries();
+        if (!reqCountries.isEmpty() && !reqCountries.equals(origCountries)) {
+            return false;
+        }
+        Integer origDays = originalProductState.durations() != null && originalProductState.durations().size() == 1
+                ? originalProductState.durations().getFirst()
+                : null;
+        if (product.request() != null) {
+            if (product.request().dates() != null) {
+                return false;
+            }
+            Integer reqDays = product.request().days();
+            if (reqDays != null && !Objects.equals(reqDays, origDays)) {
+                return false;
+            }
+        }
+        String safe = message == null ? "" : message;
+        if (safe.contains("?") || safe.contains("？") || safe.contains("؟")) {
+            return true;
+        }
+        return POLICY_FOLLOWUP_CUE.matcher(DialogRuntimeService.normalize(safe)).find();
+    }
+
+    private static boolean isCannedNonAnswer(String message) {
+        String normalized = DialogRuntimeService.normalize(message);
+        return normalized.contains("chua co thong tin")
+                || normalized.contains("khong co thong tin")
+                || normalized.contains("chua hieu yeu cau")
+                || normalized.contains("could not understand your request")
+                || normalized.contains("do not have enough verified information");
+    }
+
+    static ReplyLanguagePolicy.State resolveInitialLanguage(String requestedLang) {
+        if (requestedLang == null || requestedLang.isBlank()) {
+            return new ReplyLanguagePolicy.State("vi", false);
+        }
+        for (String part : requestedLang.split(",")) {
+            String rawTag = part.split(";")[0].trim();
+            if (rawTag.isEmpty() || "*".equals(rawTag) || "auto".equalsIgnoreCase(rawTag)) {
+                continue;
+            }
+            String mapped = normalizeLanguageTag(rawTag);
+            if (mapped == null) {
+                continue;
+            }
+            String canonical = ReplyLanguages.canonical(mapped);
+            if ("vi".equals(canonical) && !"vi".equals(mapped)) {
+                continue;
+            }
+            return new ReplyLanguagePolicy.State(canonical, false);
+        }
+        return new ReplyLanguagePolicy.State("vi", false);
+    }
+
+    private static String normalizeLanguageTag(String rawTag) {
+        String clean = rawTag.replace('_', '-').trim().toLowerCase(Locale.ROOT);
+        if (clean.isEmpty()) return null;
+        if (clean.equals("vi") || clean.startsWith("vi-")) return "vi";
+        if (clean.equals("en") || clean.startsWith("en-")) return "en";
+        if (clean.equals("zh-tw") || clean.equals("zh-hk") || clean.equals("zh-mo") || clean.startsWith("zh-hant")) {
+            return "zh-TW";
+        }
+        if (clean.equals("zh") || clean.equals("zh-cn") || clean.equals("zh-sg") || clean.startsWith("zh-hans")) {
+            return "zh-CN";
+        }
+        if (clean.equals("ko") || clean.startsWith("ko-")) return "ko-KR";
+        if (clean.equals("ja") || clean.startsWith("ja-")) return "ja-JP";
+        if (clean.equals("fr") || clean.startsWith("fr-")) return "fr-FR";
+        if (clean.equals("es") || clean.startsWith("es-")) return "es-ES";
+        if (clean.equals("pt") || clean.startsWith("pt-")) return "pt-PT";
+        if (clean.equals("de") || clean.startsWith("de-")) return "de-DE";
+        if (clean.equals("it") || clean.startsWith("it-")) return "it-IT";
+        if (clean.equals("ru") || clean.startsWith("ru-")) return "ru-RU";
+        if (clean.equals("th") || clean.startsWith("th-")) return "th-TH";
+        if (clean.equals("hi") || clean.startsWith("hi-")) return "hi-IN";
+        if (clean.equals("lo") || clean.startsWith("lo-")) return "lo-LA";
+        if (clean.equals("km") || clean.startsWith("km-")) return "km-KH";
+        if (clean.equals("ar") || clean.startsWith("ar-")) return "ar-SA";
+        return null;
+    }
+
     private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
 
     private <T> T inWriteTransaction(Supplier<T> action) {
@@ -525,17 +720,37 @@ public class BotRuntimeService {
         return transactionTemplate.execute(status -> action.get());
     }
 
-    private record WidgetState(PreviewContext dialogContext, List<LlmChatMessage> history) {
-        private WidgetState {
+    record WidgetState(
+            PreviewContext dialogContext,
+            List<LlmChatMessage> history,
+            Map<String, String> feedback,
+            Map<String, String> userMessages
+    ) {
+        WidgetState(PreviewContext dialogContext, List<LlmChatMessage> history) {
+            this(dialogContext, history, Map.of(), Map.of());
+        }
+
+        WidgetState {
             history = history == null ? List.of() : List.copyOf(history);
+            feedback = feedback == null ? Map.of() : Map.copyOf(feedback);
+            userMessages = userMessages == null ? Map.of() : Map.copyOf(userMessages);
         }
     }
 
-    private WidgetState readWidgetState(String json) {
+    WidgetState readWidgetState(String json) {
+        return readWidgetState(objectMapper, json);
+    }
+
+    static WidgetState readWidgetState(ObjectMapper mapper, String json) {
+        if (json == null || json.isBlank()) {
+            return new WidgetState(null, List.of(), Map.of(), Map.of());
+        }
         try {
-            if (objectMapper.readTree(json).has("dialogContext")) return readJson(json, WidgetState.class);
+            if (mapper.readTree(json).has("dialogContext")) {
+                return mapper.readValue(json, WidgetState.class);
+            }
             // Sessions created by the earlier Dialog-only runtime remain readable.
-            return new WidgetState(readJson(json, PreviewContext.class), List.of());
+            return new WidgetState(mapper.readValue(json, PreviewContext.class), List.of(), Map.of(), Map.of());
         } catch (JsonProcessingException exception) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "WIDGET_STATE_INVALID", "Không thể đọc trạng thái widget.");
         }
@@ -558,6 +773,10 @@ public class BotRuntimeService {
     }
 
     private String sha256(String value) {
+        return sha256Hex(value);
+    }
+
+    static String sha256Hex(String value) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);

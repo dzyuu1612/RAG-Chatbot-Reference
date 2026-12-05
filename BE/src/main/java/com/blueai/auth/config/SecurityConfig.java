@@ -175,8 +175,8 @@ public class SecurityConfig {
         widgetConfiguration.setAllowedOriginPatterns(properties.getWidgetAllowedOrigins());
         widgetConfiguration.setAllowedMethods(List.of("POST", "OPTIONS"));
         widgetConfiguration.setAllowedHeaders(List.of("Content-Type", "X-Widget-Token"));
-        // widget.js reads this header to tell a visitor when a 429 can be retried.
-        widgetConfiguration.setExposedHeaders(List.of("Retry-After"));
+        // widget.js reads Retry-After on 429 and Content-Language to sync UI chrome.
+        widgetConfiguration.setExposedHeaders(List.of("Retry-After", "Content-Language"));
         widgetConfiguration.setAllowCredentials(false);
         widgetConfiguration.setMaxAge(3600L);
 

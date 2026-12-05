@@ -387,10 +387,12 @@ public final class BotStudioDtos {
     ) {
     }
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record PublicRuntimeOutput(
             String message,
             boolean fallback,
-            com.blueai.rag.conversation.model.AnswerStatus answerStatus
+            com.blueai.rag.conversation.model.AnswerStatus answerStatus,
+            String requestId
     ) {
         public PublicRuntimeOutput {
             message = PublicAnswerText.toPlainText(message);
@@ -398,11 +400,23 @@ public final class BotStudioDtos {
         }
 
         public PublicRuntimeOutput(String message, boolean fallback) {
-            this(message, fallback, com.blueai.rag.conversation.model.AnswerStatus.ANSWERED);
+            this(message, fallback, com.blueai.rag.conversation.model.AnswerStatus.ANSWERED, null);
+        }
+
+        public PublicRuntimeOutput(
+                String message,
+                boolean fallback,
+                com.blueai.rag.conversation.model.AnswerStatus answerStatus
+        ) {
+            this(message, fallback, answerStatus, null);
         }
 
         public static PublicRuntimeOutput from(RuntimeResponse response) {
-            return new PublicRuntimeOutput(response.message(), response.fallback(), response.answerStatus());
+            return new PublicRuntimeOutput(response.message(), response.fallback(), response.answerStatus(), null);
+        }
+
+        public PublicRuntimeOutput withRequestId(String value) {
+            return new PublicRuntimeOutput(message, fallback, answerStatus, value);
         }
     }
 
@@ -418,6 +432,64 @@ public final class BotStudioDtos {
             String releaseId,
             long revision,
             PublicRuntimeOutput result
+    ) {
+    }
+
+    public record RuntimeFeedbackRequest(
+            @NotBlank @Size(max = 80) String requestId,
+            @Pattern(regexp = "up|down") String rating
+    ) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record RuntimeFeedbackResponse(
+            String sessionId,
+            String requestId,
+            String rating
+    ) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record BotSessionSummaryResponse(
+            String sessionId,
+            String releaseId,
+            String replyLanguage,
+            int turnCount,
+            int fallbackCount,
+            int positiveFeedbackCount,
+            int negativeFeedbackCount,
+            String lastUserMessage,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant expiresAt
+    ) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record BotSessionTurnResponse(
+            String requestId,
+            String userMessage,
+            String assistantMessage,
+            boolean fallback,
+            com.blueai.rag.conversation.model.AnswerStatus answerStatus,
+            String feedback,
+            Instant createdAt
+    ) {
+    }
+
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    public record BotSessionDetailResponse(
+            String sessionId,
+            String releaseId,
+            String replyLanguage,
+            int turnCount,
+            int fallbackCount,
+            int positiveFeedbackCount,
+            int negativeFeedbackCount,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant expiresAt,
+            List<BotSessionTurnResponse> turns
     ) {
     }
 }
