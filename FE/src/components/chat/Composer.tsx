@@ -126,6 +126,7 @@ export const Composer: React.FC<ComposerProps> = ({
       <div className="relative rounded-card bg-white dark:bg-[#0F172A] border border-slate-300/80 dark:border-slate-800 shadow-float dark:shadow-float-dark focus-within:border-cobalt-500 dark:focus-within:border-cobalt-400 focus-within:ring-2 focus-within:ring-cobalt-500/10 transition-all p-3">
         <textarea
           ref={textareaRef}
+          dir="auto"
           value={text}
           onChange={handleTextChange}
           onKeyDown={handleKeyDown}
@@ -134,7 +135,7 @@ export const Composer: React.FC<ComposerProps> = ({
           rows={1}
           placeholder={placeholder}
           aria-label="Nhập câu hỏi cho BlueAI"
-          className="w-full bg-transparent resize-none border-0 text-[14.5px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-0 leading-relaxed px-1 py-1 max-h-[180px]"
+          className="bidi-plaintext w-full bg-transparent resize-none border-0 text-[14.5px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-0 leading-relaxed px-1 py-1 max-h-[180px]"
         />
 
         {/* Bottom Toolbar */}

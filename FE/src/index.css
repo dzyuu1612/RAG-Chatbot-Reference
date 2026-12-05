@@ -143,6 +143,18 @@ textarea:focus-visible {
   perspective: 1200px;
 }
 
+@layer utilities {
+  .bidi-plaintext {
+    unicode-bidi: plaintext;
+    text-align: start;
+  }
+
+  .bidi-isolate-ltr {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

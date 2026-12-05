@@ -136,7 +136,7 @@ export const ChatWorkspace: React.FC = () => {
           </button>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <span className="w-2 h-2 shrink-0 rounded-full bg-cyan-400 animate-pulse" />
-            <h2 className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate tracking-tight">
+            <h2 dir="auto" className="bidi-plaintext text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate tracking-tight">
               {currentSession?.title || 'Hỏi BlueAI'}
             </h2>
           </div>
@@ -178,13 +178,14 @@ export const ChatWorkspace: React.FC = () => {
       {/* The desktop sidebar is hidden below lg; retain session navigation. */}
       <nav aria-label="Chuyển hội thoại" className="lg:hidden flex items-center gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 shrink-0">
         <select
+          dir="auto"
           aria-label="Hội thoại đang mở"
           value={currentSession?.id || ''}
           onChange={event => setActiveSessionId(event.target.value)}
           className="min-w-0 flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 text-sm"
         >
           {sessions.length === 0 && <option value="">Chưa có hội thoại</option>}
-          {sessions.map(session => <option key={session.id} value={session.id}>{session.title}</option>)}
+          {sessions.map(session => <option key={session.id} dir="auto" value={session.id}>{session.title}</option>)}
         </select>
         <button type="button" onClick={createNewSession} className="shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm">
           Cuộc trò chuyện mới

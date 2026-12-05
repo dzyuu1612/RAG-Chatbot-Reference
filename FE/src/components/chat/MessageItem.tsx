@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChatMessage } from '../../types';
 import { visibleMessageText } from './answerText';
+import { renderPlainTextWithLtrIslands } from './bidiText';
 import { useAppStore } from '../../store/useAppStore';
 import { GroundedStatusBadge } from './GroundedStatusBadge';
 import { ChatErrorNotice } from './ChatErrorNotice';
@@ -33,8 +34,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
     return (
       <div className="flex justify-end my-4 animate-in fade-in slide-in-from-bottom-2 duration-200">
         <div className="flex items-start gap-2.5 max-w-[82%] sm:max-w-[72%]">
-          <div className="bg-cobalt-600 dark:bg-cobalt-600 text-white p-3.5 px-4 rounded-2xl rounded-tr-xs shadow-sm text-[14.5px] leading-relaxed whitespace-pre-line">
-            {message.content}
+          <div
+            dir="auto"
+            className="bidi-plaintext bg-cobalt-600 dark:bg-cobalt-600 text-white p-3.5 px-4 rounded-2xl rounded-tr-xs shadow-sm text-[14.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]"
+          >
+            {renderPlainTextWithLtrIslands(message.content)}
           </div>
           <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-200 shrink-0 text-xs font-semibold">
             <User className="w-4 h-4" />
@@ -54,7 +58,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
       {/* Open Canvas Layout for Assistant */}
       <div className="flex-1 min-w-0 space-y-3">
         {/* Header line with Brand tag & Grounded Status */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div dir="ltr" className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-black text-slate-800 dark:text-slate-200 tracking-tight">
             blueAI
           </span>
@@ -71,8 +75,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
         {message.error ? (
           <ChatErrorNotice error={message.error} content={message.content} />
         ) : (
-          <div className="whitespace-pre-wrap [overflow-wrap:anywhere] text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-200">
-            {visibleMessageText(message)}
+          <div
+            dir="auto"
+            className="bidi-plaintext whitespace-pre-wrap [overflow-wrap:anywhere] text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-200"
+          >
+            {renderPlainTextWithLtrIslands(visibleMessageText(message))}
           </div>
         )}
 
@@ -122,12 +129,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({ message }) => {
               {message.suggestedFollowUps.map((prompt, i) => (
                 <button
                   key={i}
+                  dir="auto"
                   onClick={() => {
                     sendMessage(prompt);
                   }}
-                  className="text-xs px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-cobalt-400 hover:text-cobalt-600 dark:hover:text-cobalt-400 transition-colors text-left"
+                  className="bidi-plaintext text-xs px-3 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-cobalt-400 hover:text-cobalt-600 dark:hover:text-cobalt-400 transition-colors text-start"
                 >
-                  → {prompt}
+                  <span aria-hidden="true" dir="ltr" className="bidi-isolate-ltr">→</span>{' '}
+                  {renderPlainTextWithLtrIslands(prompt)}
                 </button>
               ))}
             </div>

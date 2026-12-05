@@ -10,6 +10,7 @@ import { ConversationContextPanel } from './ConversationContextPanel';
 import { useChatInputComposition } from './useChatInputComposition';
 import { ChatErrorNotice } from './ChatErrorNotice';
 import { GroundedStatusBadge } from './GroundedStatusBadge';
+import { renderPlainTextWithLtrIslands } from './bidiText';
 
 interface RagMiniChatProps {
   title: string;
@@ -77,11 +78,14 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
         {messages.length === 0 && <p className="text-sm text-slate-500">Chưa có hội thoại. Hãy nhập câu hỏi để bắt đầu.</p>}
         {messages.map(message => (
           <div key={message.id} className={`flex ${message.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`min-w-0 max-w-[86%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] ${message.sender === 'user' ? 'bg-cobalt-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100'}`}>
-              {!message.error && message.confidence === 'danger' && <div className="mb-2"><GroundedStatusBadge confidence="danger" /></div>}
-              {message.error ? <ChatErrorNotice error={message.error} content={message.content} /> : visibleMessageText(message)}
+            <div
+              dir="auto"
+              className={`bidi-plaintext min-w-0 max-w-[86%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere] ${message.sender === 'user' ? 'bg-cobalt-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100'}`}
+            >
+              {!message.error && message.confidence === 'danger' && <div dir="ltr" className="mb-2"><GroundedStatusBadge confidence="danger" /></div>}
+              {message.error ? <ChatErrorNotice error={message.error} content={message.content} /> : renderPlainTextWithLtrIslands(visibleMessageText(message))}
               {!message.error && !!message.contextSources?.length && (
-                <div className="mt-2 pt-2 border-t border-current/20 text-xs opacity-80">
+                <div dir="ltr" className="mt-2 pt-2 border-t border-current/20 text-xs opacity-80">
                   Context: {message.contextSources.map(source => source.title).join(', ')}
                 </div>
               )}
@@ -92,6 +96,7 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
       </div>
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
         <input
+          dir="auto"
           value={text}
           onChange={event => setText(event.target.value)}
           onKeyDown={event => { if (composition.shouldSubmitOnEnter(event)) void send(); }}
@@ -99,7 +104,7 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
           onCompositionEnd={composition.onCompositionEnd}
           placeholder={placeholder}
           aria-label={placeholder}
-          className="min-w-0 flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          className="bidi-plaintext min-w-0 flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
         />
         <Button size="sm" variant="primary" onClick={() => void send()} disabled={loading || !text.trim()} aria-label={loading ? 'Đang xử lý câu hỏi' : 'Gửi câu hỏi'}>
           <Send className="w-4 h-4" />

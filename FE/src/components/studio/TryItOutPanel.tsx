@@ -7,6 +7,7 @@ import { QuotaIndicator } from '../chat/QuotaIndicator';
 import { AiQuotaMenu } from '../chat/AiQuotaMenu';
 import { useChatInputComposition } from '../chat/useChatInputComposition';
 import { withoutDocumentSources } from '../chat/answerText';
+import { renderPlainTextWithLtrIslands } from '../chat/bidiText';
 import { chatErrorToMessage } from '../../api/chatErrors';
 
 interface TryItOutPanelProps {
@@ -182,7 +183,9 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
               {item.role === 'assistant' ? <Bot className="h-4 w-4" /> : <UserRound className="h-4 w-4" />}
             </div>
             <div className={`max-w-[82%] rounded-2xl px-3.5 py-3 text-sm leading-6 ${item.role === 'assistant' ? 'rounded-tl-md bg-slate-800' : 'rounded-tr-md bg-cobalt-600'}`}>
-              <p className="whitespace-pre-wrap">{item.role === 'user' ? item.text : withoutDocumentSources(item.text)}</p>
+              <p dir="auto" className="bidi-plaintext whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {renderPlainTextWithLtrIslands(item.role === 'user' ? item.text : withoutDocumentSources(item.text))}
+              </p>
               {item.role === 'assistant' && item.id !== 'welcome' && (
                 <div className="mt-3 space-y-1.5 border-t border-white/10 pt-2 text-[10px]">
                   <div className="flex flex-wrap gap-1.5 font-bold">
@@ -228,13 +231,14 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
         )}
         <form onSubmit={send} className="flex gap-2">
           <input
+            dir="auto"
             value={message}
             onChange={event => setMessage(event.target.value)}
             onKeyDown={event => { if (composition.shouldSubmitOnEnter(event)) event.currentTarget.form?.requestSubmit(); }}
             onCompositionStart={composition.onCompositionStart}
             onCompositionEnd={composition.onCompositionEnd}
             placeholder="Nhập câu để thử BlueAI…"
-            className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500"
+            className="bidi-plaintext min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-900 px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500"
             autoFocus
           />
           <button type="submit" disabled={!message.trim() || isSending || quota.blocked} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cobalt-600 text-white hover:bg-cobalt-500 disabled:cursor-not-allowed disabled:opacity-40" aria-label="Gửi câu thử nghiệm">
