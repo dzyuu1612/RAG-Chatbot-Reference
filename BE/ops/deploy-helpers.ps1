@@ -63,21 +63,32 @@ function Assert-DeploymentAcceptance {
 }
 
 function Wait-ForDeploymentAcceptance {
-    param([string]$ComposeNetwork, [ValidateRange(0, 3600)][int]$TimeoutSeconds = 180)
+    param(
+        [string]$ComposeNetwork,
+        [string]$FrontendComposeNetwork = '',
+        [ValidateRange(0, 3600)][int]$TimeoutSeconds = 180
+    )
+    $effectiveFrontendNetwork = if ([string]::IsNullOrWhiteSpace($FrontendComposeNetwork)) {
+        $ComposeNetwork
+    } else {
+        $FrontendComposeNetwork
+    }
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     $lastFailure = 'No acceptance probes completed.'
     do {
         try {
             $responses = @{}
-            $urls = [ordered]@{
-                api = 'http://auth-api:8080/actuator/health'
-                rag = 'http://rag-ai:8000/readiness'
-                frontend = 'http://frontend:80/'
-                proxy = 'http://frontend:80/api/v1/auth/me'
-                actuator = 'http://frontend:80/actuator/health'
-                worker = 'http://frontend:80/api/v1/internal/documents/claim?limit=0'
+            $probes = @(
+                @{ Name = 'api'; Network = $ComposeNetwork; Url = 'http://auth-api:8080/actuator/health' },
+                @{ Name = 'rag'; Network = $ComposeNetwork; Url = 'http://rag-ai:8000/readiness' },
+                @{ Name = 'frontend'; Network = $effectiveFrontendNetwork; Url = 'http://frontend:80/' },
+                @{ Name = 'proxy'; Network = $effectiveFrontendNetwork; Url = 'http://frontend:80/api/v1/auth/me' },
+                @{ Name = 'actuator'; Network = $effectiveFrontendNetwork; Url = 'http://frontend:80/actuator/health' },
+                @{ Name = 'worker'; Network = $effectiveFrontendNetwork; Url = 'http://frontend:80/api/v1/internal/documents/claim?limit=0' }
+            )
+            foreach ($probe in $probes) {
+                $responses[$probe.Name] = Invoke-DeploymentProbe $probe.Network $probe.Url
             }
-            foreach ($name in $urls.Keys) { $responses[$name] = Invoke-DeploymentProbe $ComposeNetwork $urls[$name] }
             Assert-DeploymentAcceptance $responses
             Write-Host 'Post-start acceptance PASS: API health, RAG operational readiness, frontend HTML/API proxy and private ingress denial.'
             return
@@ -86,6 +97,67 @@ function Wait-ForDeploymentAcceptance {
         Start-Sleep -Seconds 5
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Post-start acceptance failed within $TimeoutSeconds seconds. $lastFailure Keep external traffic closed; investigate or use an approved rollback."
+}
+
+function Assert-ProductionEdgeProxyEnv {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$EnvFilePath,
+        [switch]$AllowDirectIngress
+    )
+    if (-not (Test-Path -LiteralPath $EnvFilePath)) {
+        throw "Production env file was not found: $EnvFilePath"
+    }
+    $settings = @{}
+    foreach ($rawLine in @(Get-Content -LiteralPath $EnvFilePath)) {
+        $trimmed = $rawLine.Trim()
+        if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) { continue }
+        $eqIndex = $trimmed.IndexOf('=')
+        if ($eqIndex -lt 1) { continue }
+        $key = $trimmed.Substring(0, $eqIndex).Trim()
+        $val = $trimmed.Substring($eqIndex + 1).Trim()
+        if (($val.StartsWith('"') -and $val.EndsWith('"')) -or ($val.StartsWith("'") -and $val.EndsWith("'"))) {
+            if ($val.Length -ge 2) { $val = $val.Substring(1, $val.Length - 2) }
+        }
+        $settings[$key] = $val
+    }
+
+    foreach ($secretKey in @('APP_DATA_ENCRYPTION_KEYS', 'APP_CUSTOMER_VIEWER_TOKEN_SECRET')) {
+        $secretVal = if ($settings.ContainsKey($secretKey)) { [string]$settings[$secretKey] } else { [string][Environment]::GetEnvironmentVariable($secretKey) }
+        if ([string]::IsNullOrWhiteSpace($secretVal) -or $secretVal -match '(?i)(^|:)replace-with-') {
+            throw "Production configuration error: $secretKey must be set to a real non-placeholder secret before deployment."
+        }
+    }
+    $encVal = if ($settings.ContainsKey('APP_DATA_ENCRYPTION_KEYS')) { [string]$settings['APP_DATA_ENCRYPTION_KEYS'] } else { [string][Environment]::GetEnvironmentVariable('APP_DATA_ENCRYPTION_KEYS') }
+    if ($encVal -notmatch '^v\d+:.{32,}') {
+        throw 'Production configuration error: APP_DATA_ENCRYPTION_KEYS must use versioned v<N>:<secret> format with 32+ character secrets.'
+    }
+    $viewerVal = if ($settings.ContainsKey('APP_CUSTOMER_VIEWER_TOKEN_SECRET')) { [string]$settings['APP_CUSTOMER_VIEWER_TOKEN_SECRET'] } else { [string][Environment]::GetEnvironmentVariable('APP_CUSTOMER_VIEWER_TOKEN_SECRET') }
+    if ($viewerVal.Trim().Length -lt 32) {
+        throw 'Production configuration error: APP_CUSTOMER_VIEWER_TOKEN_SECRET must be at least 32 characters.'
+    }
+
+    $requireCidrsRaw = if ($settings.ContainsKey('NGINX_REQUIRE_TRUSTED_PROXY_CIDRS')) { [string]$settings['NGINX_REQUIRE_TRUSTED_PROXY_CIDRS'] } else { 'true' }
+    $trustCloudflareRaw = if ($settings.ContainsKey('NGINX_TRUST_CLOUDFLARE_IPS')) { [string]$settings['NGINX_TRUST_CLOUDFLARE_IPS'] } else { 'false' }
+    $requireCidrs = $requireCidrsRaw -notmatch '^(?i:false|0|no|off)$'
+    $trustCloudflare = $trustCloudflareRaw -match '^(?i:true|1|yes|on)$'
+    $cidrsRaw = if ($settings.ContainsKey('NGINX_TRUSTED_PROXY_CIDRS')) { [string]$settings['NGINX_TRUSTED_PROXY_CIDRS'] } else { [string][Environment]::GetEnvironmentVariable('NGINX_TRUSTED_PROXY_CIDRS') }
+
+    if (-not $AllowDirectIngress -and $requireCidrs -and [string]::IsNullOrWhiteSpace($cidrsRaw) -and -not $trustCloudflare) {
+        throw 'Production configuration error: NGINX_TRUSTED_PROXY_CIDRS must be set (e.g. 172.30.249.1/32 for Host Nginx on public_ingress) unless -AllowDirectIngress or NGINX_REQUIRE_TRUSTED_PROXY_CIDRS=false is explicitly configured.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($cidrsRaw)) {
+        $entries = @($cidrsRaw.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
+        foreach ($entry in $entries) {
+            if ($entry -match '(?i)replace-with-' -or $entry -match '\*' -or $entry -match '/0$' -or $entry -in @('0.0.0.0', '::', '0:0:0:0:0:0:0:0')) {
+                throw "Production configuration error: NGINX_TRUSTED_PROXY_CIDRS contains forbidden placeholder or wildcard '$entry'."
+            }
+        }
+        $nonLoopback = @($entries | Where-Object { $_ -notin @('127.0.0.1', '127.0.0.1/32', '::1', '::1/128') })
+        if ($entries.Count -gt 0 -and $nonLoopback.Count -eq 0 -and -not $trustCloudflare -and -not $AllowDirectIngress) {
+            throw 'Production configuration error: NGINX_TRUSTED_PROXY_CIDRS contains only container loopback (127.0.0.1/32). Host Nginx traffic over Docker bridge arrives from PUBLIC_INGRESS_GATEWAY (default 172.30.249.1/32), not 127.0.0.1.'
+        }
+    }
 }
 
 function Assert-ImmutableRollbackComposeConfig {

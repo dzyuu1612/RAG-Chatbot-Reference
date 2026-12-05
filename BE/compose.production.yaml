@@ -53,6 +53,7 @@ services:
       DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in the deployment environment}"
       APP_JWT_SECRET: "${APP_JWT_SECRET:?Set APP_JWT_SECRET in the deployment environment}"
       APP_DATA_ENCRYPTION_KEYS: "${APP_DATA_ENCRYPTION_KEYS:?Set APP_DATA_ENCRYPTION_KEYS in the deployment environment}"
+      APP_CUSTOMER_VIEWER_TOKEN_SECRET: "${APP_CUSTOMER_VIEWER_TOKEN_SECRET:?Set APP_CUSTOMER_VIEWER_TOKEN_SECRET in the deployment environment}"
       APP_DOCUMENTS_STORAGE_BACKEND: "${APP_DOCUMENTS_STORAGE_BACKEND:-local}"
       APP_JWT_ISSUER: "${APP_JWT_ISSUER:-blueai-auth}"
       APP_JWT_AUDIENCE: "${APP_JWT_AUDIENCE:-blueai-api}"
@@ -78,12 +79,17 @@ services:
       SPRING_DATA_REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the deployment environment}"
       APP_AI_QUOTA_ENABLED: "true"
       APP_WIDGET_CLIENT_KEY_SALT: "${APP_WIDGET_CLIENT_KEY_SALT:?Set APP_WIDGET_CLIENT_KEY_SALT in the deployment environment}"
+      APP_WIDGET_REQUIRE_ORIGIN: "${APP_WIDGET_REQUIRE_ORIGIN:-true}"
+      APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED: "${APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED:-true}"
+      APP_CUSTOMERS_REQUIRE_EMBED_ALLOWED_ORIGINS: "${APP_CUSTOMERS_REQUIRE_EMBED_ALLOWED_ORIGINS:-true}"
       APP_WIDGET_TRUST_FORWARDED_HEADERS: "true"
-      APP_WIDGET_TRUSTED_PROXY_CIDRS: "${APP_WIDGET_TRUSTED_PROXY_CIDRS:?Set APP_WIDGET_TRUSTED_PROXY_CIDRS to only the trusted proxy CIDR}"
+      APP_WIDGET_TRUSTED_PROXY_CIDRS: "${APP_WIDGET_TRUSTED_PROXY_CIDRS:-172.30.250.2/32}"
+      APP_WIDGET_TRUSTED_PROXY_SECRET: "${APP_WIDGET_TRUSTED_PROXY_SECRET:-}"
       APP_RAG_ALLOW_SHARED_DEMO_KNOWLEDGE: "false"
       APP_WORKER_API_KEY: "${APP_WORKER_API_KEY:?Set APP_WORKER_API_KEY in the deployment environment}"
     networks:
       - default
+      - edge_proxy
       # Private scrape path; auth-agent must permit only /actuator/prometheus
       # on this network. FE/public ingress never joins this network.
       - monitoring
@@ -144,9 +150,16 @@ services:
 
   frontend:
     environment:
+      NGINX_REQUIRE_TRUSTED_PROXY_CIDRS: "${NGINX_REQUIRE_TRUSTED_PROXY_CIDRS:-true}"
       NGINX_TRUSTED_PROXY_CIDRS: "${NGINX_TRUSTED_PROXY_CIDRS:-}"
+      NGINX_TRUST_CLOUDFLARE_IPS: "${NGINX_TRUST_CLOUDFLARE_IPS:-false}"
+      NGINX_EDGE_PROXY_SECRET: "${APP_WIDGET_TRUSTED_PROXY_SECRET:-}"
     ports: !override
-      - "${BLUEAI_ORIGIN_BIND_ADDRESS:-127.0.0.1}:80:80"
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_BIND_PORT:-80}:80"
+    networks: !override
+      public_ingress: {}
+      edge_proxy:
+        ipv4_address: "${EDGE_PROXY_FRONTEND_IP:-172.30.250.2}"
 
 volumes:
   blueai-prometheus-data:
@@ -159,5 +172,17 @@ secrets:
     environment: ALERTMANAGER_WEBHOOK_URL
 
 networks:
+  public_ingress:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${PUBLIC_INGRESS_SUBNET:-172.30.249.0/29}"
+          gateway: "${PUBLIC_INGRESS_GATEWAY:-172.30.249.1}"
+  edge_proxy:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: "${EDGE_PROXY_SUBNET:-172.30.250.0/29}"
   monitoring:
     internal: true

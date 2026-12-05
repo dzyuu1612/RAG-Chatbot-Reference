@@ -8,6 +8,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 
@@ -32,6 +33,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 .hasMessageContaining("APP_WIDGET_REDIS_ENABLED")
                 .hasMessageContaining("APP_JWT_SECRET")
                 .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS")
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET")
                 .hasMessageContaining("APP_WORKER_API_KEY")
                 .hasMessageContaining("DB_PASSWORD")
                 .hasMessageContaining("APP_AI_QUOTA_ENABLED")
@@ -46,12 +48,16 @@ class ProductionSecurityConfigurationValidatorTest {
         MockEnvironment environment = new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
                 .withProperty("app.data-encryption-keys", "v1:data-enc-" + "k".repeat(48))
+                .withProperty("app.customer.viewer-token-secret", "viewer-tok-" + "v".repeat(48))
+                .withProperty("app.widget.protection.require-origin", "true")
+                .withProperty("app.customers.require-consent-on-embed", "true")
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
                 .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")
                 .withProperty("app.rag.allow-shared-demo-knowledge", "false")
                 .withProperty("app.bootstrap-admin.email", "ops@example.test")
                 .withProperty("app.bootstrap-admin.password", "admin-" + "x".repeat(48));
+        environment.setActiveProfiles("prod");
         JwtProperties jwtProperties = new JwtProperties();
         jwtProperties.setSecret(Base64.getEncoder().encodeToString(new byte[48]));
         CorsProperties corsProperties = new CorsProperties();
@@ -61,7 +67,7 @@ class ProductionSecurityConfigurationValidatorTest {
         widgetProperties.setRedisEnabled(true);
         widgetProperties.setClientKeySalt("salt-" + "x".repeat(48));
         widgetProperties.setTrustForwardedHeaders(true);
-        widgetProperties.setTrustedProxyCidrs(List.of("172.30.0.10/32"));
+        widgetProperties.setTrustedProxyCidrs(List.of("172.30.250.2/32"));
 
         assertThatCode(() -> validator(widgetProperties, corsProperties, jwtProperties, environment).validate())
                 .doesNotThrowAnyException();
@@ -103,8 +109,11 @@ class ProductionSecurityConfigurationValidatorTest {
     }
 
     @Test
-    void qaProfileAllowsExplicitHttpOriginsWhileEnforcingSecretsQuotaAndForbiddingWildcards() {
-        MockEnvironment qaEnv = safeEnvironment();
+    void qaProfileAllowsExplicitHttpOriginsAndQaViewerTokenDefaultWhileEnforcingSecretsQuotaAndForbiddingWildcards() {
+        MockEnvironment qaEnv = safeEnvironment()
+                .withProperty("app.customer.viewer-token-secret", ProductionSecurityConfigurationValidator.QA_DEFAULT_VIEWER_TOKEN_SECRET)
+                .withProperty("app.widget.protection.require-origin", "false")
+                .withProperty("app.customers.require-consent-on-embed", "false");
         qaEnv.setActiveProfiles("qa");
 
         CorsProperties qaCors = new CorsProperties();
@@ -143,17 +152,27 @@ class ProductionSecurityConfigurationValidatorTest {
     }
 
     @Test
-    void mainApplicationPropertiesRemovesDefaultSecretsAndLocalWorkerEnvImport() throws Exception {
+    void mainAndProdApplicationPropertiesRemoveDefaultSecretsAndEnforceProdGuardrails() throws Exception {
         var mainDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"));
         MockEnvironment resolver = new MockEnvironment();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.jwt.secret"))).isEmpty();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.data-encryption-keys"))).isEmpty();
+        assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.customer.viewer-token-secret", ""))).isEmpty();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.email"))).isEmpty();
         assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.password"))).isEmpty();
         assertThat(mainDefaults.getProperty("spring.config.import")).isNull();
 
         var localDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application-local.properties"));
         assertThat(localDefaults.getProperty("spring.config.import")).contains(".env.worker.properties");
+
+        var prodDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application-prod.properties"));
+        assertThat(resolver.resolvePlaceholders(prodDefaults.getProperty("app.customer.viewer-token-secret"))).isEmpty();
+        assertThat(resolver.resolvePlaceholders(prodDefaults.getProperty("app.widget.protection.require-origin"))).isEqualTo("true");
+        assertThat(resolver.resolvePlaceholders(prodDefaults.getProperty("app.customers.require-consent-on-embed"))).isEqualTo("true");
+
+        var qaDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application-qa.properties"));
+        assertThat(resolver.resolvePlaceholders(qaDefaults.getProperty("app.customer.viewer-token-secret")))
+                .isEqualTo(ProductionSecurityConfigurationValidator.QA_DEFAULT_VIEWER_TOKEN_SECRET);
     }
 
     @Test
@@ -234,6 +253,105 @@ class ProductionSecurityConfigurationValidatorTest {
                 .hasMessageContaining("APP_DATA_ENCRYPTION_KEYS");
     }
 
+    @Test
+    void rejectsMissingShortQaDefaultPlaceholderOrReusedViewerTokenSecretOutsideQa() {
+        byte[] rawJwtBytes = "0123456789abcdef0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+        JwtProperties jwtProperties = new JwtProperties();
+        jwtProperties.setSecret(Base64.getEncoder().encodeToString(rawJwtBytes));
+
+        // 1. Blank viewer token secret in prod
+        MockEnvironment blankSecret = safeEnvironment().withProperty("app.customer.viewer-token-secret", "");
+        blankSecret.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, blankSecret).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+
+        // 2. Shorter than 32 characters
+        MockEnvironment shortSecret = safeEnvironment().withProperty("app.customer.viewer-token-secret", "short-viewer-secret");
+        shortSecret.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, shortSecret).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+
+        // 3. QA sandbox default used in prod
+        MockEnvironment qaDefaultInProd = safeEnvironment().withProperty(
+                "app.customer.viewer-token-secret",
+                ProductionSecurityConfigurationValidator.QA_DEFAULT_VIEWER_TOKEN_SECRET
+        );
+        qaDefaultInProd.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, qaDefaultInProd).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+
+        // 4. Placeholder value from .env.production.example
+        MockEnvironment placeholderInProd = safeEnvironment().withProperty(
+                "app.customer.viewer-token-secret",
+                "replace-with-a-new-random-viewer-token-secret-at-least-32-chars"
+        );
+        placeholderInProd.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, placeholderInProd).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+
+        // 5. Reusing APP_JWT_SECRET (either Base64 string or decoded bytes)
+        for (String matchingJwt : List.of(jwtProperties.getSecret(), new String(rawJwtBytes, StandardCharsets.UTF_8))) {
+            MockEnvironment reusedJwt = safeEnvironment().withProperty("app.customer.viewer-token-secret", matchingJwt);
+            reusedJwt.setActiveProfiles("prod");
+            assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, reusedJwt).validate())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+        }
+
+        // 6. Reusing APP_DATA_ENCRYPTION_KEYS secret
+        MockEnvironment reusedEncryptionKey = safeEnvironment()
+                .withProperty("app.data-encryption-keys", "v1:shared-secret-" + "e".repeat(32))
+                .withProperty("app.customer.viewer-token-secret", "shared-secret-" + "e".repeat(32));
+        reusedEncryptionKey.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, reusedEncryptionKey).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_CUSTOMER_VIEWER_TOKEN_SECRET");
+    }
+
+    @Test
+    void enforcesWidgetRequireOriginConsentOnEmbedAndOptionalProxySecretInProdAndProductionProfiles() {
+        for (String prodProfile : List.of("prod", "production")) {
+            MockEnvironment disabledOrigin = safeEnvironment()
+                    .withProperty("app.widget.protection.require-origin", "false");
+            disabledOrigin.setActiveProfiles(prodProfile);
+            assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), safeJwtProperties(), disabledOrigin).validate())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("APP_WIDGET_REQUIRE_ORIGIN");
+
+            MockEnvironment disabledConsent = safeEnvironment()
+                    .withProperty("app.customers.require-consent-on-embed", "false");
+            disabledConsent.setActiveProfiles(prodProfile);
+            assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), safeJwtProperties(), disabledConsent).validate())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED");
+        }
+
+        JwtProperties jwtProperties = safeJwtProperties();
+        MockEnvironment weakProxySecret = safeEnvironment()
+                .withProperty("app.widget.protection.trusted-proxy-secret", "too-short");
+        weakProxySecret.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, weakProxySecret).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_WIDGET_TRUSTED_PROXY_SECRET");
+
+        MockEnvironment jwtReusedProxySecret = safeEnvironment()
+                .withProperty("app.widget.protection.trusted-proxy-secret", jwtProperties.getSecret());
+        jwtReusedProxySecret.setActiveProfiles("prod");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, jwtReusedProxySecret).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_WIDGET_TRUSTED_PROXY_SECRET");
+
+        MockEnvironment strongProxySecret = safeEnvironment()
+                .withProperty("app.widget.protection.trusted-proxy-secret", "edge-proxy-secret-" + "p".repeat(32));
+        strongProxySecret.setActiveProfiles("prod");
+        assertThatCode(() -> validator(safeWidgetProperties(), safeCorsProperties(), jwtProperties, strongProxySecret).validate())
+                .doesNotThrowAnyException();
+    }
+
     private ProductionSecurityConfigurationValidator validator(
             WidgetProtectionProperties widgetProperties,
             CorsProperties corsProperties,
@@ -267,6 +385,9 @@ class ProductionSecurityConfigurationValidatorTest {
         return new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
                 .withProperty("app.data-encryption-keys", "v1:data-enc-" + "d".repeat(48))
+                .withProperty("app.customer.viewer-token-secret", "viewer-tok-" + "v".repeat(48))
+                .withProperty("app.widget.protection.require-origin", "true")
+                .withProperty("app.customers.require-consent-on-embed", "true")
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
                 .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")
