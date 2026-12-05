@@ -44,7 +44,23 @@ export default {
         }
       },
       fontFamily: {
-        sans: ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'sans-serif'],
+        sans: [
+          'ui-sans-serif',
+          'system-ui',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          '"Segoe UI"',
+          '"Noto Sans Arabic"',
+          '"Geeza Pro"',
+          '"Tahoma"',
+          '"Noto Sans Devanagari"',
+          '"Nirmala UI"',
+          '"Noto Sans Lao"',
+          '"Leelawadee UI"',
+          '"Noto Sans Khmer"',
+          '"Khmer OS"',
+          'sans-serif',
+        ],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       borderRadius: {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { withoutDocumentSources } from './answerText';
+import { hasRtlScript, renderPlainTextWithLtrIslands } from './bidiText';
 import { useAppStore } from '../../store/useAppStore';
 import { Copy, Check, Info } from 'lucide-react';
 
@@ -38,9 +39,9 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
         const codeText = codeBuffer.join('\n');
         const currentIndex = codeBlockCounter++;
         renderedElements.push(
-          <div key={`code-${i}`} className="my-3 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 shadow-md">
+          <div key={`code-${i}`} dir="ltr" className="my-3 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100 shadow-md text-left [unicode-bidi:isolate]">
             <div className="flex items-center justify-between px-3.5 py-2 bg-slate-950/80 border-b border-slate-800 text-xs text-slate-400 font-mono">
-              <span>{codeLang || 'cấu hình / mã'}</span>
+              <span dir="ltr">{codeLang || 'cấu hình / mã'}</span>
               <button
                 onClick={() => handleCopyCode(codeText, currentIndex)}
                 className="flex items-center gap-1 hover:text-white transition-colors"
@@ -49,8 +50,8 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
                 <span>{copiedCodeIndex === currentIndex ? 'Đã chép' : 'Sao chép'}</span>
               </button>
             </div>
-            <pre className="p-3.5 text-xs font-mono overflow-x-auto text-emerald-300 leading-relaxed">
-              <code>{codeText}</code>
+            <pre dir="ltr" className="p-3.5 text-xs font-mono overflow-x-auto text-emerald-300 leading-relaxed text-left [unicode-bidi:isolate]">
+              <code dir="ltr" className="[unicode-bidi:isolate]">{codeText}</code>
             </pre>
           </div>
         );
@@ -84,7 +85,7 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
     // Handle Headings
     if (line.startsWith('### ')) {
       renderedElements.push(
-        <h4 key={`h3-${i}`} className="text-sm font-bold text-slate-900 dark:text-slate-100 mt-3 mb-1 tracking-tight">
+        <h4 key={`h3-${i}`} dir="auto" className="bidi-plaintext text-sm font-bold text-slate-900 dark:text-slate-100 mt-3 mb-1 tracking-tight text-start">
           {renderInlineText(line.replace('### ', ''))}
         </h4>
       );
@@ -93,7 +94,7 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
 
     if (line.startsWith('## ')) {
       renderedElements.push(
-        <h3 key={`h2-${i}`} className="text-base font-bold text-slate-900 dark:text-slate-100 mt-4 mb-2 tracking-tight">
+        <h3 key={`h2-${i}`} dir="auto" className="bidi-plaintext text-base font-bold text-slate-900 dark:text-slate-100 mt-4 mb-2 tracking-tight text-start">
           {renderInlineText(line.replace('## ', ''))}
         </h3>
       );
@@ -103,9 +104,9 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
     // Handle Lists
     if (line.trim().startsWith('- ') || line.trim().startsWith('* ')) {
       renderedElements.push(
-        <div key={`li-${i}`} className="flex items-start gap-2 my-1 text-slate-700 dark:text-slate-300">
+        <div key={`li-${i}`} dir="auto" className="flex items-start gap-2 my-1 text-slate-700 dark:text-slate-300 text-start">
           <span className="w-1.5 h-1.5 rounded-full bg-cobalt-500 mt-2 shrink-0" />
-          <div className="flex-1 leading-relaxed">
+          <div className="flex-1 leading-relaxed text-start bidi-plaintext">
             {renderInlineText(line.trim().substring(2))}
           </div>
         </div>
@@ -117,11 +118,11 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
       const match = line.trim().match(/^(\d+)\.\s(.*)/);
       if (match) {
         renderedElements.push(
-          <div key={`oli-${i}`} className="flex items-start gap-2 my-1.5 text-slate-700 dark:text-slate-300">
+          <div key={`oli-${i}`} dir="auto" className="flex items-start gap-2 my-1.5 text-slate-700 dark:text-slate-300 text-start">
             <span className="w-5 h-5 rounded-full bg-cobalt-100 dark:bg-cobalt-950 text-cobalt-700 dark:text-cobalt-300 font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
               {match[1]}
             </span>
-            <div className="flex-1 leading-relaxed">
+            <div className="flex-1 leading-relaxed text-start bidi-plaintext">
               {renderInlineText(match[2])}
             </div>
           </div>
@@ -131,11 +132,19 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
     }
 
     // Handle Callouts / Important notes
-    if (line.startsWith('> ') || line.startsWith('*Lưu ý:') || line.startsWith('Lưu ý:')) {
+    if (
+      line.startsWith('> ') ||
+      line.startsWith('*Lưu ý:') ||
+      line.startsWith('Lưu ý:') ||
+      line.startsWith('ملاحظة:') ||
+      line.startsWith('*ملاحظة:') ||
+      line.startsWith('تنبيه:') ||
+      line.startsWith('*تنبيه:')
+    ) {
       renderedElements.push(
-        <div key={`callout-${i}`} className="my-2.5 p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-300 leading-relaxed">
+        <div key={`callout-${i}`} dir="auto" className="my-2.5 p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-300 leading-relaxed text-start">
           <Info className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
-          <div>{renderInlineText(line.replace(/^>\s*/, ''))}</div>
+          <div className="flex-1 text-start bidi-plaintext">{renderInlineText(line.replace(/^>\s*/, ''))}</div>
         </div>
       );
       continue;
@@ -144,7 +153,7 @@ export const RichMarkdownRenderer: React.FC<RichMarkdownRendererProps> = ({ cont
     // Regular paragraph
     if (line.trim()) {
       renderedElements.push(
-        <p key={`p-${i}`} className="my-1.5 leading-relaxed text-slate-800 dark:text-slate-200">
+        <p key={`p-${i}`} dir="auto" className="bidi-plaintext my-1.5 leading-relaxed text-slate-800 dark:text-slate-200 text-start">
           {renderInlineText(line)}
         </p>
       );
@@ -171,14 +180,15 @@ function renderTable(tableLines: string[], key: string) {
 
   const header = rows[0];
   const body = rows.slice(1);
+  const tableHasRtl = rows.some(row => row.some(hasRtlScript));
 
   return (
     <div key={key} className="my-3 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
-      <table className="w-full text-left text-xs">
+      <table dir="auto" className="w-full text-start text-xs">
         <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300">
           <tr>
             {header.map((col, idx) => (
-              <th key={idx} className="p-2.5 font-bold tracking-tight">{col}</th>
+              <th key={idx} dir="auto" className="p-2.5 font-bold tracking-tight text-start">{renderInlineText(col, tableHasRtl)}</th>
             ))}
           </tr>
         </thead>
@@ -186,7 +196,7 @@ function renderTable(tableLines: string[], key: string) {
           {body.map((row, rIdx) => (
             <tr key={rIdx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
               {row.map((cell, cIdx) => (
-                <td key={cIdx} className="p-2.5 text-slate-700 dark:text-slate-300 font-sans">{cell}</td>
+                <td key={cIdx} dir="auto" className="p-2.5 text-slate-700 dark:text-slate-300 font-sans text-start">{renderInlineText(cell, tableHasRtl)}</td>
               ))}
             </tr>
           ))}
@@ -197,20 +207,30 @@ function renderTable(tableLines: string[], key: string) {
 }
 
 // Source identifiers are removed before parsing Markdown blocks.
-function renderInlineText(text: string): React.ReactNode {
+function renderInlineText(text: string, forceRtlContext = false): React.ReactNode {
   const parts = text.split(/(\*\*.*?\*\*|`.*?`|\$\$.*?\$\$|\$.*?\$)/gi);
+  const inRtlContext = forceRtlContext || hasRtlScript(text);
 
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-100">{part.slice(2, -2)}</strong>;
+      return (
+        <strong key={idx} className="font-semibold text-slate-900 dark:text-slate-100">
+          {renderPlainTextWithLtrIslands(part.slice(2, -2), inRtlContext)}
+        </strong>
+      );
     }
     if (part.startsWith('`') && part.endsWith('`')) {
       return (
-        <code key={idx} className="px-1.5 py-0.5 mx-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-cobalt-600 dark:text-cobalt-400 font-mono text-[12px] font-medium border border-slate-200 dark:border-slate-700">
+        <code
+          key={idx}
+          dir="ltr"
+          className="px-1.5 py-0.5 mx-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-cobalt-600 dark:text-cobalt-400 font-mono text-[12px] font-medium border border-slate-200 dark:border-slate-700 [unicode-bidi:isolate]"
+        >
           {part.slice(1, -1)}
         </code>
       );
     }
-    return part;
+    const rendered = renderPlainTextWithLtrIslands(part, inRtlContext);
+    return typeof rendered === 'string' ? rendered : <React.Fragment key={idx}>{rendered}</React.Fragment>;
   });
 }
