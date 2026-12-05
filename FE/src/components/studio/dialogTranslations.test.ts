@@ -112,6 +112,7 @@ describe('Dialog language dictionaries', () => {
 
   it.each([
     ['zh-TW', 'zh-HK', '您好'],
+    ['es-ES', 'es', 'Hola'],
     ['th-TH', 'th', 'สวัสดี'],
     ['ko-KR', 'ko', '안녕하세요'],
   ] as const)('falls back from %s to legacy %s and prefers canonical when present', (canonical, legacy, text) => {
@@ -125,6 +126,7 @@ describe('Dialog language dictionaries', () => {
   it.each([
     ['zh-TW', 'zh-HK'],
     ['fr-FR', 'fr'],
+    ['es-ES', 'es'],
     ['ru-RU', 'ru'],
     ['th-TH', 'th'],
     ['ko-KR', 'ko'],
@@ -136,6 +138,7 @@ describe('Dialog language dictionaries', () => {
         en: { responseText: 'Hello' },
         'zh-HK': { responseText: 'zh-HK-legacy' },
         fr: { responseText: 'fr-legacy' },
+        es: { responseText: 'es-legacy' },
         ru: { responseText: 'ru-legacy' },
         th: { responseText: 'th-legacy' },
         ko: { responseText: 'ko-legacy' },
@@ -146,7 +149,7 @@ describe('Dialog language dictionaries', () => {
     const edit = patchDialogReply(original, canonical, { responseText: 'canonical-after' });
     expect(edit.translations?.[legacy]).toBeUndefined();
     expect(edit.translations?.[canonical]).toEqual({ responseText: 'canonical-after', missingEntityPrompt: 'prompt' });
-    for (const otherLegacy of ['zh-HK', 'fr', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
+    for (const otherLegacy of ['zh-HK', 'fr', 'es', 'ru', 'th', 'ko', 'ja'].filter(key => key !== legacy)) {
       expect(edit.translations?.[otherLegacy]).toEqual({ responseText: `${otherLegacy}-legacy` });
     }
   });
@@ -171,6 +174,27 @@ describe('Dialog language dictionaries', () => {
       'zh-CN': { responseText: '你好' },
       'zh-TW': { responseText: '歡迎來到 {{location}}', missingEntityPrompt: '請問裝置型號？' },
       ja: { responseText: 'こんにちは' },
+    });
+  });
+
+  it('migrates es to es-ES on edit without dropping other locales', () => {
+    const original = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        es: { responseText: 'Hola {{location}}', missingEntityPrompt: '¿Qué dispositivo usas?' },
+        'fr-FR': { responseText: 'Bonjour' },
+      },
+    };
+    expect(dialogReply(original, 'es-ES')).toEqual({
+      responseText: 'Hola {{location}}',
+      missingEntityPrompt: '¿Qué dispositivo usas?',
+    });
+    const edit = patchDialogReply(original, 'es-ES', { responseText: 'Bienvenido a {{location}}' });
+    expect(edit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'es-ES': { responseText: 'Bienvenido a {{location}}', missingEntityPrompt: '¿Qué dispositivo usas?' },
+      'fr-FR': { responseText: 'Bonjour' },
     });
   });
 });

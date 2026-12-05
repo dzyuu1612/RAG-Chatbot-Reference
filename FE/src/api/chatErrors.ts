@@ -68,6 +68,22 @@ export function chatErrorToMessage(error: unknown): ChatMessage {
       ? 'Сеанс истёк. Войдите снова, чтобы продолжить.'
       : 'Не удалось открыть чат. Откройте другой чат или обратитесь в службу поддержки.',
     service: 'Сервис временно недоступен. Попробуйте позже или обратитесь в службу поддержки.',
+  } : details?.contentLanguage === 'es-ES' ? {
+    language: 'No fue posible responder en español en este momento. Inténtalo de nuevo o contacta con soporte.',
+    quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
+      ? 'Tu mensaje es demasiado largo. Acórtalo o inicia una nueva conversación.'
+      : code === 'SESSION_TURN_LIMIT'
+      ? 'Esta conversación alcanzó el límite de mensajes. Inicia una nueva conversación para continuar.'
+      : code === 'AI_TOKEN_QUOTA_EXHAUSTED'
+      ? 'Se agotó la cuota de uso de IA. Espera a que se restablezca e inténtalo de nuevo.'
+      : seconds
+      ? `Se alcanzó el límite de envíos. Inténtalo de nuevo en ${seconds} segundo${seconds > 1 ? 's' : ''}.`
+      : 'Se alcanzó el límite de envíos. Espera un momento e inténtalo de nuevo.',
+    network: 'No se pudo conectar con el servicio. Revisa tu conexión a internet e inténtalo de nuevo.',
+    access: status === 401
+      ? 'Tu sesión ha expirado. Vuelve a iniciar sesión para continuar.'
+      : 'No se puede acceder a esta conversación. Abre otra conversación o contacta con soporte.',
+    service: 'El servicio no está disponible temporalmente. Inténtalo de nuevo más tarde o contacta con soporte.',
   } : details?.contentLanguage === 'fr-FR' ? {
     language: 'Impossible de répondre en français pour le moment. Veuillez réessayer ou contacter le support.',
     quota: code === 'AI_REQUEST_TOO_LARGE' || status === 413
