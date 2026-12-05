@@ -8,19 +8,22 @@ khi nó tốn connection, Redis hoặc quota AI.
 
 1. Sao chép `.env.production.example` thành `.env` **trên máy deploy**. File
    `.env` đã bị Git bỏ qua; không commit hay gửi vào chat/ticket.
-2. Thay mọi placeholder bằng secret mới. `APP_JWT_SECRET` phải là Base64 của ít
-   nhất 32 byte; `APP_WORKER_API_KEY` và `APP_WIDGET_CLIENT_KEY_SALT` phải là
-   chuỗi ngẫu nhiên từ 32 ký tự trở lên.
-3. Điền origin chính xác, không có dấu `/` cuối:
+2. Thay mọi placeholder bằng secret mới:
+   - `APP_JWT_SECRET`: Base64 của ít nhất 32 byte ngẫu nhiên (HS256 signing key).
+   - `APP_DATA_ENCRYPTION_KEYS`: chuỗi khóa mã hóa at-rest có phiên bản (`v1:<32+ ký tự Base64 hoặc ngẫu nhiên>`) dùng để mã hóa credential HubCore và published bot API key trong MySQL. **Tuyệt đối không dùng lại `APP_JWT_SECRET`**. Phải sao lưu ngay toàn bộ chuỗi `APP_DATA_ENCRYPTION_KEYS` vào KMS hoặc kho `age` off-host trước khi mở traffic; khi xoay vòng khóa chỉ được nối thêm phiên bản mới lên đầu (`v2:<khóa-mới>,v1:<khóa-cũ>` qua `ops/rotate-secrets.ps1`), không bao giờ xóa `v1:` khi DB còn bản ghi `enc:v1:...`.
+   - `APP_CUSTOMER_VIEWER_TOKEN_SECRET`: chuỗi ngẫu nhiên từ 32 ký tự trở lên dùng riêng để ký HMAC cho `vtok1.*` customer embed viewer token ngắn hạn (bắt buộc khác `APP_JWT_SECRET` và `APP_DATA_ENCRYPTION_KEYS`).
+   - `APP_WORKER_API_KEY` và `APP_WIDGET_CLIENT_KEY_SALT`: chuỗi ngẫu nhiên từ 32 ký tự trở lên.
+3. Điền origin chính xác, không có dấu `/` cuối, và giữ nguyên các cờ fail-closed production:
 
    ```dotenv
-   APP_CORS_ALLOWED_ORIGINS=https://app.example.com
-   APP_WIDGET_ALLOWED_ORIGINS=https://www.example.com,https://shop.example.com
+   APP_CORS_ALLOWED_ORIGINS=https://ai.company.com
+   APP_WIDGET_ALLOWED_ORIGINS=https://www.company.com,https://shop.company.com
+   APP_WIDGET_REQUIRE_ORIGIN=true
+   APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED=true
+   APP_CUSTOMERS_REQUIRE_EMBED_ALLOWED_ORIGINS=true
    ```
 
-   Origin thứ nhất dành cho ứng dụng đăng nhập/quản trị. Origin thứ hai là các
-   website được phép nhúng widget. CORS là lớp bảo vệ trình duyệt, không thay
-   thế rate limit hay WAF.
+   Origin thứ nhất dành cho ứng dụng đăng nhập/quản trị. Origin thứ hai là fallback toàn cục cho các website nhúng widget (từng bot trong Studio có thể cấu hình `allowedOrigins` riêng hẹp hơn). Ở `SPRING_PROFILES_ACTIVE=prod`, backend bắt buộc `APP_WIDGET_REQUIRE_ORIGIN=true` và `APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED=true`. CORS là lớp bảo vệ trình duyệt, không thay thế rate limit hay WAF.
 4. Trong lần deploy đầu tiên, đặt email và mật khẩu bootstrap admin. Khi admin
    đã tồn tại, đặt **cả hai** `APP_BOOTSTRAP_ADMIN_EMAIL` và
    `APP_BOOTSTRAP_ADMIN_PASSWORD` thành chuỗi rỗng để không còn bootstrap.
@@ -50,35 +53,80 @@ reset nếu không còn consumer khác. Không tái sử dụng route self-servi
 Không dùng lại key đã từng lộ trong Git. Việc revoke/rotate tại OpenAI hoặc
 provider phải được thực hiện trong dashboard của provider trước khi deploy.
 
-## 2. Reverse proxy, IP thật và TLS
+## 2. Reverse proxy, IP thật, triển khai trên Server dùng chung và TLS
 
-`compose.production.yaml` bỏ public port của Java API, MySQL và RAG. Chỉ
-frontend Nginx bind `127.0.0.1:80:80` mặc định. Đặt CDN/WAF và TLS reverse
-proxy trước cổng này. Với reverse proxy trên máy khác, đặt
-`BLUEAI_ORIGIN_BIND_ADDRESS` thành IP riêng của host và dùng firewall chỉ cho
-proxy tin cậy truy cập. Không expose `auth-api` trực tiếp ra Internet, vì khi đó người ngoài có
-thể bỏ qua Nginx/WAF và giả `X-Forwarded-For`.
+### 2.1 Kiến trúc mạng cô lập 2 chặng (`public_ingress` + `edge_proxy`)
 
-Nginx trong FE thay thế, không nối thêm, header `X-Forwarded-For`. Backend chỉ
-đọc header đó khi đồng thời có:
+`compose.production.yaml` bỏ toàn bộ public port của Java API, MySQL, Redis và RAG. Container `frontend` bind cổng host theo biến:
 
-```dotenv
-APP_WIDGET_TRUST_FORWARDED_HEADERS=true
-APP_WIDGET_TRUSTED_PROXY_CIDRS=<CIDR của frontend Nginx nhìn từ auth-api>
+```yaml
+"${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_BIND_PORT:-80}:80"
 ```
 
-Tìm network/CIDR thực trên host trước khi điền:
+- Mặc định khi không đặt biến là `127.0.0.1:80:80` (giữ tương thích CI).
+- **Trên server dùng chung của công ty** (nơi đã có sẵn **Host Nginx** hoặc ứng dụng khác lắng nghe `:80`/`:443`), đặt `FRONTEND_BIND_ADDRESS=127.0.0.1` và `FRONTEND_BIND_PORT=8088` trong `BE/.env` (đã đặt sẵn trong `.env.production.example`), sau đó cấu hình subdomain vhost trên Host Nginx chuyển tiếp vào `http://127.0.0.1:8088`.
+- Không expose `auth-api` trực tiếp ra Internet để ngăn người ngoài bỏ qua Nginx/WAF hoặc giả mạo `X-Forwarded-For`.
 
-```powershell
-docker network ls
-docker network inspect <network-name>
+Luồng xác thực IP thật 2 chặng hoàn toàn tất định qua `docker compose down && up`:
+
+```text
+Visitor -> (Cloudflare CDN) -> Host Nginx (:443)
+  -> 127.0.0.1:8088 -> mạng public_ingress [gateway 172.30.249.1/32]
+  -> container frontend [IP tĩnh 172.30.250.2/32 trên mạng nội bộ edge_proxy, tách khỏi default]
+  -> container auth-api:8080 [trên default + edge_proxy + monitoring]
 ```
 
-Chỉ nhập CIDR của proxy có thể thực sự kết nối tới `auth-api`; không dùng
-`0.0.0.0/0`, CIDR mạng client, hay wildcard. Nếu CDN như Cloudflare đứng trước
-Nginx, cấu hình `real_ip` ở lớp edge với dải IP chính thức của CDN trước khi
-Nginx ghi header. Không tin `CF-Connecting-IP` hoặc `X-Forwarded-For` từ bất
-kỳ client nào nếu edge chưa xác thực nguồn gửi.
+1. **Chặng 1 (`Cloudflare / Host Nginx -> frontend`):**
+   - Container `frontend` nhận kết nối từ Host Nginx qua bridge gateway của `public_ingress` (`PUBLIC_INGRESS_GATEWAY=172.30.249.1`, **không phải** `127.0.0.1`).
+   - Đặt `NGINX_REQUIRE_TRUSTED_PROXY_CIDRS=true` (chặn khởi động fail-closed nếu quên khai báo CIDR) và `NGINX_TRUSTED_PROXY_CIDRS=172.30.249.1/32`.
+   - **Hỗ trợ Cloudflare không cần quyền Admin Dashboard:** Khi domain đi qua Cloudflare CDN rồi vào Host Nginx nhưng đội vận hành không có quyền sửa Cloudflare Transform Rules, đặt `NGINX_TRUST_CLOUDFLARE_IPS=true`. Script `15-configure-real-ip.sh` sẽ tự nạp 15 dải IPv4 và 7 dải IPv6 chính thức của Cloudflare cùng với `172.30.249.1/32`; `real_ip_recursive on;` tự bóc lần lượt `Host Nginx -> Cloudflare -> IP thật của khách` trước khi ghi đè `X-Forwarded-For $remote_addr;` sang Java. Nếu domain không đi qua Cloudflare, đặt `NGINX_TRUST_CLOUDFLARE_IPS=false`.
+2. **Chặng 2 (`frontend -> auth-api`):**
+   - `frontend` bị gỡ hoàn toàn khỏi mạng `default` và gắn IP tĩnh `EDGE_PROXY_FRONTEND_IP=172.30.250.2` trên mạng nội bộ `edge_proxy` (`internal: true`). Các container anh em trên `default` (`rag-ai`, `alertmanager`) không thể chạm tới giao diện `edge_proxy` để giả mạo `X-Forwarded-For`, đồng thời loại bỏ lỗi Docker DNS `127.0.0.11` round-robin nhiều mạng.
+   - `auth-api` mặc định tin duy nhất `APP_WIDGET_TRUSTED_PROXY_CIDRS=172.30.250.2/32` và hỗ trợ thêm khóa xác thực L7 tùy chọn `APP_WIDGET_TRUSTED_PROXY_SECRET` (`32+` ký tự, tự động gắn qua `16-configure-edge-proxy-secret.sh` vào header `X-Edge-Proxy-Secret` và được Alloy che khỏi log).
+   - Nếu dải `172.30.249.0/29` hoặc `172.30.250.0/29` trùng với VPN/mạng nội bộ trên máy chủ, chỉ cần đổi `PUBLIC_INGRESS_SUBNET`, `PUBLIC_INGRESS_GATEWAY`, `EDGE_PROXY_SUBNET`, `EDGE_PROXY_FRONTEND_IP` tương ứng trong `BE/.env`.
+3. **Kết nối ra ngoài từ `auth-api` (BlueSim HubCore & Gemini API):**
+   - `auth-api` vẫn giữ mạng `default` để gọi HTTPS ra ngoài tới Gemini API và đối tác HubCore như **BlueSim** (`https://api.sandbox.bluesim.com.vn/api/open/v1/esim/packages` hoặc môi trường production tương ứng).
+   - **Lưu ý allowlist IP đối tác BlueSim:** Mọi request từ `auth-api` đi ra Internet đều mang **IPv4 public/NAT egress của máy chủ công ty**. Nếu phía BlueSim bật giới hạn IP nguồn cho `apiKey` (`sk_...`), hãy cung cấp địa chỉ IPv4 public (và IPv6 nếu máy chủ bật IPv6 egress) của server dùng chung này cho đội BlueSim đưa vào allowlist trước khi bật bot sản phẩm.
+
+### 2.2 Mẫu cấu hình Host Nginx cho Server dùng chung (`ai.company.com -> 127.0.0.1:8088`)
+
+Sao chép file cấu hình dưới đây vào `/etc/nginx/conf.d/blueai.conf` (hoặc `/etc/nginx/sites-available/blueai.conf`) trên **Host Nginx** của server công ty, kiểm tra bằng `sudo nginx -t && sudo systemctl reload nginx` (tuyệt đối không dừng hay chạm vào các vhost/container đang chạy sẵn trên server như `n8n`):
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ai.company.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name ai.company.com;
+
+    ssl_certificate     /etc/letsencrypt/live/ai.company.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/ai.company.com/privkey.pem;
+
+    # Khớp giới hạn upload tài liệu 20 MB + multipart overhead của container BlueAI
+    client_max_body_size 21m;
+    proxy_read_timeout   150s;
+    proxy_send_timeout   150s;
+
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        # Nối thêm IP nguồn (ví dụ Cloudflare edge IP) vào chuỗi X-Forwarded-For;
+        # container frontend phía sau dùng real_ip_recursive để xác thực cả 2 chặng
+        # (172.30.249.1/32 + dải Cloudflare chính thức) và bóc ra đúng IP khách thật.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+    }
+}
+```
 
 Java chỉ gửi khóa worker trên yêu cầu completion nếu đích có cùng origin
 với `APP_RAG_WORKER_ORIGIN` (mặc định trong Compose là `http://rag-ai:8000`).
@@ -113,11 +161,13 @@ file vượt giới hạn qua domain thật trước khi mở traffic.
 `SPRING_PROFILES_ACTIVE=prod` kích hoạt production gate của backend. Backend
 từ chối khởi động nếu còn một trong các lỗi sau:
 
-- Redis widget tắt, salt/key/JWT vẫn là default local hoặc quá ngắn.
+- Redis widget tắt, salt/key/JWT vẫn là default local, placeholder `replace-with-*` hoặc quá ngắn.
+- Thiếu hoặc trùng `APP_DATA_ENCRYPTION_KEYS` / `APP_CUSTOMER_VIEWER_TOKEN_SECRET` với `APP_JWT_SECRET` hoặc default dev/QA.
+- `APP_WIDGET_REQUIRE_ORIGIN` hoặc `APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED` bị tắt trong `prod`/`production`.
 - CORS app/widget rỗng, wildcard, localhost hoặc không phải HTTPS.
 - Public registration hoặc shared demo knowledge bị bật.
 - Bootstrap admin chỉ có email/mật khẩu một phía, hoặc còn credential default.
-- Tin header proxy nhưng chưa khai báo CIDR tin cậy.
+- Tin header proxy nhưng chưa khai báo CIDR tin cậy (hoặc `APP_WIDGET_TRUSTED_PROXY_SECRET` ngắn hơn 32 ký tự).
 - Rate-limit hoặc TTL widget không hợp lệ.
 
 Thông báo lỗi chỉ nêu tên biến cần sửa, không in secret.
@@ -182,7 +232,8 @@ blueai.widget.protection.events{event=<event>,scope=<scope>}
 Tag chỉ là enum cố định; không có IP, session ID, request ID, token hay nội
 dung chat. Các event gồm `rate_limited`, `redis_fallback`,
 `idempotency_replay`, `idempotency_conflict`, `duplicate_replay`,
-`duplicate_blocked`, `session_turn_limit`, `request_in_progress`.
+`duplicate_blocked`, `session_turn_limit`, `request_in_progress`,
+`untrusted_forwarded_for` (`scope="proxy_trust"`).
 
 Actuator expose `health`, `info`, `metrics` và Prometheus exposition. `health`
 chỉ được probe nội bộ cho orchestration; public FE/WAF trả 404. Auth agent chỉ permit riêng
@@ -198,6 +249,7 @@ xác thực, ví dụ endpoint:
 Tạo alert tối thiểu:
 
 - `redis_fallback > 0`: shared protection đã mất; kiểm tra Redis ngay.
+- `untrusted_forwarded_for > 0` (`BlueAiUntrustedProxyHeaderIgnored`): `auth-api` nhận `X-Forwarded-For` từ nguồn ngoài `APP_WIDGET_TRUSTED_PROXY_CIDRS` hoặc sai `X-Edge-Proxy-Secret`; kiểm tra ngay cấu hình mạng `edge_proxy` và CIDR tin cậy.
 - `rate_limited` hoặc `duplicate_blocked` tăng đột biến: kiểm tra bot/WAF,
   không vội siết quota nếu đó là campaign hợp lệ.
 - Login `401`/`429` tăng: kiểm tra credential stuffing và WAF rule; phân biệt
@@ -378,7 +430,12 @@ Runtime hiện tại có một `APP_JWT_SECRET` HS256 active, chưa có dual-key
 verifier: rotation làm access token đang hoạt động invalid ngay lập tức. Chọn
 maintenance window và thông báo đăng nhập lại. `APP_WORKER_API_KEY` cũng là một
 shared key duy nhất giữa auth-api/rag-ai, chưa có dual-key env: dừng hai writer,
-đổi key trong cùng bundle rồi start đồng thời. Revoke provider key cũ sau khi
+đổi key trong cùng bundle rồi start đồng thời. `APP_CUSTOMER_VIEWER_TOKEN_SECRET`
+được xoay vòng độc lập và làm các `vtok1.*` viewer token ngắn hạn đang mở hết hiệu
+lực ngay. Với `APP_DATA_ENCRYPTION_KEYS`, `rotate-secrets.ps1` **không bao giờ ghi
+đè xóa phiên bản cũ**: script tự tăng lên `v<N+1>:<khóa-mới>,v<N>:<khóa-cũ>` để dữ
+liệu mới mã hóa bằng `v<N+1>` trong khi các bản ghi `enc:v1:...` trong MySQL vẫn
+giải mã bình thường; sao lưu ngay bundle mới vào KMS/`age`. Revoke provider key cũ sau khi
 staging smoke test key mới pass. Giữ sealed bundle cũ cho rollback window và
 không đưa vào Git/log. Script từ chối overwrite `.env.next` nếu thiếu `-Force`.
 

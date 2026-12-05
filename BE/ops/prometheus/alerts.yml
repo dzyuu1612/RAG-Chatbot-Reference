@@ -116,3 +116,12 @@ groups:
         annotations:
           summary: BlueAI HikariCP connection pool exhaustion detected
           description: One or more threads ({{ $value }}) have been waiting for a MySQL JDBC connection from HikariCP for 2 minutes; inspect slow queries or connection leaks.
+
+      - alert: BlueAiUntrustedProxyHeaderIgnored
+        expr: increase(blueai_widget_protection_events_total{job="auth-api",event="untrusted_forwarded_for"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: BlueAI auth-api ignored X-Forwarded-For from an untrusted source
+          description: One or more requests arrived at auth-api with X-Forwarded-For from a source outside APP_WIDGET_TRUSTED_PROXY_CIDRS or with a mismatched X-Edge-Proxy-Secret; verify edge_proxy isolation and trusted proxy configuration.

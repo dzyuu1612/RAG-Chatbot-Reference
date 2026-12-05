@@ -48,11 +48,11 @@ loki.process "redacted" {
   // Redact entire quoted JSON credentials, including spaces and escaped
   // quotes. The fallback below handles unquoted key=value diagnostics.
   stage.replace {
-    expression = "(?i)(?:x-customer-api-key|x-embed-viewer-token|x-widget-token|x-worker-api-key|password|api[_-]?key|access[_-]?token|refresh[_-]?token|worker[_-]?key)\"?\\s*[:=]\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
+    expression = "(?i)(?:x-customer-api-key|x-edge-proxy-secret|x-embed-viewer-token|x-widget-token|x-worker-api-key|password|api[_-]?key|access[_-]?token|refresh[_-]?token|worker[_-]?key)\"?\\s*[:=]\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
     replace = "[REDACTED]"
   }
   stage.replace {
-    expression = "(?i)(?:x-customer-api-key|x-embed-viewer-token|x-widget-token|x-worker-api-key|password|api[_-]?key|access[_-]?token|refresh[_-]?token|worker[_-]?key)\\\"?\\s*[:=]\\s*\\\"?([^\\\"\\s,};&]+)"
+    expression = "(?i)(?:x-customer-api-key|x-edge-proxy-secret|x-embed-viewer-token|x-widget-token|x-worker-api-key|password|api[_-]?key|access[_-]?token|refresh[_-]?token|worker[_-]?key)\\\"?\\s*[:=]\\s*\\\"?([^\\\"\\s,};&]+)"
     replace = "[REDACTED]"
   }
   stage.json {

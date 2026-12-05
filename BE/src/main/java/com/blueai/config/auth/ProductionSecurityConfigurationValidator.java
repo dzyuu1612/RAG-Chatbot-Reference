@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,6 +30,9 @@ import java.util.Set;
 @Profile("!local & !dev & !test")
 public class ProductionSecurityConfigurationValidator implements SmartInitializingSingleton {
 
+    public static final String QA_DEFAULT_VIEWER_TOKEN_SECRET =
+            "qa-sandbox-blueai-viewer-token-secret-32-chars-min";
+
     private static final String DEVELOPMENT_JWT_SECRET =
             "ZGV2LW9ubHktYmx1ZWFpLWp3dC1zZWNyZXQtbXVzdC1iZS1yZXBsYWNlZCE=";
     private static final String DEVELOPMENT_WIDGET_SALT =
@@ -36,8 +40,10 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     private static final String DEVELOPMENT_WORKER_API_KEY =
             "local-worker-api-key-change-before-production";
     private static final String DEVELOPMENT_BOOTSTRAP_PASSWORD = "BlueAiAdmin123!";
+    private static final String PLACEHOLDER_PREFIX = "replace-with-";
     private static final Set<String> DEVELOPMENT_DATABASE_PASSWORDS = Set.of(
             "replace-with-db-password",
+            "replace-with-strong-database-password",
             "blueai-local",
             "blueai-root-local"
     );
@@ -70,13 +76,15 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (!widgetProperties.isRedisEnabled()) {
             issues.add("APP_WIDGET_REDIS_ENABLED must be true");
         }
-        if (isDevelopmentOrTooShort(widgetProperties.getClientKeySalt(), DEVELOPMENT_WIDGET_SALT)) {
+        if (isDevelopmentOrTooShort(widgetProperties.getClientKeySalt(), DEVELOPMENT_WIDGET_SALT)
+                || hasPlaceholderPrefix(widgetProperties.getClientKeySalt())) {
             issues.add("APP_WIDGET_CLIENT_KEY_SALT must be a new random value of at least 32 characters");
         }
         if (!isValidProductionJwtSecret(jwtProperties.getSecret())) {
             issues.add("APP_JWT_SECRET must not use the development default");
         }
-        if (isDevelopmentOrTooShort(environment.getProperty("app.worker.api-key"), DEVELOPMENT_WORKER_API_KEY)) {
+        if (isDevelopmentOrTooShort(environment.getProperty("app.worker.api-key"), DEVELOPMENT_WORKER_API_KEY)
+                || hasPlaceholderPrefix(environment.getProperty("app.worker.api-key"))) {
             issues.add("APP_WORKER_API_KEY must be a new random value of at least 32 characters");
         }
         if (isDevelopmentDatabasePassword(environment.getProperty("spring.datasource.password"))) {
@@ -86,14 +94,32 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
             issues.add("APP_AI_QUOTA_ENABLED must be true");
         }
 
-        boolean isQaProfile = environment.acceptsProfiles(Profiles.of("qa"))
-                && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean isProdProfile = environment.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean isQaProfile = environment.acceptsProfiles(Profiles.of("qa")) && !isProdProfile;
+        String rawDataEncryptionKeys = environment.getProperty("app.data-encryption-keys");
         if (!isValidDataEncryptionKeys(
-                environment.getProperty("app.data-encryption-keys"),
+                rawDataEncryptionKeys,
                 jwtProperties.getSecret(),
                 isQaProfile
         )) {
             issues.add("APP_DATA_ENCRYPTION_KEYS must specify versioned 32+ character keys distinct from APP_JWT_SECRET and development defaults");
+        }
+        if (!isValidViewerTokenSecret(
+                environment.getProperty("app.customer.viewer-token-secret"),
+                jwtProperties.getSecret(),
+                rawDataEncryptionKeys,
+                environment.getProperty("app.worker.api-key"),
+                isQaProfile
+        )) {
+            issues.add("APP_CUSTOMER_VIEWER_TOKEN_SECRET must be a dedicated 32+ character secret distinct from APP_JWT_SECRET and APP_DATA_ENCRYPTION_KEYS");
+        }
+        if (isProdProfile) {
+            if (!environment.getProperty("app.widget.protection.require-origin", Boolean.class, false)) {
+                issues.add("APP_WIDGET_REQUIRE_ORIGIN must be true in production");
+            }
+            if (!environment.getProperty("app.customers.require-consent-on-embed", Boolean.class, false)) {
+                issues.add("APP_CUSTOMERS_REQUIRE_CONSENT_ON_EMBED must be true in production");
+            }
         }
         if (isQaProfile) {
             if (!hasOnlyQaExplicitOrigins(corsProperties.getAllowedOrigins())) {
@@ -135,7 +161,7 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (isBlank(email) != isBlank(password)) {
             issues.add("APP_BOOTSTRAP_ADMIN_EMAIL and APP_BOOTSTRAP_ADMIN_PASSWORD must both be set or both be blank");
         }
-        if (DEVELOPMENT_BOOTSTRAP_PASSWORD.equals(password)) {
+        if (DEVELOPMENT_BOOTSTRAP_PASSWORD.equals(password) || hasPlaceholderPrefix(password)) {
             issues.add("APP_BOOTSTRAP_ADMIN_PASSWORD must not use the development default");
         }
         if (!isBlank(email) && "admin@blueai.local".equalsIgnoreCase(email.trim())) {
@@ -144,6 +170,10 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     }
 
     private void validateForwardedHeaders(List<String> issues) {
+        String proxySecret = environment.getProperty("app.widget.protection.trusted-proxy-secret");
+        if (!isBlank(proxySecret) && !isValidTrustedProxySecret(proxySecret, jwtProperties.getSecret())) {
+            issues.add("APP_WIDGET_TRUSTED_PROXY_SECRET must be at least 32 characters and distinct from APP_JWT_SECRET when set");
+        }
         if (!widgetProperties.isTrustForwardedHeaders()) {
             return;
         }
@@ -155,6 +185,20 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (trustedProxyCidrs.stream().anyMatch(cidr -> !isSafeCidr(cidr))) {
             issues.add("APP_WIDGET_TRUSTED_PROXY_CIDRS must contain valid, non-wildcard IP CIDRs");
         }
+    }
+
+    private boolean isValidTrustedProxySecret(String rawProxySecret, String jwtSecret) {
+        String trimmed = rawProxySecret.trim();
+        if (trimmed.length() < 32 || hasPlaceholderPrefix(trimmed)) {
+            return false;
+        }
+        if (DEVELOPMENT_JWT_SECRET.equals(trimmed)
+                || DEVELOPMENT_WIDGET_SALT.equals(trimmed)
+                || DEVELOPMENT_WORKER_API_KEY.equals(trimmed)
+                || DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY.equals(trimmed)) {
+            return false;
+        }
+        return !secretsMatchRawOrBase64(trimmed, jwtSecret);
     }
 
     private void validateWidgetLimits(List<String> issues) {
@@ -214,13 +258,12 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (parsed.isEmpty()) {
             return false;
         }
-        String normalizedJwt = jwtSecret == null ? "" : jwtSecret.trim();
-        byte[] decodedJwt = tryDecodeBase64(normalizedJwt);
         for (String keySecret : parsed.values()) {
             if (keySecret == null || keySecret.length() < DataEncryptionKeyRing.MIN_KEY_SECRET_LENGTH) {
                 return false;
             }
-            if (DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY.equals(keySecret)
+            if (hasPlaceholderPrefix(keySecret)
+                    || DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY.equals(keySecret)
                     || DEVELOPMENT_JWT_SECRET.equals(keySecret)
                     || DEVELOPMENT_WIDGET_SALT.equals(keySecret)
                     || DEVELOPMENT_WORKER_API_KEY.equals(keySecret)) {
@@ -229,17 +272,78 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
             if (!isQaProfile && DataEncryptionKeyRing.QA_DEFAULT_KEY.equals(keySecret)) {
                 return false;
             }
-            if (!normalizedJwt.isEmpty() && MessageDigest.isEqual(
-                    keySecret.getBytes(StandardCharsets.UTF_8),
-                    normalizedJwt.getBytes(StandardCharsets.UTF_8))) {
-                return false;
-            }
-            byte[] decodedKey = tryDecodeBase64(keySecret);
-            if (decodedJwt != null && decodedKey != null && MessageDigest.isEqual(decodedKey, decodedJwt)) {
+            if (secretsMatchRawOrBase64(keySecret, jwtSecret)) {
                 return false;
             }
         }
         return true;
+    }
+
+    private boolean isValidViewerTokenSecret(
+            String rawViewerSecret,
+            String jwtSecret,
+            String rawDataEncryptionKeys,
+            String workerApiKey,
+            boolean isQaProfile
+    ) {
+        if (isBlank(rawViewerSecret)) {
+            return isQaProfile;
+        }
+        String trimmed = rawViewerSecret.trim();
+        if (trimmed.length() < 32 || hasPlaceholderPrefix(trimmed)) {
+            return false;
+        }
+        if (DEVELOPMENT_JWT_SECRET.equals(trimmed)
+                || DEVELOPMENT_WIDGET_SALT.equals(trimmed)
+                || DEVELOPMENT_WORKER_API_KEY.equals(trimmed)
+                || DataEncryptionKeyRing.DEVELOPMENT_DEFAULT_KEY.equals(trimmed)) {
+            return false;
+        }
+        if (!isQaProfile && (QA_DEFAULT_VIEWER_TOKEN_SECRET.equals(trimmed)
+                || DataEncryptionKeyRing.QA_DEFAULT_KEY.equals(trimmed))) {
+            return false;
+        }
+        if (secretsMatchRawOrBase64(trimmed, jwtSecret)) {
+            return false;
+        }
+        if (!isBlank(workerApiKey) && secretsMatchRawOrBase64(trimmed, workerApiKey)) {
+            return false;
+        }
+        if (!isBlank(rawDataEncryptionKeys)) {
+            try {
+                Map<String, String> parsed = DataEncryptionKeyRing.parseVersionedSecrets(rawDataEncryptionKeys);
+                for (String keySecret : parsed.values()) {
+                    if (secretsMatchRawOrBase64(trimmed, keySecret)) {
+                        return false;
+                    }
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Syntax issues in app.data-encryption-keys are reported separately.
+            }
+        }
+        return true;
+    }
+
+    private boolean secretsMatchRawOrBase64(String first, String second) {
+        if (isBlank(first) || isBlank(second)) {
+            return false;
+        }
+        String normalizedFirst = first.trim();
+        String normalizedSecond = second.trim();
+        byte[] firstUtf8 = normalizedFirst.getBytes(StandardCharsets.UTF_8);
+        byte[] secondUtf8 = normalizedSecond.getBytes(StandardCharsets.UTF_8);
+        if (MessageDigest.isEqual(firstUtf8, secondUtf8)) {
+            return true;
+        }
+        byte[] firstDecoded = tryDecodeBase64(normalizedFirst);
+        byte[] secondDecoded = tryDecodeBase64(normalizedSecond);
+        if (firstDecoded != null && secondDecoded != null && MessageDigest.isEqual(firstDecoded, secondDecoded)) {
+            return true;
+        }
+        if (firstDecoded != null && MessageDigest.isEqual(firstDecoded, secondUtf8)) {
+            return true;
+        }
+        return secondDecoded != null && MessageDigest.isEqual(firstUtf8, secondDecoded);
     }
 
     private byte[] tryDecodeBase64(String candidate) {
@@ -255,7 +359,7 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     }
 
     private boolean isValidProductionJwtSecret(String secret) {
-        if (isBlank(secret) || DEVELOPMENT_JWT_SECRET.equals(secret)) {
+        if (isBlank(secret) || DEVELOPMENT_JWT_SECRET.equals(secret) || hasPlaceholderPrefix(secret)) {
             return false;
         }
         try {
@@ -314,7 +418,11 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
     }
 
     private boolean isDevelopmentDatabasePassword(String value) {
-        return isBlank(value) || DEVELOPMENT_DATABASE_PASSWORDS.contains(value);
+        return isBlank(value) || DEVELOPMENT_DATABASE_PASSWORDS.contains(value) || hasPlaceholderPrefix(value);
+    }
+
+    private boolean hasPlaceholderPrefix(String value) {
+        return !isBlank(value) && value.trim().toLowerCase(Locale.ROOT).startsWith(PLACEHOLDER_PREFIX);
     }
 
     private boolean isPositive(Duration value) {
