@@ -32,12 +32,15 @@ export interface Citation {
   status: 'valid' | 'expiring_soon' | 'expired' | 'scope_mismatch';
 }
 
+export type MessageFeedbackRating = 'up' | 'down';
+
 export interface ChatMessage {
   id: string;
   sender: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
   confidence?: ConfidenceLevel;
+  feedback?: MessageFeedbackRating | null;
   error?: ChatError;
   citations?: Citation[];
   contextSources?: ConversationContextReference[];

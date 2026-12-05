@@ -11,6 +11,7 @@ import type {
   GeminiUsageFilter,
   GeminiUsageRangeReport,
   LoginCredentials,
+  MessageFeedbackRating,
   QuotaOverview,
   RagAnswerResponse,
   SystemMetricsResponse,
@@ -27,6 +28,8 @@ import { createStudioApi } from './studioApi';
 import type {
   StudioApiKeySettings,
   StudioBotConfiguration,
+  StudioBotSessionDetail,
+  StudioBotSessionSummary,
   StudioBotSummary,
   StudioPreviewContext,
   StudioPreviewHistoryMessage,
@@ -110,6 +113,13 @@ export class BlueAiApi {
   askQuestion(conversationId: string, question: string): Promise<RagAnswerResponse> {
     return this.conversations.askQuestion(conversationId, question);
   }
+  submitMessageFeedback(
+    conversationId: string,
+    messageId: string,
+    rating: MessageFeedbackRating | null,
+  ): Promise<ConversationMessageResponse> {
+    return this.conversations.submitMessageFeedback(conversationId, messageId, rating);
+  }
 
   listDocuments(): Promise<DocumentResponse[]> { return this.documents.listDocuments(); }
   deleteDocument(documentId: string): Promise<void> { return this.documents.deleteDocument(documentId); }
@@ -145,6 +155,12 @@ export class BlueAiApi {
     return this.studio.saveStudioApiKeySettings(botId, requestsPerMinute);
   }
   activateStudioBot(botId: string): Promise<StudioBotConfiguration> { return this.studio.activateStudioBot(botId); }
+  listBotSessions(botId: string, limit?: number): Promise<StudioBotSessionSummary[]> {
+    return this.studio.listBotSessions(botId, limit);
+  }
+  getBotSessionDetail(botId: string, sessionId: string): Promise<StudioBotSessionDetail> {
+    return this.studio.getBotSessionDetail(botId, sessionId);
+  }
 
   listManagedUsers(): Promise<UserResponse[]> { return this.admin.listManagedUsers(); }
   createManagedUser(details: Parameters<AdminApi['createManagedUser']>[0]): Promise<UserResponse> {

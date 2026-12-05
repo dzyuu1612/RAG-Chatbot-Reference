@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   Bot, Braces, BrainCircuit, CheckCircle2, Code2, FlaskConical,
-  GitBranch, LoaderCircle, MessageSquareText, Plus, Rocket, Save, X,
+  GitBranch, History, LoaderCircle, MessageSquareText, Plus, Rocket, Save, X,
 } from 'lucide-react';
 import { blueAiApi, BlueAiApiError, type StudioBotConfiguration } from '../../api/blueAiApi';
 import { useAppStore } from '../../store/useAppStore';
@@ -17,9 +17,10 @@ import { IntentsEditor } from './IntentsEditor';
 import { EntitiesEditor } from './EntitiesEditor';
 import { DialogEditor } from './DialogEditor';
 import { IntegrationPanel } from './IntegrationPanel';
+import { StudioSessionLogsPanel } from './StudioSessionLogsPanel';
 import { errorMessage, inputClass, labelClass } from './StudioPrimitives';
 
-type StudioTab = 'blueai' | 'intents' | 'entities' | 'dialog' | 'integrate';
+type StudioTab = 'blueai' | 'intents' | 'entities' | 'dialog' | 'integrate' | 'logs';
 
 function copyConfiguration(configuration: StudioBotConfiguration): StudioBotConfiguration {
   return JSON.parse(JSON.stringify(configuration)) as StudioBotConfiguration;
@@ -319,6 +320,7 @@ export const ChatbotStudio: React.FC = () => {
     { id: 'entities', label: 'Dữ kiện (entity)', icon: Braces, count: configuration.entities.length },
     { id: 'dialog', label: 'Luồng hội thoại', icon: GitBranch, count: configuration.dialogNodes.length },
     { id: 'integrate', label: 'Tích hợp', icon: Code2 },
+    { id: 'logs', label: 'Nhật ký & CSKH', icon: History },
   ];
 
   return (
@@ -371,6 +373,7 @@ export const ChatbotStudio: React.FC = () => {
           {activeTab === 'entities' && <EntitiesEditor key={configuration.bot.id} entities={configuration.entities} onChange={entities => updateConfiguration(current => ({ ...current, entities }))} />}
           {activeTab === 'dialog' && <DialogEditor key={configuration.bot.id} nodes={configuration.dialogNodes} intents={configuration.intents} entities={configuration.entities} onChange={dialogNodes => updateConfiguration(current => ({ ...current, dialogNodes }))} onPreview={() => void openPreview()} />}
           {activeTab === 'integrate' && <IntegrationPanel configuration={configuration} />}
+          {activeTab === 'logs' && <StudioSessionLogsPanel key={configuration.bot.id} botId={configuration.bot.id} botName={configuration.bot.name} />}
         </fieldset>
       </div>
 
