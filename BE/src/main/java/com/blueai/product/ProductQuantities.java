@@ -16,7 +16,10 @@ final class ProductQuantities {
 
     static String normalize(String text) {
         // Preserve this grammatical distinction before accent folding; bare "tu ngay" is ambiguous too.
-        String source=text.replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
+        // Preserve Vietnamese dong suffix ("đ"/"₫") so "500đ" never folds to "500d" duration shorthand.
+        String source=text
+                .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
+                .replaceAll("(?iu)\\btừ\\s+ngày\\b"," từ_ngày ");
         String normalized=ProductCatalogService.normalize(source);
         normalized=ArabicSalesInput.durations(KhmerSalesInput.durations(LaoSalesInput.durations(HindiSalesInput.durations(
                 JapaneseSalesInput.quantities(KoreanNumbers.normalize(RussianSalesInput.durations(FrenchSalesInput.durations(SpanishSalesInput.durations(PortugueseSalesInput.durations(GermanSalesInput.durations(ItalianSalesInput.durations(ThaiSalesInput.durations(normalized)))))))))))));

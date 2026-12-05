@@ -200,13 +200,29 @@ final class ProductCountryMatcher {
         var codes = ISO_TWO_LETTER.matcher(base);
         Set<String> valid = Set.of(Locale.getISOCountries());
         List<int[]> gbCandidates = new ArrayList<>();
+        List<int[]> myCandidates = new ArrayList<>();
         List<CountryMatch> contextualIsoCandidates = new ArrayList<>();
         while (codes.find()) {
             String code = codes.group();
+            if ("MY".equals(code)) {
+                myCandidates.add(new int[]{codes.start(), codes.end()});
+                continue;
+            }
             if (EXCLUDED_ISO_WORDS.contains(code) || !valid.contains(code)) continue;
             if ("GB".equals(code)) gbCandidates.add(new int[]{codes.start(), codes.end()});
             else if (COMMON_ISO_COUNTRIES.contains(code)) matches.add(new CountryMatch(codes.start(), codes.end(), code));
             else contextualIsoCandidates.add(new CountryMatch(codes.start(), codes.end(), code));
+        }
+        for (int[] myIso : myCandidates) {
+            int start = myIso[0], end = myIso[1];
+            String beforeNorm = ProductCatalogService.normalize(base.substring(0, start));
+            String afterNorm = ProductCatalogService.normalize(base.substring(end));
+            boolean followedByEnglishNoun = afterNorm.matches("(?s)^\\s*(?:esim|sim|trip|plan|plans|order|phone|budget|data|flight|country|destination|travel|vacation|holiday|family|wife|husband|son|daughter|friend|friends)\\b.*");
+            boolean followedByDuration = afterNorm.matches("(?s)^\\s*\\d{1,4}\\s*(?:(?:ngay|days?|d)(?![a-z0-9\\-'])|tuan|thang|weeks?|months?|天|日|일(?!본)|날).*")
+                    && !afterNorm.matches("(?s)^\\s*\\d{1,4}\\s*(?:day|days)\\s+trip\\b.*");
+            if (!followedByEnglishNoun && (countrySlot || followedByDuration || hasIsoCountryContext(beforeNorm, start, end, matches))) {
+                matches.add(new CountryMatch(start, end, "MY"));
+            }
         }
         for (int[] gb : gbCandidates) {
             int start = gb[0], end = gb[1];

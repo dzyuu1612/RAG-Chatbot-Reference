@@ -57,6 +57,7 @@ public record ProductSalesRequirements(Boolean topUpRequired,
             else foldedDigits.append(ch);
         }
         String text=ProductQuantities.normalize(foldedDigits.toString())
+                .replaceAll("(?<![\\p{L}\\d])(?:(?:2|hai|cap|doi)\\s+vo\\s+chong|(?:2|hai)\\s+(?:anh\\s+em|chi\\s+em|me\\s+con|bo\\s+con|cha\\s+con))(?![\\p{L}\\d])", "2 people")
                 .replaceAll("(?<![\\p{L}\\d])(?:شخصان|شخصين|مسافران|مسافرين)(?![\\p{L}\\d])", "2 people")
                 .replaceAll("(?<![\\p{L}\\d])(?:شريحتان|شريحتين|خطان|خطين)(?![\\p{L}\\d])", "2 esims");
         Boolean topup=old.topUpRequired;Set<String> networks=new HashSet<>(old.networks);

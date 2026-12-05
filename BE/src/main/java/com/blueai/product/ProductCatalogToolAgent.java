@@ -107,7 +107,7 @@ public class ProductCatalogToolAgent {
             - Use "PRICE_SPREAD" for sort_order when the user asks to compare the cheapest and most expensive plans or compare options across the price range.
             - Use "SELECT_FOR_CHECKOUT" ONLY when the user explicitly chooses or confirms buying/ordering a specific plan (via SKU, 1-based option_index, or superlative preference).
             - Set "needs_kb_context" to true only if the question also asks policy, installation, compatibility, or support questions alongside catalog lookup.
-            - When the user refines duration, budget, data, or sort without changing destination, preserve the destination from Existing conversation state in countries/region/bundle_query; if the user switches destination or asks to browse all plans, update or clear them.
+            - When the user refines duration, budget, data, or sort without changing destination, preserve the destination (and budget unless explicitly removed or destination changed) from Existing conversation state in countries/region/bundle_query and max_budget_amount/max_budget_currency; if the user switches destination or asks to browse all plans, update or clear them.
             - When "countries" is non-empty, set "region" and "bundle_query" to null (use "region" only for broad regional queries without specific country codes).
             - Resolve city/landmark destinations (e.g. Tokyo->JP, Seoul->KR) to ISO 3166-1 alpha-2 codes.
             - When data is unlimited, set data_period="UNLIMITED" and data_gb=null.
@@ -257,7 +257,7 @@ public class ProductCatalogToolAgent {
             return Resolution.deterministic(statusGrounding(ProductAdvisor.Status.NO_MATCHES, originalState));
         }
         ProductConversationState nextState = buildContinuationState(
-                originalState, null, facts, null, null, null, null, null);
+                originalState, null, facts, null, null, null, null, null, plan.maxBudget());
         ProductAdvisor.Grounding grounding = factsGrounding(
                 ProductAdvisor.Status.MATCHES, facts, Set.of(), requestInfo(nextState), nextState);
         return new Resolution(Outcome.CATALOG_CONSULTATION, grounding, plan.needsKbContext(),
@@ -276,12 +276,12 @@ public class ProductCatalogToolAgent {
         if (facts.isEmpty()) {
             ProductConversationState nextState = buildContinuationState(
                     originalState, null, List.of(), plan.countries(), plan.minDays(),
-                    plan.region(), plan.bundleQuery(), plan.requirements());
+                    plan.region(), plan.bundleQuery(), plan.requirements(), plan.maxBudget());
             return Resolution.deterministic(statusGrounding(ProductAdvisor.Status.NO_MATCHES, nextState));
         }
         ProductConversationState nextState = buildContinuationState(
                 originalState, null, facts, plan.countries(), plan.minDays(),
-                plan.region(), plan.bundleQuery(), plan.requirements());
+                plan.region(), plan.bundleQuery(), plan.requirements(), plan.maxBudget());
         ProductAdvisor.Grounding grounding = factsGrounding(
                 ProductAdvisor.Status.MATCHES, facts, Set.of(), requestInfo(nextState), nextState);
         return new Resolution(Outcome.CATALOG_CONSULTATION, grounding, plan.needsKbContext(),
@@ -391,7 +391,7 @@ public class ProductCatalogToolAgent {
                                              ToolPlan plan) {
         ProductConversationState nextState = buildContinuationState(
                 originalState, null, refreshedFacts, plan.countries(), plan.minDays(),
-                plan.region(), plan.bundleQuery(), plan.requirements());
+                plan.region(), plan.bundleQuery(), plan.requirements(), plan.maxBudget());
         ProductAdvisor.Grounding grounding = factsGrounding(
                 ProductAdvisor.Status.MATCHES, refreshedFacts, Set.of(ProductAdvisor.Detail.SELECTION),
                 requestInfo(nextState), nextState);
@@ -406,7 +406,7 @@ public class ProductCatalogToolAgent {
                 : List.of(winner);
         ProductConversationState nextState = buildContinuationState(
                 originalState, winner.sku(), stateFacts, plan.countries(), plan.minDays(),
-                plan.region(), plan.bundleQuery(), plan.requirements());
+                plan.region(), plan.bundleQuery(), plan.requirements(), plan.maxBudget());
         ProductAdvisor.Grounding grounding = factsGrounding(
                 ProductAdvisor.Status.MATCHES, List.of(winner),
                 Set.of(ProductAdvisor.Detail.ORDER_SELECTION), requestInfo(nextState), nextState);
@@ -571,7 +571,8 @@ public class ProductCatalogToolAgent {
                                                                    Integer planMinDays,
                                                                    String planRegion,
                                                                    String planBundleQuery,
-                                                                   ProductSalesRequirements planRequirements) {
+                                                                   ProductSalesRequirements planRequirements,
+                                                                   ProductCatalogService.Budget planMaxBudget) {
         Set<String> countries = sanitizeCountries(planCountries, original);
         List<Integer> durations = sanitizeDurations(planMinDays, original);
         List<String> displayedSkus = displayedFacts.stream()
@@ -600,10 +601,19 @@ public class ProductCatalogToolAgent {
                 : original.flow();
         String safeSelectedSku = selectedSku == null ? null : truncate(selectedSku, MAX_SKU_LEN);
 
-        // Preserve budgetAmount / budgetCurrency from originalState only (or null) so bean validation remains valid.
+        // Persist validated ToolPlan budget (or preserve originalState budget) so follow-up turns retain it.
         String budgetAmount = original == null ? null : original.budgetAmount();
         String budgetCurrency = original == null ? null : original.budgetCurrency();
         boolean budgetPending = original != null && original.budgetPending();
+        if (planMaxBudget != null && planMaxBudget.amount() != null && planMaxBudget.currencyCode() != null) {
+            String formatted = planMaxBudget.amount().stripTrailingZeros().toPlainString();
+            if (formatted.matches("\\d+(?:\\.\\d+)?") && formatted.length() <= 40
+                    && VALID_CURRENCIES.contains(planMaxBudget.currencyCode())) {
+                budgetAmount = formatted;
+                budgetCurrency = planMaxBudget.currencyCode();
+                budgetPending = false;
+            }
+        }
 
         return new ProductConversationState(
                 1,
@@ -678,7 +688,9 @@ public class ProductCatalogToolAgent {
         boolean hasBundle = state.bundleQuery() != null && !state.bundleQuery().isBlank();
         boolean hasSelectedSku = state.selectedSku() != null && !state.selectedSku().isBlank();
         boolean hasDisplayedSkus = state.displayedSkus() != null && !state.displayedSkus().isEmpty();
-        if (!hasCountries && !hasDurations && !hasRegion && !hasBundle && !hasSelectedSku && !hasDisplayedSkus) {
+        boolean hasBudget = state.budgetAmount() != null && !state.budgetAmount().isBlank()
+                && state.budgetCurrency() != null && !state.budgetCurrency().isBlank() && !state.budgetPending();
+        if (!hasCountries && !hasDurations && !hasRegion && !hasBundle && !hasSelectedSku && !hasDisplayedSkus && !hasBudget) {
             return;
         }
         builder.append("Existing conversation state:");
@@ -686,6 +698,7 @@ public class ProductCatalogToolAgent {
         if (hasDurations) builder.append(" durations=").append(state.durations());
         if (hasRegion) builder.append(" region=").append(state.region());
         if (hasBundle) builder.append(" bundle_query=").append(state.bundleQuery());
+        if (hasBudget) builder.append(" max_budget=").append(state.budgetAmount()).append(' ').append(state.budgetCurrency());
         if (hasSelectedSku) builder.append(" selected_sku=").append(state.selectedSku());
         if (hasDisplayedSkus) builder.append(" displayed_skus=").append(state.displayedSkus());
         builder.append('\n');

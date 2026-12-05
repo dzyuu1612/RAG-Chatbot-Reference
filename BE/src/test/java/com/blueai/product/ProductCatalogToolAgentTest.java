@@ -272,7 +272,59 @@ class ProductCatalogToolAgentTest {
         assertThat(cont.displayedQuoteSignatures()).containsEntry("BLU-ESIM-JP-7D", ProductSelection.quoteSignature(jp1));
         assertThat(cont.countries()).containsExactly("JP");
         assertThat(cont.durations()).containsExactly(7);
+        assertThat(cont.budgetAmount()).isEqualTo("200000");
+        assertThat(cont.budgetCurrency()).isEqualTo("VND");
         assertThat(validator.validate(cont)).isEmpty();
+    }
+
+    @Test
+    void searchCatalogPersistsPlanMaxBudgetAcrossFollowupTurns() {
+        var jp1 = fact("BLU-ESIM-JP-7D", Set.of("JP"), 7, BigDecimal.valueOf(5120), false, "150000", "VND", "SANDBOX");
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.93,
+                  "needs_kb_context": false,
+                  "countries": ["JP"],
+                  "min_days": 7,
+                  "max_budget_amount": 200000,
+                  "max_budget_currency": "VND",
+                  "sort_order": "PRICE_ASC",
+                  "limit": 4
+                }
+                """);
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(jp1)));
+
+        var first = agent.resolve("Tìm gói Nhật 7 ngày tầm dưới 200k VND", List.of(), false, null);
+        ProductConversationState saved = first.grounding().continuation();
+        assertThat(saved.budgetAmount()).isEqualTo("200000");
+        assertThat(saved.budgetCurrency()).isEqualTo("VND");
+        assertThat(saved.budgetPending()).isFalse();
+        assertThat(validator.validate(saved)).isEmpty();
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<LlmChatMessage>> messagesCaptor = org.mockito.ArgumentCaptor.forClass(List.class);
+        when(completionClient.completeJson(messagesCaptor.capture(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.91,
+                  "needs_kb_context": false,
+                  "countries": ["JP"],
+                  "min_days": 7,
+                  "max_budget_amount": 200000,
+                  "max_budget_currency": "VND",
+                  "networks": ["5G"],
+                  "sort_order": "DATA_DESC",
+                  "limit": 4
+                }
+                """);
+
+        var second = agent.resolve("Có gói 5G nào không?", List.of(), false, saved);
+        assertThat(second.grounding().continuation().budgetAmount()).isEqualTo("200000");
+        assertThat(second.grounding().continuation().budgetCurrency()).isEqualTo("VND");
+        String userPrompt = messagesCaptor.getValue().get(1).content();
+        assertThat(userPrompt).contains("max_budget=200000 VND");
     }
 
     @Test

@@ -124,13 +124,14 @@ final class ProductQueryParser {
     }
 
     private static final Pattern SKU = Pattern.compile("(?i)(?<![a-z0-9])(?:(?:SKU\\s*[:=]?\\s*)?BLU-ESIM-[a-z0-9 ._-]{1,140}-[a-f0-9]{8}(?![a-z0-9])|SKU\\s*[:=]?\\s*[a-z0-9][a-z0-9_-]{1,159}|[a-z][a-z0-9]{1,31}(?=[a-z0-9-]*\\d)(?:-[a-z0-9]{1,32}){1,6}(?![a-z0-9-]))");
-    private static final Pattern COMPARE = Pattern.compile("so sanh|\\b(?:compare|compar(?:er|ez|ons|aison|ar|a|emos|acion|acao)|vergleichen|vergleiche|vergleich|confront(?:a|are|o|iamo|azione)|paragon(?:a|are))\\b|比较|比較|비교|比べ|сравн(?:ить|и|ите|ение)|เปรียบเทียบ|เทียบ(?:แพ็กเกจ|แพคเกจ|แพ็คเกจ|ให้หน่อย)?|तुलना|ປຽບທຽບ|ທຽບ|ប្រៀបធៀប|قارن|مقارن[ةه]");
+    private static final Pattern COMPARE = Pattern.compile("so sanh|\\b(?:khac gi|khac nhau|so voi|hon gi|compare|compar(?:er|ez|ons|aison|ar|a|emos|acion|acao)|vergleichen|vergleiche|vergleich|confront(?:a|are|o|iamo|azione)|paragon(?:a|are))\\b|比较|比較|비교|比べ|сравн(?:ить|и|ите|ение)|เปรียบเทียบ|เทียบ(?:แพ็กเกจ|แพคเกจ|แพ็คเกจ|ให้หน่อย)?|तुलना|ປຽບທຽບ|ທຽບ|ប្រៀបធៀប|قارن|مقارن[ةه]");
     private static final Pattern CHANGE_DESTINATION = Pattern.compile("doi sang|chuyen (?:sang|diem den)|thay diem den|change (?:my )?(?:destination|country)|(?:switch|change|instead) to|\\b(?:changer|changez|modifier|modifiez)\\s+(?:de\\s+|la\\s+|ma\\s+)?(?:destination|pays)\\b|\\b(?:changer|passer|opter)\\s+pour\\b|\\b(?:cambiar|cambia|cambie)\\s+(?:de\\s+|el\\s+|mi\\s+)?(?:destino|pais)\\b|\\bcambio\\s+(?:de\\s+)?(?:destino|pais)\\b|\\ben\\s+(?:lugar|vez)\\s+de\\s+eso\\s+(?:a|para)\\b|\\b(?:mudar|muda|mude|alterar|altera|altere|trocar|troca|troque)\\s+(?:de\\s+|o\\s+|meu\\s+)?(?:destino|pais)\\b|\\bmudanca\\s+(?:de\\s+)?(?:destino|pais)\\b|\\bem\\s+(?:vez|lugar)\\s+disso\\s+(?:a|para)\\b|\\b(?:anderes\\s+land|anderes\\s+reiseziel|(?:das\\s+)?(?:land|reiseziel)\\s+(?:andern|aendern|wechseln)|wechseln\\s+zu|stattdessen\\s+nach)\\b|\\b(?:cambi(?:a|are)|modific(?:a|are))\\s+(?:la\\s+|il\\s+|mia\\s+|mio\\s+)?(?:destinazione|paese|meta)\\b|\\bcambio\\s+(?:di\\s+)?(?:destinazione|paese)\\b|\\bpassa(?:re)?\\s+a\\b|\\binvece\\s+(?:in|a|per)\\b|改去|改到|換成去|改成去|换到|換到|목적지.*변경|行き先.*変更|渡航先.*変更|目的地.*変更|に変更|へ変更|(?:сменить|поменять|изменить)\\s+(?:страну|направление)|другую страну|вместо этого\\s+(?:в|во|на)|เปลี่ยน(?:ประเทศ|ปลายทาง|จุดหมาย)|ไป(?:ประเทศ)?อื่น|เปลี่ยนเป็น|(?:गंतव्य|देश)\\s*बदल(?:ें|ना)|दूसरा\\s*देश|ປ່ຽນ(?:ປະເທດ|ປາຍທາງ)|(?:ប្តូរ|ប្ដូរ)(?:ប្រទេស|គោលដៅ)|(?:تغيير|غير|بدل|تبديل)\\s*(?:الوجه[ةه]|البلد|الدول[ةه])");
-    private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:ngay|days?|天|日|일(?!본)|날)(?![a-z])");
+    private static final Pattern DAYS = Pattern.compile("(?<![\\d.\\-])(\\d{1,4})\\s*(?:(?:ngay|days?)(?![a-z])|d(?![a-z0-9\\-'])|天|日|일(?!본)|날)");
     private static final Pattern WEEKS = Pattern.compile("(?<![\\d.\\-])(?:(\\d{1,3})\\s*(?:weeks?\\b|tuan\\b|주(?:일)?|(?:个|個)?(?:周|週|星期))|\\b(?:one|a)\\s+week\\b|\\bmot\\s+tuan\\b|一(?:个|個)?(?:周|週|星期))(?![a-z\\d半])");
     private static final Pattern MONTH = Pattern.compile("(?:\\b(?:one|a|\\d{1,4})\\s+(?:calendar\\s+)?months?\\b|\\b(?:mot|1)\\s*thang\\b|(?:一个|一個|一|1)[个個]?月|(?:한|1)\\s*(?:달|개월)|1\\s*(?:か月|ヶ月|カ月))");
     private static final Pattern SUPPORT = Pattern.compile("\\b(?:install(?:ation)?|activate|activation|troubleshoot(?:ing)?|activation|refund|qr|signal|error|setup|installer|activer|depanner|remboursement|panne|erreur|instalar|instalacion|instalacao|activar|activacion|ativar|ativacao|configurar|configuracion|configuracao|ajustes|definicoes|itinerancia|roaming|solucionar|resolver|reembolso|devolucion|devolucao|installieren|installation|aktivieren|aktivierung|einrichten|einrichtung|datenroaming|ruckerstattung|rueckerstattung|erstattung|fehler|installa(?:re|zione)|attiva(?:re|zione)|configura(?:re|zione)|impostazioni|rimborso|errore)\\b|\\b(?:sin\\s+(?:senal|red|conexion|datos)|no\\s+(?:funciona|conecta|tengo\\s+(?:senal|conexion|red))|sem\\s+(?:sinal|rede|ligacao|conexao|dados)|nao\\s+(?:funciona|conecta|liga|tenho\\s+(?:sinal|ligacao|conexao|rede))|kein\\s+(?:netz|signal|empfang)|funktioniert\\s+nicht|senza\\s+(?:segnale|rete|connessione|dati)|non\\s+(?:funziona|si\\s+connette|ho\\s+(?:segnale|rete|connessione))|qr[- ]?code(?:\\s+scannen)?|eid\\s+(?:prufen|pruefen|anzeigen)|codice\\s+qr|scansiona(?:re)?\\s+(?:il\\s+)?(?:codice\\s+)?qr|controlla(?:re)?\\s+(?:l['’]?\\s*)?eid|codigo\\s+qr|escanear\\s+(?:el\\s+)?qr|ler\\s+(?:o\\s+)?qr|digitalizar\\s+(?:o\\s+)?qr|bloqueo\\s+(?:de\\s+)?(?:operador|red|sim)|bloqueio\\s+(?:de\\s+)?(?:operador|rede|sim)|blocco\\s+(?:operatore|sim|rete)|sim[- ]?lock|netlock)\\b|\\b(?:comprobar|verificar|confirmar|revisar|ver|prufen|pruefen|verifica(?:re)?|controlla(?:re)?|conferma(?:re)?)\\s+(?:si\\s+|se\\s+|ob\\s+)?(?:mi\\s+|o\\s+|meu\\s+|mein\\s+|il\\s+mio\\s+)?(?:telefono|telemovel|celular|cellulare|movil|dispositivo|aparelho|handy|gerat|geraet|compatibilidad(?:e)?|compatibilita|kompatibilitat|kompatibilitaet|eid)\\b|\\b(?:mi\\s+|o\\s+meu\\s+|meu\\s+|mein\\s+|il\\s+mio\\s+)?(?:iphone|telefono|telemovel|celular|cellulare|movil|dispositivo|aparelho|handy|gerat|geraet)\\s+(?:es\\s+compatible|e\\s+compativel|e\\s+compatibile|ist\\s+kompatibel|ist\\s+gesperrt|e\\s+bloccato|esta\\s+(?:bloqueado|liberado|desbloqueado)|admite\\s+esim|soporta\\s+esim|suporta\\s+esim|supporta\\s+esim|aceita\\s+esim|unterstutzt\\s+esim|unterstuetzt\\s+esim)\\b|\\b(?:kompatibel|kompatibilitat|kompatibilitaet|compatibil[ei]|compatibilita)\\b|cai dat|kich hoat|khong hoat dong|khong ket noi|mat song|hoan tien|check\\s*(?:thiet bi|may|dien thoai|iphone|samsung|eid|lock|unlock)|kiem tra\\s*(?:thiet bi|may|dien thoai|iphone|samsung|tuong thich|esim|eid|lock|unlock)|(?:thiet bi|may|dien thoai|iphone|samsung).{0,25}(?:co\\s+(?:ho tro|dung duoc|sai duoc|xai duoc|tuong thich)|dung duoc esim)|(?:iphone|dien thoai|may|thiet bi).{0,20}(?:\\block\\b|khoa mang|carrier[- ]?lock|sim[- ]?lock)|khoa mang|carrier[- ]?lock|sim[- ]?lock|(?:my )?(?:iphone|phone|device) is (?:carrier[- ]?|sim[- ]?)?locked|\\b(?:iphone|telephone|appareil)\\s+(?:est\\s+)?verrouill[eé]\\b|有锁|锁机|鎖機|鎖卡|電信鎖|有鎖|컨트리락|캐리어락|simロック|cach\\s*(?:kiem tra|check).{0,25}(?:thiet bi|may|esim|lock|unlock)|\\b(?:compatibilite|telephone (?:est )?compatible|telephone (?:est )?verrouille|pas de reseau|ne fonctionne pas)\\b|\\b(?:check\\s+(?:my\\s+)?(?:device|phone|compatibility|eid)|device\\s+compatibility|is\\s+my\\s+(?:phone|device)\\s+(?:compatible|unlocked|locked)|does\\s+my\\s+(?:phone|device)\\s+support\\s+esim|how\\s+to\\s+check\\s+(?:if\\s+)?(?:my\\s+)?(?:phone|device|esim))\\b|检查设备|检查手机|查询设备|设备兼容|是否支持esim|查看eid|檢查裝置|檢查手機|裝置相容|支援esim|相容性|기기\\s*(?:확인|호환)|단말기\\s*(?:확인|호환)|휴대폰\\s*(?:확인|호환)|esim\\s*지원\\s*(?:기기|여부|확인)|호환\\s*(?:기기|여부|확인)|端末\\s*(?:の)?(?:確認|互換)|機種\\s*(?:確認|対応)|対応機種|esim\\s*(?:対応確認|使えるか確認)|simロック確認|安装|安裝|激活|啟用|開通|故障|无法|無法|沒訊號|沒有信號|沒有訊號|無訊號|無法連線|連不上|没信号|退款|排查|设置|設定|설치|활성화|개통|환불|오류|고장|연결.*안|신호|로밍|문제|インストール|アクティベート|開通|接続でき|使えない|圏外|データローミング|返金|不具合");
-    private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|europa|asia|asien|southeast\\s+asia|sudeste\\s+asiatico|sudostasien|suedostasien|sud[- ]?est\\s+asiatico|north\\s+america|america\\s+(?:del|do)\\s+(?:norte|nord|sul|sur|sud)|nordamerika|nord\\s*america|south\\s+america|sudamerika|suedamerika|sud\\s*america|latin\\s+america|latinoamerica|america\\s+latina|middle\\s+east|oriente\\s+medio|medio\\s+oriente|naher\\s+osten|africa|afrika|oceania|ozeanien|global|globale|worldwide|weltweit|mundial|mondiale|tutto\\s+il\\s+mondo|internacional|internazionale|regional(?:es|is)?|multi[- ]?country|multi[- ]?region|multidestino|multipais|multi[- ]?pais|multipaese|multi[- ]?paese|piu\\s+paesi|mehrlander|mehrlaender|mehrere\\s+lander|mehrere\\s+laender|asie(?:\\s+du\\s+sud[- ]est)?|afrique|amerique\\s+du\\s+(?:nord|sud)|oceanie|mondial(?:e|es)?|multi[- ]?pays)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセアニア|グローバル|周遊|複数国|мультистранов\\p{L}*|несколько\\s+стран|ยุโรป|เอเชีย(?:ตะวันออกเฉียงใต้|แปซิฟิก)?|อาเซียน|อเมริกา(?:เหนือ|ใต้)|แอฟริกา|โอเชียเนีย|ทั่วโลก|หลายประเทศ|ग्लोबल|विश्वव्यापी|एशिया|यूरोप|अफ\u093C्रीका|अफ्रीका|ओशिनिया|उत्तरी\\s*अमेरिका|दक्षिण\\s*अमेरिका|कई\\s*देश|मल्टी-?कंट्री|ທົ່ວໂລກ|ອາຊີ|ເອີຣົບ|ອາຟຣິກາ|ໂອເຊອານີ|ຫຼາຍປະເທດ|ទូទាំងពិភពលោក|អាស៊ី|អឺរ៉ុប|អាហ្វ្រិក|អូសេអានី|ប្រទេសច្រើន|عالمي[ةه]?|اوروبا|اسيا|افريقيا|اوقيانوسيا|عد[ةه]\\s*دول|متعدد[ةه]\\s*الدول");
+    private static final Pattern REGIONAL_OR_NAMED_BUNDLE = Pattern.compile("\\b(?:apac(?:\\s+[a-z0-9]{1,4})?|asean|eu|europe|europa|asia|asien|southeast\\s+asia|sudeste\\s+asiatico|sudostasien|suedostasien|sud[- ]?est\\s+asiatico|north\\s+america|america\\s+(?:del|do)\\s+(?:norte|nord|sul|sur|sud)|nordamerika|nord\\s*america|south\\s+america|sudamerika|suedamerika|sud\\s*america|latin\\s+america|latinoamerica|america\\s+latina|middle\\s+east|oriente\\s+medio|medio\\s+oriente|naher\\s+osten|africa|afrika|oceania|ozeanien|global|globale|worldwide|weltweit|mundial|mondiale|tutto\\s+il\\s+mondo|internacional|internazionale|regional(?:es|is)?|multi[- ]?country|multi[- ]?region|multidestino|multipais|multi[- ]?pais|multipaese|multi[- ]?paese|piu\\s+paesi|mehrlander|mehrlaender|mehrere\\s+lander|mehrere\\s+laender|asie(?:\\s+du\\s+sud[- ]est)?|afrique|amerique\\s+du\\s+(?:nord|sud)|oceanie|mondial(?:e|es)?|multi[- ]?pays)\\b|chau\\s+(?:au|a|my|phi|dai duong)|dong\\s+nam\\s+a|bac\\s+my|nam\\s+my|trung\\s+dong|toan\\s+cau|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|goi\\s+chung|nhieu\\s+(?:nuoc|quoc\\s+gia)|亚太|欧洲|歐洲|亚洲|亞洲|东南亚|東南亞|北美|南美|中东|中東|非洲|大洋洲|全球|多国|多國|区域|區域|아태|유럽|아시아|동남아|북미|남미|중동|아프리카|오세아니아|글로벌|다국가|アジア太平洋|ヨーロッパ|欧州|アジア|東南アジア|北米|南米|中東|アフリカ|オセアニア|グローバル|周遊|複数国|мультистранов\\p{L}*|несколько\\s+стран|ยุโรป|เอเชีย(?:ตะวันออกเฉียงใต้|แปซิฟิก)?|อาเซียน|อเมริกา(?:เหนือ|ใต้)|แอฟริกา|โอเชียเนีย|ทั่วโลก|หลายประเทศ|ग्लोबल|विश्वव्यापी|एशिया|यूरोप|अफ\u093C्रीका|अफ्रीका|ओशिनिया|उत्तरी\\s*अमेरिका|दक्षिण\\s*अमेरिका|कई\\s*देश|मल्टी-?कंट्री|ທົ່ວໂລກ|ອາຊີ|ເອີຣົບ|ອາຟຣິກາ|ໂອເຊອານີ|ຫຼາຍປະເທດ|ទូទាំងពិភពលោក|អាស៊ី|អឺរ៉ុប|អាហ្វ្រិក|អូសេអានី|ប្រទេសច្រើន|عالمي[ةه]?|اوروبا|اسيا|افريقيا|اوقيانوسيا|عد[ةه]\\s*دول|متعدد[ةه]\\s*الدول");
+    private static final Pattern GENERIC_REGIONAL_PHRASE = Pattern.compile("\\b(?:regional(?:es|is)?|multi[- ]?country|multi[- ]?region|multipais|multi[- ]?pais|multipaese|multi[- ]?paese|piu\\s+paesi|mehrlander|mehrlaender|mehrere\\s+lander|mehrere\\s+laender|multi[- ]?pays)\\b|lien\\s+(?:quoc|tuyen|vung)|khu\\s+vuc|goi\\s+chung|nhieu\\s+(?:nuoc|quoc\\s+gia)|多国|多國|区域|區域|다국가|周遊|複数国|мультистранов\\p{L}*|несколько\\s+стран|หลายประเทศ|कई\\s*देश|मल्टी-?कंट्री|ຫຼາຍປະເທດ|ប្រទេសច្រើន|عد[ةه]\\s*دول|متعدد[ةه]\\s*الدول");
     private static final Pattern NAMED_BUNDLE = Pattern.compile("\\b(?:gói|goi|package|plan|plano|paquete|pacote|forfait|tarif|paket|piano|pacchetto|tariffa|offerta)\\s+[A-Z]{2,}[A-Z0-9-]*\\s+[A-Z0-9]{1,4}\\b", Pattern.UNICODE_CASE);
     private static final Pattern EXPLICIT_APAC_BUNDLE = Pattern.compile("(?<![A-Za-z0-9])(APAC(?:\\s+|-)([A-Z0-9]{1,4}))(?![A-Za-z0-9-])");
     private static final Pattern HYPHEN_APAC_BUNDLE = Pattern.compile("(?<![a-z0-9])(apac-[a-z0-9]{1,4})(?![a-z0-9-])");
@@ -161,7 +162,7 @@ final class ProductQueryParser {
     private static final Pattern BARE_PURCHASE_EXCLUSION = Pattern.compile("\\b(?:which|what|cheaper|cheapest|price|prices|cost|cual|cuales|qual|quais|que|mas\\s+barat[oa]|mais\\s+barat[oa]|precio|precos?|cuesta|custam?|cuanto|quanto|welche[rns]?|was|gunstiger|guenstiger|gunstigste|guenstigste|billiger|billigste|preis(?:e)?|kostet|kosten|wieviel|wie\\s+viel|qual[ei]?|che|piu\\s+economic[oaie]|meno\\s+car[oa]|prezz[oi]|cost[ao]|costano)\\b|goi nao|nhung goi|cac goi|re nhat|gia\\b|bao nhieu|哪些|价格|價格|多少钱|多少錢|價錢|最便宜|費用|저렴|가격|얼마|どれ|安い|価格|いくら|сколько\\s+стоит|цен[ауы]|как(?:ой|ая|ие)|дешев\\p{L}*|कौन\\s*सा|कितना|कितने|कीमत|सस्ता|ແພັກເກັດໃດ|ລາຄາ|ເທົ່າໃດ|ຖືກ|កញ្ចប់ណា|តម្លៃ|ប៉ុន្មាន|ថោក|اي\\s*باقه|كم\\s*(?:سعر|السعر)|بكم|اسعار|سعر|ارخص");
     private static final Pattern LANG_CHANGE_EXCLUSION = Pattern.compile("tieng (?:anh|viet|trung|han|bo dao nha|y|an do|hindi|lao|khmer|khome|campuchia|a rap)|english|vietnamese|chinese|korean|spanish|portuguese|portugues|lingua portuguesa|deutsch|englisch|franzosisch|spanisch|portugiesisch|italiano|lingua italiana|italian|italienisch|italien|tedesco|inglese|francese|spagnolo|portoghese|hindi|lao|khmer|cambodian|arabic|中文|繁體中文|正體中文|臺灣中文|台灣中文|香港中文|tieng trung phon the|traditional chinese|英语|英語|한국어|영어|japanese|tieng nhat|日本語|英語|韓国語|中国語|ベトナム語|(?:auf|in|ins)\\s+(?:deutsch|englisch|franzosisch|spanisch|portugiesisch|italienisch|russisch|japanisch|koreanisch|chinesisch|vietnamesisch|thailandisch)|(?:in|all['’]|al)\\s+(?:italiano|lingua\\s+italiana|inglese|francese|spagnolo|portoghese|tedesco|cinese|giapponese|coreano|vietnamita|russo|tailandese|thailandese)|e[nm]\\s+(?:francais|anglais|vietnamien|chinois|coreen|japonais|russe|thai|portugais|italien|espanol|castellano|portugues|italiano|ingles|vietnamita|chino|chines|coreano|japones|frances|ruso|russo|tailandes|espanhol|castelhano)|(?:al|a|para)\\s+(?:espanol|castellano|portugues|italiano|ingles|vietnamita|chino|chines|coreano|japones|frances|ruso|russo|tailandes|espanhol|castelhano)|по-?(?:русски|английски|французски|китайски|корейски|японски|вьетнамски|тайски)|на\\s+(?:русском|английском)|ภาษา(?:ไทย|อังกฤษ|เวียดนาม|จีน|ญี่ปุ่น|เกาหลี|ฝรั่งเศส|รัสเซีย|ลาว|เขมร|ฮินดี|อาหรับ)|(?:हिंदी|हिन्दी|लाओ|खमेर|अरबी)(?:\\s*भाषा)?|ພາສາ(?:ລາວ|ອັງກິດ|ຫວຽດນາມ|ຈີນ|ຍີ່ປຸ່ນ|ເກົາຫຼີ|ຝຣັ່ງ|ຣັດເຊຍ|ໄທ|ຂະເໝນ|ຮິນດີ|ອາຣັບ)|ភាសា(?:ខ្មែរ|អង់គ្លេស|វៀតណាម|ចិន|ជប៉ុន|កូរ៉េ|បារាំង|រុស្ស៊ី|ថៃ|ឡាវ|ហិណ្ឌី|អារ៉ាប់)|(?:اللغ[ةه]\\s+|لغ[ةه]\\s+)?(?:العربي[ةه]|الانجليزي[ةه]|الفرنسي[ةه]|الاسباني[ةه]|الالماني[ةه]|الايطالي[ةه]|البرتغالي[ةه]|الروسي[ةه]|الصيني[ةه]|الياباني[ةه]|الكوري[ةه]|التايلاندي[ةه]|الفيتنامي[ةه]|الهندي[ةه])");
     private static final Pattern ALTERNATIVES_OR = Pattern.compile("\\b(?:or|hoac|ou|oder|oppure)\\b|或者|还是|還是|或|또는|혹은|または|それとも|あるいは|หรือ|(?<![\\p{L}\\p{M}])(?:या|अथवा|او)(?![\\p{L}\\p{M}])|ຫຼື|ຫລື|ឬ");
-    private static final Pattern LEG_SPLIT = Pattern.compile("(?iu)\\s*(?:\\brồi\\b|\\broi\\b|\\bthen\\b|\\bluego\\b|\\bdespu[eé]s(?:\\s+de\\s+eso)?\\b|\\ba\\s+continuaci[oó]n\\b|\\bdepois(?:\\s+disso)?\\b|\\bem\\s+seguida\\b|\\bdann\\b|\\bdanach\\b|\\banschl(?:i|ie)ssend\\b|\\bpoi\\b|\\bdopo(?:\\s+ci[oò])?\\b|\\bin\\s+seguito\\b|\\bsuccessivamente\\b|然后|然後|그다음|그 다음|その後|それから|次に|続いて|(?<!\\p{L})(?:потом|затем|далее|после этого)(?!\\p{L})|(?<![\\p{L}\\p{M}])(?:फिर|उसके\\s+बाद|ثم|بعد\\s+ذلك|وبعدها)(?![\\p{L}\\p{M}])|ແລ້ວ|ຈາກນັ້ນ|ຕໍ່ໄປ|រួច|បន្ទាប់មក)\\s*");
+    private static final Pattern LEG_SPLIT = Pattern.compile("(?iu)\\s*(?:\\brồi\\b|\\broi\\b|\\bthen\\b|\\bluego\\b|\\bdespu[eé]s(?:\\s+de\\s+eso)?\\b|\\ba\\s+continuaci[oó]n\\b|\\bdepois(?:\\s+disso)?\\b|\\bem\\s+seguida\\b|\\bdann\\b|\\bdanach\\b|\\banschl(?:i|ie)ssend\\b|\\bpoi\\b|\\bdopo(?:\\s+ci[oò])?\\b|\\bin\\s+seguito\\b|\\bsuccessivamente\\b|(?<![\\p{L}\\p{M}\\d])(?:và|va|and|et|und)(?![\\p{L}\\p{M}\\d])|(?<!\\d),(?!\\d)|，|、|然后|然後|그다음|그 다음|その後|それから|次に|続いて|(?<!\\p{L})(?:потом|затем|далее|после этого)(?!\\p{L})|(?<![\\p{L}\\p{M}])(?:फिर|उसके\\s+बाद|ثم|بعد\\s+ذلك|وبعدها)(?![\\p{L}\\p{M}])|ແລ້ວ|ຈາກນັ້ນ|ຕໍ່ໄປ|រួច|បន្ទាប់មក)\\s*");
     private static final Pattern SHOW_LIST_AGAIN = Pattern.compile("show.*list|view.*list|list.*again|xem.*(?:danh sach|cac goi)|\\b(?:revoir|montrer|afficher|voir)\\s+(?:a nouveau\\s+|encore\\s+)?(?:la\\s+liste|les\\s+forfaits|les\\s+offres)\\b|(?:la\\s+lista|los\\s+planes|los\\s+paquetes)\\s+(?:de\\s+nuevo|otra\\s+vez)\\b|\\b(?:ver|mostrar|ensena(?:r|me)|muestra(?:me)?)\\s+(?:de\\s+nuevo\\s+|otra\\s+vez\\s+)?(?:la\\s+lista|los\\s+planes|los\\s+paquetes|las\\s+opciones)\\b|(?:a\\s+lista|os\\s+planos|os\\s+pacotes)\\s+(?:novamente|outra\\s+vez)\\b|\\b(?:ver|mostrar|exibir)\\s+(?:novamente\\s+|outra\\s+vez\\s+)?(?:a\\s+lista|os\\s+planos|os\\s+pacotes|as\\s+opcoes)\\b|(?:la\\s+liste|les\\s+forfaits)\\s+(?:a\\s+nouveau|encore)\\b|(?:liste|tarife|pakete|angebote|optionen)\\s+(?:nochmal|noch\\s+einmal|wieder|erneut)|(?:nochmal|noch\\s+einmal|wieder|erneut)\\s+(?:die\\s+)?(?:liste|tarife|pakete|angebote|optionen)\\s*(?:anzeigen|zeigen)?|(?:liste|tarife|pakete)\\s+(?:anzeigen|zeigen)|(?:lista|elenco|piani|pacchetti|tariffe|opzioni)\\s+(?:di\\s+nuovo|nuovamente|ancora)|(?:rivedere|vedere|mostrare|mostra|mostrami)\\s+(?:di\\s+nuovo\\s+|ancora\\s+)?(?:la\\s+lista|l['’]?elenco|i\\s+piani|i\\s+pacchetti|le\\s+tariffe|le\\s+opzioni)|重新.*(?:列表|清單)|显示.*套餐|顯示.*(?:套餐|方案)|再看.*方案|목록.*(?:다시|보여)|다시.*목록|一覧.*(?:もう一度|見せ|表示)|もう一度.*一覧");
 
     private static final class ParseState {
@@ -192,6 +193,18 @@ final class ProductQueryParser {
         }
         List<String> initialDisplayed = initialTrip.active ? saved.displayedSkus() : List.of();
         ParseState state = new ParseState(initialTrip, initialDisplayed);
+        if (initialTrip.active && history != null && !history.isEmpty()) {
+            for (int i = history.size() - 1; i >= 0; i--) {
+                LlmChatMessage msg = history.get(i);
+                if (msg != null && "assistant".equals(msg.role())) {
+                    List<String> refreshed = ProductSelection.extractDisplayedSkus(msg.content(), initialDisplayed);
+                    if (!refreshed.isEmpty() && (initialTrip.sku == null || refreshed.size() >= 2)) {
+                        state.displayedSkus = refreshed;
+                    }
+                    break;
+                }
+            }
+        }
         List<LlmChatMessage> turns = new ArrayList<>(initialTrip.active ? List.of() : history);
         turns.add(new LlmChatMessage("user", question));
         // Only customer turns update travel facts. Assistant rows provide SKU choice identity, never authoritative prices.
@@ -339,11 +352,32 @@ final class ProductQueryParser {
                 && !dateInput.mentioned() && !budgetInput && !dataInput.mentioned()
                 && !requirementsInput && !destinationChange && !ProductSalesFlow.availability(text) && !langAvailability
                 && !BARE_PURCHASE_EXCLUSION.matcher(text).find();
+        boolean genericRegional = regionalOrNamedBundle && extractedRegion == null && extractedBundle == null
+                && GENERIC_REGIONAL_PHRASE.matcher(text).find();
         if (comparing) {
             var codes = SKU.matcher(turn);
             List<String> requested = new ArrayList<>();
             while (codes.find() && requested.size() < 6) requested.add(codes.group().replaceFirst("(?i)^SKU\\s*[:=]?\\s*", ""));
-            state.comparisonSkus = requested.size() >= 2 ? List.copyOf(new LinkedHashSet<>(requested)) : state.displayedSkus.stream().limit(2).toList();
+            if (requested.size() >= 2) {
+                state.comparisonSkus = List.copyOf(new LinkedHashSet<>(requested));
+            } else {
+                List<Integer> ordinals = ProductSelection.ordinals(turn);
+                if (ordinals.size() >= 2) {
+                    List<String> picked = new ArrayList<>();
+                    for (int ord : ordinals) {
+                        if (ord >= 1 && ord <= state.displayedSkus.size()) {
+                            String sku = state.displayedSkus.get(ord - 1);
+                            if (!picked.contains(sku)) picked.add(sku);
+                        }
+                    }
+                    state.comparisonSkus = picked.size() >= 2 ? picked.stream().limit(6).toList() : List.of();
+                } else {
+                    List<String> explicit = ProductSelection.extractDisplayedSkus(turn, state.displayedSkus);
+                    state.comparisonSkus = explicit.size() >= 2
+                            ? explicit.stream().limit(6).toList()
+                            : state.displayedSkus.stream().limit(2).toList();
+                }
+            }
             exactSku = null;
             trip.sku = null;
             trip.selectionInvalid = false;
@@ -362,12 +396,14 @@ final class ProductQueryParser {
             state.orderSelection = orderSelected;
             destinations = ProductCountryMatcher.countryCodes(turn.substring(0, skuMatch.start()) + " " + turn.substring(skuMatch.end()));
         } else if (regionalOrNamedBundle && ordinal == null) {
-            trip.countries = Set.of();
+            if (!genericRegional) {
+                trip.countries = Set.of();
+                trip.region = extractedRegion;
+                trip.bundleQuery = boundedBundleQuery(extractedBundle);
+            }
             trip.sku = null;
             trip.selectionInvalid = false;
             state.displayedSkus = List.of();
-            trip.region = extractedRegion;
-            trip.bundleQuery = boundedBundleQuery(extractedBundle);
         } else if (barePurchaseOpening && trip.active && (trip.flow.awaiting() == ProductSalesFlow.Slot.NONE
                 && (!trip.countries.isEmpty() || trip.region != null || trip.bundleQuery != null)
                 || trip.countries.isEmpty() && (!trip.durations.isEmpty() || trip.region != null || trip.bundleQuery != null))) {
@@ -446,7 +482,7 @@ final class ProductQueryParser {
         if (alternatives) trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.ALTERNATIVES, true);
         else if (destinations.size() == 1) trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.ALTERNATIVES, false);
 
-        updateItineraryLegs(turn, trip, durations, dateInput);
+        durations = updateItineraryLegs(turn, trip, durations, durationAmbiguous, dateInput, genericRegional);
 
         if (exactSku == null) trip.requiresDuration = trip.flow.mode() == ProductSalesFlow.Mode.ADVICE;
         if (!destinations.isEmpty()) {
@@ -503,7 +539,9 @@ final class ProductQueryParser {
         state.lastTurnWasOrdinal = ordinal != null && exactSku == null && !comparing;
     }
 
-    private static void updateItineraryLegs(String turn, TripContext trip, List<Integer> durations, ProductTravelDates.Input dateInput) {
+    private static List<Integer> updateItineraryLegs(String turn, TripContext trip, List<Integer> durations,
+                                                     boolean durationAmbiguous, ProductTravelDates.Input dateInput,
+                                                     boolean genericRegionalFollowup) {
         List<ProductSalesRequirements.TravelLeg> legs = new ArrayList<>();
         for (String leg : LEG_SPLIT.split(turn)) {
             Set<String> places = ProductCountryMatcher.countryInput(leg).included();
@@ -514,11 +552,22 @@ final class ProductQueryParser {
         }
         if (legs.size() > 1) {
             trip.requirements = trip.requirements.withLegs(legs.stream().limit(8).toList());
-        } else if (!trip.requirements.pending().contains(ProductSalesRequirements.Clarification.ITINERARY)
-                || durations.size() == 1 && durations.getFirst() >= trip.requirements.legs().stream().mapToInt(ProductSalesRequirements.TravelLeg::days).sum()
-                || dateInput.range() != null && dateInput.range().minimumDays() >= trip.requirements.legs().stream().mapToInt(ProductSalesRequirements.TravelLeg::days).sum()) {
+            if (!durationAmbiguous && !dateInput.mentioned()) {
+                int legTotal = legs.stream().mapToInt(ProductSalesRequirements.TravelLeg::days).sum();
+                if (legTotal > 0 && legTotal <= 3650) {
+                    return List.of(legTotal);
+                }
+            }
+            return durations;
+        }
+        int existingSum = trip.requirements.legs().stream().mapToInt(ProductSalesRequirements.TravelLeg::days).sum();
+        if (!trip.requirements.pending().contains(ProductSalesRequirements.Clarification.ITINERARY)
+                || durations.size() == 1 && durations.getFirst() >= existingSum
+                || dateInput.range() != null && dateInput.range().minimumDays() >= existingSum
+                || genericRegionalFollowup && trip.durations.size() == 1 && trip.durations.getFirst() >= existingSum) {
             trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.ITINERARY, false);
         }
+        return durations;
     }
 
     private static void updateDurationsAndDates(TripContext trip, String text, List<Integer> durations, boolean durationAmbiguous,
