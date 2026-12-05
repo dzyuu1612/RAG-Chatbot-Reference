@@ -247,6 +247,17 @@ public class CustomerChatCaptureService {
         String assistantReply = extractAssistantReply(respJson);
         ExtractedCustomerAttributes extracted = extractorService.extract(message, customerContext);
         String trustedExternalId = unauthenticatedWidget ? null : extracted.externalId();
+        boolean hasExplicitContactInCustomerContext = hasExplicitContactInCustomerContext(customerContext);
+        boolean alreadyTracked = customerService
+                .findMatchingCustomer(ownerId, trustedExternalId, extracted.email(), extracted.phone(), sessionId)
+                .isPresent();
+
+        if (!extracted.hasContactOrLeadAttributes()
+                && !hasExplicitContactInCustomerContext
+                && !alreadyTracked) {
+            return;
+        }
+
         Boolean consentGiven = extractBoolean(reqJson, "consentGiven", customerContext);
         String consentSource = firstNonBlank(
                 textOrNull(reqJson, "consentSource"),
@@ -278,6 +289,36 @@ public class CustomerChatCaptureService {
                 consentSource,
                 null
         ));
+    }
+
+    private boolean hasExplicitContactInCustomerContext(Map<String, Object> customerContext) {
+        if (customerContext == null || customerContext.isEmpty()) {
+            return false;
+        }
+        String rawEmail = firstContextValue(customerContext, "email", "customerEmail");
+        if (hasText(rawEmail) && extractorService.normalizeEmail(rawEmail) != null) {
+            return true;
+        }
+        String rawPhone = firstContextValue(customerContext, "phone", "phoneNumber", "customerPhone", "mobile");
+        if (hasText(rawPhone) && extractorService.normalizePhone(rawPhone) != null) {
+            return true;
+        }
+        return hasText(firstContextValue(customerContext, "fullName", "name", "customerName"))
+                || hasText(firstContextValue(customerContext, "company", "organization", "customerCompany"));
+    }
+
+    private static String firstContextValue(Map<String, Object> context, String... keys) {
+        for (String key : keys) {
+            for (Map.Entry<String, Object> entry : context.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(key) && entry.getValue() != null) {
+                    String value = entry.getValue().toString().trim();
+                    if (!value.isEmpty()) {
+                        return value;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static void stripUnsignedExternalIdentityKeys(Map<String, Object> customerContext) {

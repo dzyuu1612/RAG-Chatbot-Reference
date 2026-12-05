@@ -162,6 +162,7 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
     title: embedTitle,
     externalId: sampleExternalId,
     viewerToken: sampleViewerToken,
+    requireConsent: true,
   });
 
   const apiExamples = buildExternalCustomerApiExamples(
@@ -269,9 +270,14 @@ export const CustomerEmbedAndApiPanel: React.FC<CustomerEmbedAndApiPanelProps> =
                 maxLength={500}
                 value={allowedOrigins}
                 onChange={e => setAllowedOrigins(e.target.value)}
-                placeholder="https://shop.partner.vn, https://portal.enterprise.vn (để trống = *)"
+                placeholder="https://shop.partner.vn, https://portal.enterprise.vn"
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-mono dark:border-slate-700 dark:bg-slate-900"
               />
+              {(!allowedOrigins.trim() || allowedOrigins.includes('*')) && (
+                <span className="mt-1 block text-[11px] text-amber-700 dark:text-amber-300">
+                  Lưu ý Production: Cần khai báo rõ HTTPS Origin đối tác để bật mã nhúng trình duyệt (để trống chỉ dùng được cho Server-to-Server API Key).
+                </span>
+              )}
             </label>
 
             <label className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/60">

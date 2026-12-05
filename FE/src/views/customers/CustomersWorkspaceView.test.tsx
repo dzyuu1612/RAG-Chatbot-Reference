@@ -324,6 +324,7 @@ describe('CustomersWorkspaceView & Sidebar navigation', () => {
     expect(host.textContent).toContain('emb_b2b_public_01');
     const snippetEl = host.querySelector('[data-testid="embed-snippet-code"]')!;
     expect(snippetEl.textContent).toContain('data-mode="capture"');
+    expect(snippetEl.textContent).toContain('data-require-consent="true"');
 
     // Switch snippet mode to profile -> uses data-viewer-token, never data-api-token
     const profileModeBtn = Array.from(host.querySelectorAll('button')).find(b =>

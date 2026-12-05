@@ -8,7 +8,10 @@ import com.blueai.view.customer.CreateCustomerIngestionKeyResponse;
 import com.blueai.view.customer.CreateCustomerViewerTokenRequest;
 import com.blueai.view.customer.CustomerIngestionKeyView;
 import com.blueai.view.customer.CustomerViewerTokenResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -28,28 +33,53 @@ public class CustomerKeyService {
 
     public static final String API_KEY_PREFIX = "bai_cust_";
     public static final String EMBED_PUBLIC_KEY_PREFIX = "cemb_";
+    public static final Duration LAST_USED_TOUCH_INTERVAL = Duration.ofSeconds(60);
+    private static final Logger LOGGER = LoggerFactory.getLogger(CustomerKeyService.class);
 
     private final CustomerIngestionKeyRepository keyRepository;
     private final CustomerEmbedViewerTokenService viewerTokenService;
     private final CustomerPiiAuditService piiAuditService;
+    private final boolean requireEmbedAllowedOrigins;
+    private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public CustomerKeyService(
             CustomerIngestionKeyRepository keyRepository,
             CustomerEmbedViewerTokenService viewerTokenService
     ) {
-        this(keyRepository, viewerTokenService, null);
+        this(keyRepository, viewerTokenService, null, false, Clock.systemUTC());
+    }
+
+    public CustomerKeyService(
+            CustomerIngestionKeyRepository keyRepository,
+            CustomerEmbedViewerTokenService viewerTokenService,
+            CustomerPiiAuditService piiAuditService
+    ) {
+        this(keyRepository, viewerTokenService, piiAuditService, false, Clock.systemUTC());
     }
 
     @Autowired
     public CustomerKeyService(
             CustomerIngestionKeyRepository keyRepository,
             CustomerEmbedViewerTokenService viewerTokenService,
-            CustomerPiiAuditService piiAuditService
+            CustomerPiiAuditService piiAuditService,
+            @Value("${app.customers.require-embed-allowed-origins:false}") boolean requireEmbedAllowedOrigins
+    ) {
+        this(keyRepository, viewerTokenService, piiAuditService, requireEmbedAllowedOrigins, Clock.systemUTC());
+    }
+
+    CustomerKeyService(
+            CustomerIngestionKeyRepository keyRepository,
+            CustomerEmbedViewerTokenService viewerTokenService,
+            CustomerPiiAuditService piiAuditService,
+            boolean requireEmbedAllowedOrigins,
+            Clock clock
     ) {
         this.keyRepository = keyRepository;
         this.viewerTokenService = viewerTokenService;
         this.piiAuditService = piiAuditService;
+        this.requireEmbedAllowedOrigins = requireEmbedAllowedOrigins;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Transactional(readOnly = true)
@@ -70,6 +100,18 @@ public class CustomerKeyService {
                 ? null
                 : request.allowedOrigins().trim();
         boolean allowEmbedRead = Boolean.TRUE.equals(request.allowEmbedRead());
+        if (requireEmbedAllowedOrigins) {
+            if (allowedOrigins != null && containsWildcardOrigin(allowedOrigins)) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "WILDCARD_ORIGIN_NOT_ALLOWED",
+                        "Wildcard '*' is not permitted in Customer Ingestion Key allowedOrigins in production."
+                );
+            }
+            if (allowedOrigins == null) {
+                LOGGER.warn("Customer ingestion key '{}' created without allowedOrigins in strict mode; browser embed endpoints will remain blocked until explicit origins are configured.", name);
+            }
+        }
 
         byte[] rawSecretBytes = new byte[24];
         secureRandom.nextBytes(rawSecretBytes);
@@ -105,7 +147,6 @@ public class CustomerKeyService {
         keyRepository.delete(key);
     }
 
-    @Transactional
     public Optional<CustomerIngestionKey> authenticateApiKey(String rawToken) {
         if (rawToken == null || rawToken.isBlank() || rawToken.length() > 256) {
             return Optional.empty();
@@ -122,7 +163,7 @@ public class CustomerKeyService {
         if (!MessageDigest.isEqual(storedHash, candidateHash) || !key.isActive()) {
             return Optional.empty();
         }
-        key.markUsed(Instant.now());
+        touchKeyIfStale(key);
         return Optional.of(key);
     }
 
@@ -207,7 +248,7 @@ public class CustomerKeyService {
                         "Customer ingestion key is invalid or inactive."
                 ));
         CustomerViewerTokenResponse minted = viewerTokenService.mintToken(key, externalId, ttlSeconds);
-        key.markUsed(Instant.now());
+        touchKeyIfStale(key);
         if (piiAuditService != null) {
             piiAuditService.logEvent(
                     ownerId,
@@ -222,10 +263,40 @@ public class CustomerKeyService {
         return minted;
     }
 
-    @Transactional
     public void verifyEmbedViewerToken(CustomerIngestionKey embedKey, String externalId, String rawViewerToken) {
         viewerTokenService.verifyToken(embedKey, externalId, rawViewerToken);
-        embedKey.markUsed(Instant.now());
+        touchKeyIfStale(embedKey);
+    }
+
+    public void touchKeyIfStale(CustomerIngestionKey key) {
+        if (key == null) {
+            return;
+        }
+        Instant now = clock.instant();
+        if (!shouldTouchLastUsedAt(key.getLastUsedAt(), now)) {
+            return;
+        }
+        if (key.getId() != null) {
+            keyRepository.touchLastUsedAtIfStale(
+                    key.getId(),
+                    now,
+                    now.minus(LAST_USED_TOUCH_INTERVAL)
+            );
+        }
+        key.markUsed(now);
+    }
+
+    static boolean shouldTouchLastUsedAt(Instant lastUsedAt, Instant now) {
+        return lastUsedAt == null || lastUsedAt.isBefore(now.minus(LAST_USED_TOUCH_INTERVAL));
+    }
+
+    private static boolean containsWildcardOrigin(String allowedOrigins) {
+        for (String part : allowedOrigins.split("[,;\\s]+")) {
+            if ("*".equals(part.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static byte[] sha256Bytes(String value) {

@@ -171,6 +171,7 @@ class BotHubCoreControllerIntegrationTest {
                 "studio_bot_intent_examples",
                 "studio_bot_intents",
                 "studio_bots",
+                "customer_pii_audit_logs",
                 "customer_interactions",
                 "customers",
                 "customer_ingestion_keys",
@@ -501,6 +502,7 @@ class BotHubCoreControllerIntegrationTest {
 
         // 5. Published Bot API (/api/v1/published/chat) also injects governed HubCore context
         String publishedApiKey = objectMapper.readTree(mockMvc.perform(get("/api/v1/studio/bots/{botId}/api-key", botId)
+                        .param("masked", "false")
                         .with(adminJwt(adminOwner)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).path("apiKey").asText();
@@ -537,6 +539,106 @@ class BotHubCoreControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.fallback").value(true));
         assertThat(hubCoreConfigRepository.findByBotId(botId)).isPresent();
+    }
+
+    @Test
+    void supportsFullBlueSimUrlAutoSplitPaginationHeaderApiKeyAndDestinationRankingEndToEnd() throws Exception {
+        AtomicReference<String> blueSimHeader = new AtomicReference<>();
+        AtomicReference<String> blueSimQuery = new AtomicReference<>();
+        mockHubCoreServer.createContext("/api/open/v1/esim/packages", exchange -> {
+            blueSimHeader.set(exchange.getRequestHeaders().getFirst("apiKey"));
+            blueSimQuery.set(exchange.getRequestURI().getRawQuery());
+            StringBuilder pkgJson = new StringBuilder("{\"code\":200,\"data\":{\"packageList\":[");
+            for (int i = 1; i <= 30; i++) {
+                if (i > 1) pkgJson.append(',');
+                pkgJson.append("""
+                        {"sku":"BS-AF-%d","name":"Afghanistan %dGB","locationCodes":["AF"],"sellingPrice":150000,"costPrice":70000}
+                        """.formatted(i, i));
+            }
+            pkgJson.append("""
+                    ,{"sku":"BS-JP-7D","name":"Japan 10GB 7 Days","locationCodes":["JP"],"sellingPrice":235000,"costPrice":95000}
+                    ,{"sku":"BS-KR-7D","name":"Korea 10GB 7 Days","locationCodes":["KR"],"sellingPrice":210000,"costPrice":85000}
+                    ]}}
+                    """);
+            byte[] bytes = pkgJson.toString().getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        String botId = createBot("BlueSim OpenAPI Bot", false);
+        String fullPastedUrl = "http://127.0.0.1:" + hubCorePort + "/api/open/v1/esim/packages";
+
+        // 1. Saving full URL with default endpointPath ("/api/v1/context") auto-splits into origin + /api/open/v1/esim/packages
+        mockMvc.perform(put("/api/v1/studio/bots/{botId}/hubcore", botId)
+                        .with(adminJwt(adminOwner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "enabled": true,
+                                  "hubCoreUrl": "%s",
+                                  "apiKey": "sk_sandbox_bluesim_key_9988",
+                                  "authHeaderName": "apiKey",
+                                  "endpointPath": "/api/v1/context",
+                                  "allowedFields": ["sku", "name", "locationCodes", "sellingPrice"],
+                                  "blockedFields": ["costPrice"],
+                                  "maxRecords": 2,
+                                  "timeoutMs": 5000
+                                }
+                                """.formatted(fullPastedUrl)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.hubCoreUrl").value("http://127.0.0.1:" + hubCorePort))
+                .andExpect(jsonPath("$.endpointPath").value("/api/open/v1/esim/packages"))
+                .andExpect(jsonPath("$.authHeaderName").value("apiKey"))
+                .andExpect(jsonPath("$.apiKeyConfigured").value(true));
+
+        // 2. Test preview with Vietnamese Japan query auto-sends page=1&size=200 + apiKey header and ranks BS-JP-7D #1!
+        mockMvc.perform(post("/api/v1/studio/bots/{botId}/hubcore/test-preview", botId)
+                        .with(adminJwt(adminOwner))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "sampleQuery": "Gói eSIM đi Nhật Bản 7 ngày"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(true))
+                .andExpect(jsonPath("$.totalRawRecords").value(32))
+                .andExpect(jsonPath("$.returnedRecords").value(2))
+                .andExpect(jsonPath("$.filteredDataPreview[0].sku").value("BS-JP-7D"));
+
+        assertThat(blueSimHeader.get()).isEqualTo("sk_sandbox_bluesim_key_9988");
+        assertThat(blueSimQuery.get()).contains("page=1").contains("size=200");
+
+        // 3. Publish & verify widget runtime chat injects ranked BS-JP-7D record into LLM prompt
+        JsonNode publishRes = objectMapper.readTree(mockMvc.perform(post("/api/v1/studio/bots/{botId}/publish", botId)
+                        .with(adminJwt(adminOwner)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        JsonNode sessionRes = objectMapper.readTree(mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions",
+                        publishRes.path("publicKey").asText())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+
+        capturedLlmMessages.set(List.of());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionRes.path("sessionId").asText())
+                        .header("X-Widget-Token", sessionRes.path("accessToken").asText())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "requestId": "bluesim-widget-1",
+                                  "message": "Cho mình hỏi gói eSIM đi Nhật 7 ngày giá bao nhiêu?"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        assertThat(capturedLlmMessages.get().getFirst().content())
+                .contains("BS-JP-7D", "235000")
+                .doesNotContain("costPrice", "95000");
     }
 
     private String createBot(String name, boolean dialogEnabled) throws Exception {

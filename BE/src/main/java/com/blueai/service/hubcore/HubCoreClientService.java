@@ -23,6 +23,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * SSRF-hardened HTTP GET client for fetching HubCore context payloads with DNS-rebinding IP pinning.
@@ -55,6 +57,7 @@ public class HubCoreClientService {
             "instance-data",
             "0.0.0.0"
     );
+    private static final Pattern SAFE_STATIC_QUERY_PATTERN = Pattern.compile("^[A-Za-z0-9._~=&,+%-]+$");
 
     public record HubCoreFetchResult(
             boolean reachable,
@@ -111,21 +114,37 @@ public class HubCoreClientService {
         }
         String trimmed = rawEndpointPath.trim();
         if (trimmed.length() > 255
-                || !trimmed.startsWith("/")
-                || trimmed.startsWith("//")
-                || trimmed.contains("..")
-                || trimmed.contains("://")
-                || trimmed.contains("\\")
-                || trimmed.contains("?")
                 || trimmed.contains("#")
                 || trimmed.codePoints().anyMatch(cp -> Character.isISOControl(cp) || Character.isWhitespace(cp))) {
-            throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "HUBCORE_ENDPOINT_INVALID",
-                    "Endpoint lấy dữ liệu HubCore phải bắt đầu bằng '/' và không chứa ký tự điều hướng không an toàn."
-            );
+            throw invalidEndpointPath();
+        }
+        int queryIdx = trimmed.indexOf('?');
+        String pathPart = queryIdx >= 0 ? trimmed.substring(0, queryIdx) : trimmed;
+        String queryPart = queryIdx >= 0 ? trimmed.substring(queryIdx + 1) : null;
+        String pathLower = pathPart.toLowerCase(Locale.ROOT);
+        if (pathPart.isEmpty()
+                || !pathPart.startsWith("/")
+                || pathPart.startsWith("//")
+                || pathPart.contains("//")
+                || pathPart.contains("..")
+                || pathPart.contains("://")
+                || pathPart.contains("\\")
+                || pathLower.contains("%2e")
+                || pathLower.contains("%5c")) {
+            throw invalidEndpointPath();
+        }
+        if (queryPart != null && !SAFE_STATIC_QUERY_PATTERN.matcher(queryPart).matches()) {
+            throw invalidEndpointPath();
         }
         return trimmed;
+    }
+
+    private static ApiException invalidEndpointPath() {
+        return new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "HUBCORE_ENDPOINT_INVALID",
+                "Endpoint lấy dữ liệu HubCore phải bắt đầu bằng '/' và không chứa ký tự điều hướng không an toàn."
+        );
     }
 
     public int clampTimeoutMs(Integer timeoutMs) {
@@ -363,9 +382,53 @@ public class HubCoreClientService {
             List<String> allowedScopes
     ) {
         String endpointPath = normalizeEndpointPath(rawEndpointPath);
+        int queryIdx = endpointPath.indexOf('?');
+        String cleanPath = queryIdx >= 0 ? endpointPath.substring(0, queryIdx) : endpointPath;
+        String staticQuery = queryIdx >= 0 ? endpointPath.substring(queryIdx + 1) : null;
+
         String normalizedBase = baseUri.toString().replaceAll("/+$", "");
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(normalizedBase)
-                .path(endpointPath);
+                .path(cleanPath);
+
+        boolean hasPageParam = false;
+        boolean hasSizeParam = false;
+        if (staticQuery != null && !staticQuery.isEmpty()) {
+            for (String pair : staticQuery.split("&")) {
+                if (pair.isEmpty()) {
+                    continue;
+                }
+                int eqIdx = pair.indexOf('=');
+                if (eqIdx < 0) {
+                    String decodedKey = decodeStaticQueryPart(pair);
+                    if ("page".equalsIgnoreCase(decodedKey)) {
+                        hasPageParam = true;
+                    } else if ("size".equalsIgnoreCase(decodedKey)) {
+                        hasSizeParam = true;
+                    }
+                    builder.queryParam(decodedKey);
+                } else {
+                    String decodedKey = decodeStaticQueryPart(pair.substring(0, eqIdx));
+                    String decodedValue = decodeStaticQueryPart(pair.substring(eqIdx + 1));
+                    if ("page".equalsIgnoreCase(decodedKey)) {
+                        hasPageParam = true;
+                    } else if ("size".equalsIgnoreCase(decodedKey)) {
+                        hasSizeParam = true;
+                    }
+                    builder.queryParam(decodedKey, decodedValue);
+                }
+            }
+        }
+
+        String pathNoTrailingSlash = cleanPath.length() > 1 ? cleanPath.replaceAll("/+$", "") : cleanPath;
+        if (pathNoTrailingSlash.toLowerCase(Locale.ROOT).endsWith("/esim/packages")) {
+            if (!hasPageParam) {
+                builder.queryParam("page", "1");
+            }
+            if (!hasSizeParam) {
+                builder.queryParam("size", "200");
+            }
+        }
+
         if (query != null && !query.isBlank()) {
             builder.queryParam("q", query.trim());
         }
@@ -391,6 +454,14 @@ public class HubCoreClientService {
             );
         }
         return targetUri;
+    }
+
+    private static String decodeStaticQueryPart(String rawPart) {
+        try {
+            return UriUtils.decode(rawPart, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException exception) {
+            throw invalidEndpointPath();
+        }
     }
 
     private boolean isProductionProfile() {
@@ -524,6 +595,10 @@ public class HubCoreClientService {
             }
         }
 
+        if (bytes.length == 16) {
+            validateIpv6TransitionAndMetadataRanges(bytes);
+        }
+
         if (address.isAnyLocalAddress() || address.isMulticastAddress() || address.isLinkLocalAddress()) {
             throw ssrfBlocked("Địa chỉ link-local/metadata hoặc multicast bị chặn (SSRF).");
         }
@@ -543,10 +618,11 @@ public class HubCoreClientService {
         if (bytes.length == 4) {
             int b0 = bytes[0] & 0xFF;
             int b1 = bytes[1] & 0xFF;
-            // 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 169.254.0.0/16 (cloud metadata), 224.0.0.0/4+
+            // 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 169.254.0.0/16 (cloud metadata), 198.18.0.0/15 (benchmarking), 224.0.0.0/4+
             if (b0 == 0
                     || (b0 == 100 && (b1 >= 64 && b1 <= 127))
                     || (b0 == 169 && b1 == 254)
+                    || (b0 == 198 && (b1 == 18 || b1 == 19))
                     || b0 >= 224) {
                 throw ssrfBlocked("Dải IP nội bộ/metadata cloud bị chặn để ngăn ngừa SSRF.");
             }
@@ -569,6 +645,51 @@ public class HubCoreClientService {
                 throw ssrfBlocked("Địa chỉ IPv6 nội bộ (ULA/Link-Local) bị chặn để ngăn ngừa SSRF.");
             }
         }
+    }
+
+    private static void validateIpv6TransitionAndMetadataRanges(byte[] bytes) {
+        int w0 = u16(bytes, 0);
+        int w1 = u16(bytes, 2);
+        int w2 = u16(bytes, 4);
+        int w3 = u16(bytes, 6);
+        int w4 = u16(bytes, 8);
+        int w5 = u16(bytes, 10);
+
+        // AWS EC2 IPv6 IMDS & local services (fd00:ec2::/32, including fd00:ec2::254) — ALWAYS blocked
+        if (w0 == 0xFD00 && w1 == 0x0EC2) {
+            throw ssrfBlocked("Địa chỉ AWS IPv6 IMDS (fd00:ec2::/32) bị chặn để ngăn ngừa SSRF.");
+        }
+        // NAT64 well-known prefix (64:ff9b::/96) and local-use prefix (64:ff9b:1::/48)
+        if (w0 == 0x0064 && w1 == 0xFF9B
+                && ((w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0) || w2 == 0x0001)) {
+            throw ssrfBlocked("Địa chỉ IPv6 NAT64 (64:ff9b::) bị chặn để ngăn ngừa SSRF.");
+        }
+        // 6to4 transition range (2002::/16)
+        if (w0 == 0x2002) {
+            throw ssrfBlocked("Địa chỉ IPv6 6to4 (2002::/16) bị chặn để ngăn ngừa SSRF.");
+        }
+        // Teredo (2001:0000::/32), Benchmarking (2001:0002::/48), Documentation (2001:db8::/32)
+        if (w0 == 0x2001 && (w1 == 0x0000 || (w1 == 0x0002 && w2 == 0x0000) || w1 == 0x0DB8)) {
+            throw ssrfBlocked("Địa chỉ IPv6 chuyển tiếp/tài liệu (Teredo/Benchmarking/Documentation) bị chặn (SSRF).");
+        }
+        // SIIT IPv4-translated range (::ffff:0:0/96)
+        if (w0 == 0 && w1 == 0 && w2 == 0 && w3 == 0 && w4 == 0xFFFF && w5 == 0) {
+            throw ssrfBlocked("Địa chỉ IPv6 SIIT chuyển tiếp bị chặn để ngăn ngừa SSRF.");
+        }
+        // Deprecated IPv4-compatible IPv6 (::w.x.y.z, bytes 0..11 == 0, excluding :: and ::1)
+        if (w0 == 0 && w1 == 0 && w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0) {
+            int w6 = u16(bytes, 12);
+            int w7 = u16(bytes, 14);
+            boolean isUnspecified = (w6 == 0 && w7 == 0);
+            boolean isPureIpv6Loopback = (w6 == 0 && w7 == 1);
+            if (!isUnspecified && !isPureIpv6Loopback) {
+                throw ssrfBlocked("Địa chỉ IPv4-compatible IPv6 (::/96) bị chặn để ngăn ngừa SSRF.");
+            }
+        }
+    }
+
+    private static int u16(byte[] bytes, int offset) {
+        return ((bytes[offset] & 0xFF) << 8) | (bytes[offset + 1] & 0xFF);
     }
 
     private static boolean isIpv4MappedIpv6(byte[] bytes) {

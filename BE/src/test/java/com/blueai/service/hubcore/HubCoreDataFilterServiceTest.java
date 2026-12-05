@@ -205,4 +205,63 @@ class HubCoreDataFilterServiceTest {
                 "status", "internalCost", "warehouseBin", "token", "nationalId", "wholeSubObject", "unlistedSecretA"
         );
     }
+
+    @Test
+    void ranksBlueSimEsimPackagesByBilingualDestinationAliasesAndQueryTokensBeforeMaxRecordsTruncation() throws Exception {
+        StringBuilder arr = new StringBuilder("{\"data\":{\"packageList\":[");
+        // 80 alphabetically-earlier non-matching packages (Afghanistan, Albania, ...)
+        for (int i = 1; i <= 80; i++) {
+            if (i > 1) arr.append(',');
+            arr.append("""
+                    {"sku":"BS-AF-%dD","name":"Afghanistan %dGB 7 Days","locationCodes":["AF"],"price":%d}
+                    """.formatted(i, (i % 10) + 1, 100000 + i));
+        }
+        arr.append("""
+                ,{"sku":"BS-MY-7D","name":"Malaysia 10GB 7 Days","locationCodes":["MY"],"price":155000}
+                ,{"sku":"BS-JP-15D","name":"Japan 10GB 15 Days","locationCodes":["JP"],"price":290000}
+                ,{"sku":"BS-JP-7D","name":"Japan Unlimited 7 Days","locationCodes":["JP"],"price":220000}
+                ,{"sku":"BS-KR-5D","name":"South Korea 5GB 5 Days","locationCodes":["KR"],"price":175000}
+                ,{"sku":"BS-US-10D","name":"United States 15GB 10 Days","locationCodes":["US"],"price":320000}
+                """);
+        arr.append("]}}");
+        JsonNode blueSimCatalog = objectMapper.readTree(arr.toString());
+
+        // 1. Vietnamese Japan query with "không giới hạn" (must rank Japan 7D #1, Japan 15D #2, and NOT false-match Korea via "giới hạn")
+        var jpResult = filterService.filter(
+                blueSimCatalog,
+                List.of(),
+                List.of(),
+                List.of(),
+                2,
+                "Tư vấn gói eSIM đi Nhật 7 ngày không giới hạn"
+        );
+        assertThat(jpResult.totalRawRecords()).isEqualTo(85);
+        assertThat(jpResult.returnedRecords()).isEqualTo(2);
+        assertThat(jpResult.filteredRecords().get(0)).containsEntry("sku", "BS-JP-7D");
+        assertThat(jpResult.filteredRecords().get(1)).containsEntry("sku", "BS-JP-15D");
+
+        // 2. Vietnamese "đi Mỹ" / unaccented "di my" ranks US (NOT Malaysia ISO "MY"!)
+        var usAccented = filterService.filter(
+                blueSimCatalog, List.of(), List.of(), List.of(), 1, "Cho mình hỏi gói eSIM đi Mỹ"
+        );
+        assertThat(usAccented.filteredRecords().getFirst()).containsEntry("sku", "BS-US-10D");
+
+        var usUnaccented = filterService.filter(
+                blueSimCatalog, List.of(), List.of(), List.of(), 1, "goi esim di my 10 ngay"
+        );
+        assertThat(usUnaccented.filteredRecords().getFirst()).containsEntry("sku", "BS-US-10D");
+
+        // 3. Vietnamese "đi Mã Lai" / "Malaysia" ranks MY
+        var myResult = filterService.filter(
+                blueSimCatalog, List.of(), List.of(), List.of(), 1, "Gói cước đi Mã Lai 7 ngày"
+        );
+        assertThat(myResult.filteredRecords().getFirst()).containsEntry("sku", "BS-MY-7D");
+
+        // 4. Unmatched generic greeting preserves original catalog order (BS-AF-1D, BS-AF-2D)
+        var fallbackOrder = filterService.filter(
+                blueSimCatalog, List.of(), List.of(), List.of(), 2, "Xin chào shop"
+        );
+        assertThat(fallbackOrder.filteredRecords().get(0)).containsEntry("sku", "BS-AF-1D");
+        assertThat(fallbackOrder.filteredRecords().get(1)).containsEntry("sku", "BS-AF-2D");
+    }
 }

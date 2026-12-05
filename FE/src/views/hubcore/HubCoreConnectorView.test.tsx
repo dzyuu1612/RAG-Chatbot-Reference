@@ -219,4 +219,62 @@ describe('HubCoreConnectorView & IntegrationPanel', () => {
     expect(codeBlock.textContent).toContain('data-customer-email=');
     expect(codeBlock.textContent).not.toContain('internal-hubcore.corp.local');
   });
+
+  it('auto-splits pasted full BlueSim URL with static query params into origin and endpointPath with apiKey header', async () => {
+    const initial = makeSavedConfig({
+      enabled: false,
+      hubCoreUrl: '',
+      apiKeyConfigured: false,
+      apiKeyHint: null,
+      endpointPath: '/api/v1/context',
+    });
+    const api: HubCoreApi = {
+      getHubCoreConfig: vi.fn().mockResolvedValue(initial),
+      saveHubCoreConfig: vi.fn().mockImplementation(async (_botId, payload) => ({
+        ...initial,
+        enabled: payload.enabled,
+        hubCoreUrl: payload.hubCoreUrl,
+        authHeaderName: payload.authHeaderName,
+        endpointPath: payload.endpointPath,
+        apiKeyConfigured: true,
+        apiKeyHint: '••••9988',
+      })),
+      testHubCorePreview: vi.fn(),
+    };
+
+    await act(async () => {
+      root.render(<HubCoreConnectorView botId="bot-bluesim" api={api} />);
+    });
+    await flush();
+
+    const urlInput = host.querySelector<HTMLInputElement>('#hubcore-url-bot-bluesim')!;
+    const endpointInput = host.querySelector<HTMLInputElement>('#hubcore-endpoint-bot-bluesim')!;
+    const apiKeyInput = host.querySelector<HTMLInputElement>('#hubcore-apikey-bot-bluesim')!;
+    const authSelect = host.querySelector<HTMLSelectElement>('#hubcore-auth-header-bot-bluesim')!;
+
+    await act(async () => {
+      setInputValue(urlInput, 'https://api.sandbox.bluesim.com.vn/api/open/v1/esim/packages?page=1&size=200');
+      setInputValue(apiKeyInput, 'sk_sandbox_bluesim_9988');
+      authSelect.value = 'apiKey';
+      authSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    expect(urlInput.value).toBe('https://api.sandbox.bluesim.com.vn');
+    expect(endpointInput.value).toBe('/api/open/v1/esim/packages?page=1&size=200');
+
+    await act(async () => {
+      buttonByText('Lưu cấu hình HubCore').click();
+    });
+    await flush();
+
+    expect(api.saveHubCoreConfig).toHaveBeenCalledWith(
+      'bot-bluesim',
+      expect.objectContaining({
+        hubCoreUrl: 'https://api.sandbox.bluesim.com.vn',
+        endpointPath: '/api/open/v1/esim/packages?page=1&size=200',
+        authHeaderName: 'apiKey',
+        apiKey: 'sk_sandbox_bluesim_9988',
+      }),
+    );
+  });
 });
