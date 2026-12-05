@@ -3,6 +3,7 @@ import type { StudioDialogNode, StudioDialogReply } from '../../api/blueAiApi';
 const legacyShortLocales: Record<string, string> = {
   'zh-TW': 'zh-HK',
   'fr-FR': 'fr',
+  'es-ES': 'es',
   'ru-RU': 'ru',
   'th-TH': 'th',
   'ko-KR': 'ko',

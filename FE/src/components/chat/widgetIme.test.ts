@@ -42,6 +42,7 @@ describe('standalone widget IME submission', () => {
     ['Chinese', '你', '你好，请问价格？'],
     ['Traditional Chinese', '繁體', '請問有支援台灣的 eSIM 方案嗎？'],
     ['Vietnamese', 'Toi muon hoi gia', 'Tôi muốn hỏi giá.'],
+    ['Spanish', 'Cuanto', '¿Cuánto cuesta la eSIM para España?'],
     ['Thai', 'ช่วย', 'ติดตั้ง eSIM บน iPhone ยังไง'],
   ])('confirms %s composition without sending, guards Safari compositionend timing, then sends on the next Enter', async (_language, partial, complete) => {
     vi.useFakeTimers();
@@ -169,6 +170,67 @@ describe('standalone widget IME submission', () => {
     expect(input.value).toBe('Quel forfait pour Paris ?');
   });
 
+  it('handles Spanish Content-Language on 429, !response.ok, 401/410 reconnect failure, and openSession errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'es-ES', 'Retry-After': '19' },
+    }));
+    input.value = '¿Qué plan eSIM sirve para Madrid?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('19 segundos'));
+    expect(input.value).toBe('¿Qué plan eSIM sirve para Madrid?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 502,
+      headers: { 'Content-Language': 'es-ES' },
+    }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('No se pudo enviar el mensaje. Inténtalo de nuevo más tarde.'));
+    expect(input.value).toBe('¿Qué plan eSIM sirve para Madrid?');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 410,
+      headers: { 'Content-Language': 'es-ES' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La sesión de chat ha expirado. Vuelve a enviar tu mensaje para iniciar una nueva sesión.'));
+    expect(input.value).toBe('¿Qué plan eSIM sirve para Madrid?');
+  });
+
+  it('handles Spanish Content-Language on 401 reconnect failure and initial openSession errors', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 401,
+      headers: { 'Content-Language': 'es-ES' },
+    }));
+    fetchMock.mockResolvedValueOnce(new Response(null, {
+      status: 429,
+      headers: { 'Content-Language': 'es-ES', 'Retry-After': '1' },
+    }));
+    input.value = '¿Qué plan eSIM sirve para Madrid?';
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('La sesión de chat ha expirado. Demasiadas solicitudes. Inténtalo de nuevo en 1 segundo.'));
+    expect(input.value).toBe('¿Qué plan eSIM sirve para Madrid?');
+
+    const freshScript = document.createElement('script');
+    freshScript.dataset.botKey = 'ime-widget-es-es-open';
+    freshScript.dataset.apiBase = 'https://example.test';
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(freshScript);
+    new Function(source)();
+    const freshMount = document.querySelector<HTMLElement>('[data-blueai-widget="ime-widget-es-es-open"]')!;
+    try {
+      const freshShadow = freshMount.shadowRoot!;
+      fetchMock.mockResolvedValueOnce(new Response(null, {
+        status: 503,
+        headers: { 'Content-Language': 'es-ES' },
+      }));
+      freshShadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+      await vi.waitFor(() => expect(freshShadow.querySelector('.notice')!.textContent).toBe('El chatbot aún no está publicado o no está disponible temporalmente.'));
+    } finally {
+      freshMount.remove();
+    }
+  });
+
   it('handles Traditional Chinese Content-Language on 429, !response.ok, 401/410 reconnect failure, and openSession errors', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
@@ -235,6 +297,7 @@ describe('standalone widget IME submission', () => {
 
   it.each([
     ['zh-TW', 'WIDGET_RATE_LIMITED', '27', '27 秒'],
+    ['es-ES', 'WIDGET_RATE_LIMITED', '27', '27 segundos'],
     ['fr-FR', 'WIDGET_RATE_LIMITED', '27', '27 secondes'],
     ['ru-RU', 'WIDGET_RATE_LIMITED', '27', 'через 27 сек.'],
     ['th-TH', 'WIDGET_RATE_LIMITED', '27', '27 วินาที'],
