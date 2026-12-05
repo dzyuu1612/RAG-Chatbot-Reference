@@ -205,6 +205,48 @@ describe('Dialog language dictionaries', () => {
     });
   });
 
+  it('prefers es-ES over es over es-419 over es-MX on read and deletes all legacy Spanish aliases on patch', () => {
+    const mxOnly = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        'es-MX': { responseText: 'Qué tal {{location}}', missingEntityPrompt: '¿Qué equipo tienes?' },
+        'fr-FR': { responseText: 'Bonjour' },
+      },
+    };
+    expect(dialogReply(mxOnly, 'es-ES')).toEqual({
+      responseText: 'Qué tal {{location}}',
+      missingEntityPrompt: '¿Qué equipo tienes?',
+    });
+    const mxEdit = patchDialogReply(mxOnly, 'es-ES', { responseText: 'Hola {{location}}' });
+    expect(mxEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'es-ES': { responseText: 'Hola {{location}}', missingEntityPrompt: '¿Qué equipo tienes?' },
+      'fr-FR': { responseText: 'Bonjour' },
+    });
+
+    const allLegacy = {
+      ...node,
+      translations: {
+        en: { responseText: 'Hello' },
+        es: { responseText: 'es-legacy', missingEntityPrompt: 'prompt-es' },
+        'es-419': { responseText: 'latam-legacy' },
+        'es-MX': { responseText: 'mx-legacy' },
+        fr: { responseText: 'fr-legacy' },
+      },
+    };
+    expect(dialogReply(allLegacy, 'es-ES')).toEqual({
+      responseText: 'es-legacy',
+      missingEntityPrompt: 'prompt-es',
+    });
+    const canonicalEdit = patchDialogReply(allLegacy, 'es-ES', { responseText: 'Actualizado' });
+    expect(canonicalEdit.translations).toEqual({
+      en: { responseText: 'Hello' },
+      'es-ES': { responseText: 'Actualizado', missingEntityPrompt: 'prompt-es' },
+      fr: { responseText: 'fr-legacy' },
+    });
+  });
+
   it('prefers pt-PT over pt over pt-BR on read and deletes both legacy Portuguese aliases on patch', () => {
     const ptBrOnly = {
       ...node,

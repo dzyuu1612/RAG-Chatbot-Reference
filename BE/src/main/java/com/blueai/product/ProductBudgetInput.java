@@ -36,7 +36,7 @@ final class ProductBudgetInput {
         ProductCatalogService.Budget value(){return !pending&&amount!=null&&currency!=null ? new ProductCatalogService.Budget(amount,currency) : null;}
         boolean accepts(String text) {
             text=currencyWords(text);
-            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)||text.contains(RussianSalesInput.UNCONFIRMED_CURRENCY)||text.contains(ThaiSalesInput.UNCONFIRMED_CURRENCY))return true;
+            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)||text.contains(TraditionalChineseSalesInput.UNCONFIRMED_MONEY)||text.contains(RussianSalesInput.UNCONFIRMED_CURRENCY)||text.contains(ThaiSalesInput.UNCONFIRMED_CURRENCY))return true;
             if(amount!=null && text.matches("^(?:(?:1|一)人あたり|グループ全体|全員|合計)(?:の)?予算(?:です|でお願いします)?[。.! ]*$"))return false;
             var marker=MARKER.matcher(text);
             boolean limit=false;
@@ -54,7 +54,7 @@ final class ProductBudgetInput {
         }
         void apply(String text) {
             text=currencyWords(text);
-            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
+            if(text.contains(JapaneseSalesInput.UNCONFIRMED_MONEY)||text.contains(TraditionalChineseSalesInput.UNCONFIRMED_MONEY)){amount=null;pending=true;return;}
             if(text.contains(RussianSalesInput.UNCONFIRMED_CURRENCY)||text.contains(ThaiSalesInput.UNCONFIRMED_CURRENCY)){amount=null;currency=null;pending=true;return;}
             if(REMOVE.matcher(text).find()){amount=null;currency=null;pending=false;return;}
             var currencyOnly=CURRENCY.matcher(text.strip());

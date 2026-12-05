@@ -133,9 +133,25 @@ public class RagChatService {
         BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
         requireActiveUser(ownerId);
         String normalizedSlot = question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", "").trim();
+        String foldedSlot = java.text.Normalizer.normalize(
+                        java.text.Normalizer.normalize(normalizedSlot, java.text.Normalizer.Form.NFKC)
+                                .toLowerCase(Locale.ROOT).replace("ß", "ss"),
+                        java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .replace('đ', 'd')
+                .replaceAll("[^\\p{L}\\p{N}]+", " ")
+                .trim();
         boolean needsLocaleForQuota = ReplyLanguages.russianEnabled() && RussianLanguage.isSlot(normalizedSlot)
                 || ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(question)
-                || (ReplyLanguages.russianEnabled() || ReplyLanguages.thaiEnabled())
+                || ReplyLanguages.spanishEnabled() && SpanishLanguage.isNeutralSlot(foldedSlot)
+                || ReplyLanguages.portugueseEnabled() && PortugueseLanguage.isNeutralSlot(foldedSlot)
+                || ReplyLanguages.germanEnabled() && GermanLanguage.isNeutralSlot(foldedSlot)
+                || ReplyLanguages.italianEnabled() && ItalianLanguage.isNeutralSlot(foldedSlot)
+                || ReplyLanguages.traditionalChineseEnabled() && normalizedSlot.matches("\\d+\\s*(?:天|日|週|月|人|張|個)")
+                || (ReplyLanguages.russianEnabled() || ReplyLanguages.thaiEnabled()
+                        || ReplyLanguages.spanishEnabled() || ReplyLanguages.portugueseEnabled()
+                        || ReplyLanguages.germanEnabled() || ReplyLanguages.italianEnabled()
+                        || ReplyLanguages.traditionalChineseEnabled())
                         && normalizedSlot.matches("\\d+(?:[.,]\\d+)?\\s*(?:gb|mb|tb|days?|months?)");
         if (!needsLocaleForQuota) checkUserQuota(ownerId);
         Conversation conversation = findOwnedConversation(ownerId, conversationId);

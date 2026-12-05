@@ -93,6 +93,12 @@ class TraditionalChineseSalesInputTest {
 
         var compositeVnd = parser.parse("去日本 7 天 eSIM 方案，預算 1萬5千越南盾", List.of(), null);
         assertThat(compositeVnd.budget()).isEqualTo(new ProductCatalogService.Budget(new BigDecimal("15000"), "VND"));
+
+        var malformedBudget = new ProductBudgetInput.State();
+        assertThat(malformedBudget.accepts("兩千三千台幣")).isTrue();
+        malformedBudget.apply("兩千三千台幣");
+        assertThat(malformedBudget.pending).isTrue();
+        assertThat(malformedBudget.value()).isNull();
     }
 
     @Test

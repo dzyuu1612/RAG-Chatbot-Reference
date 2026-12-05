@@ -347,6 +347,8 @@ public class BilingualReplyService {
             if (translated == null && "ja-JP".equals(language.code())) translated = node.replyTranslations().get("ja");
             if (translated == null && "fr-FR".equals(language.code())) translated = node.replyTranslations().get("fr");
             if (translated == null && "es-ES".equals(language.code())) translated = node.replyTranslations().get("es");
+            if (translated == null && "es-ES".equals(language.code())) translated = node.replyTranslations().get("es-419");
+            if (translated == null && "es-ES".equals(language.code())) translated = node.replyTranslations().get("es-MX");
             if (translated == null && "pt-PT".equals(language.code())) translated = node.replyTranslations().get("pt");
             if (translated == null && "pt-PT".equals(language.code())) translated = node.replyTranslations().get("pt-BR");
             if (translated == null && "de-DE".equals(language.code())) translated = node.replyTranslations().get("de");

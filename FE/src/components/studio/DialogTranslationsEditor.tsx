@@ -25,7 +25,7 @@ export function DialogTranslationsEditor({ node, onChange, inputClass, labelClas
 }) {
   const [locale, setLocale] = React.useState('en');
   const locales = [...new Set([...languageNames.keys(), ...Object.keys(node.translations ?? {})
-    .filter(code => !['vi', 'ja', 'fr', 'es', 'ru', 'th', 'zh-HK', 'pt', 'pt-BR', 'de', 'de-AT', 'de-CH', 'it', 'it-CH'].includes(code))])];
+    .filter(code => !['vi', 'ja', 'fr', 'es', 'es-419', 'es-MX', 'ru', 'th', 'zh-HK', 'pt', 'pt-BR', 'de', 'de-AT', 'de-CH', 'it', 'it-CH'].includes(code))])];
   const selected = locales.includes(locale) ? locale : 'en';
   const reply = dialogReply(node, selected);
   const language = languageNames.get(selected) ?? selected;

@@ -173,6 +173,8 @@ class PortugueseSalesInputTest {
                 .containsExactly("JP");
         assertThat(ProductCountryMatcher.countryCodes("eSIM para Portugal 7 dias")).containsExactly("PT");
         assertThat(ProductCountryMatcher.countryCodes("Vou para o Brasil")).containsExactly("BR");
+        assertThat(ProductCountryMatcher.countryCodes("eSIM para Omã")).containsExactly("OM");
+        assertThat(ProductCountryMatcher.countryCodes("eSIM para Oman")).containsExactly("OM");
 
         assertThat(parser.parse("Responde em português.", List.of(), null).intent()).isFalse();
         assertThat(parser.parse("Em português por favor.", List.of(), null).intent()).isFalse();
@@ -253,6 +255,31 @@ class PortugueseSalesInputTest {
         assertThat(ProductSalesFlow.browse("Ver todos os planos")).isTrue();
         assertThat(ProductSalesFlow.next("página seguinte")).isTrue();
         assertThat(ProductSalesFlow.quantityChange("alterar para 10 dias")).isTrue();
+
+        var range = ProductTravelDates.parse("de 10 de maio de 2026 a 17 de maio de 2026");
+        assertThat(range.invalid()).isFalse();
+        assertThat(range.range()).isNotNull();
+        assertThat(range.range().start()).isEqualTo(java.time.LocalDate.of(2026, 5, 10));
+        assertThat(range.range().end()).isEqualTo(java.time.LocalDate.of(2026, 5, 17));
+        assertThat(range.range().elapsedDays()).isEqualTo(7);
+
+        var marcoDate = ProductTravelDates.parse("Partida 15 de março de 2026");
+        assertThat(marcoDate.invalid()).isFalse();
+        assertThat(marcoDate.single()).isEqualTo(java.time.LocalDate.of(2026, 3, 15));
+        assertThat(marcoDate.endpoint()).isEqualTo(ProductTravelDates.Endpoint.DEPARTURE);
+
+        var depSingle = ProductTravelDates.parse("Partida em 2026-05-10");
+        assertThat(depSingle.single()).isEqualTo(java.time.LocalDate.of(2026, 5, 10));
+        assertThat(depSingle.endpoint()).isEqualTo(ProductTravelDates.Endpoint.DEPARTURE);
+        var retSingle = ProductTravelDates.parse("Regresso em 2026-05-17");
+        assertThat(retSingle.single()).isEqualTo(java.time.LocalDate.of(2026, 5, 17));
+        assertThat(retSingle.endpoint()).isEqualTo(ProductTravelDates.Endpoint.RETURN);
+
+        assertThat(ProductTravelDates.parse("amanhã").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("próxima semana").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("15 de maio").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("maio").mentioned()).isTrue();
+        assertThat(ProductTravelDates.parse("Marco").mentioned()).isFalse();
 
         for (String support : List.of(
                 "Como posso instalar o meu eSIM no iPhone?",

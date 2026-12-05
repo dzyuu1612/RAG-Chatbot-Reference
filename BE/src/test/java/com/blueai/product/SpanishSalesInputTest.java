@@ -221,6 +221,25 @@ class SpanishSalesInputTest {
         assertThat(ProductSalesFlow.next("página siguiente")).isTrue();
         assertThat(ProductSalesFlow.quantityChange("cambiar a 10 días")).isTrue();
 
+        var range = ProductTravelDates.parse("del 10 de mayo de 2026 al 17 de mayo de 2026");
+        assertThat(range.invalid()).isFalse();
+        assertThat(range.range()).isNotNull();
+        assertThat(range.range().start()).isEqualTo(java.time.LocalDate.of(2026, 5, 10));
+        assertThat(range.range().end()).isEqualTo(java.time.LocalDate.of(2026, 5, 17));
+        assertThat(range.range().elapsedDays()).isEqualTo(7);
+
+        var depSingle = ProductTravelDates.parse("Salida el 2026-05-10");
+        assertThat(depSingle.single()).isEqualTo(java.time.LocalDate.of(2026, 5, 10));
+        assertThat(depSingle.endpoint()).isEqualTo(ProductTravelDates.Endpoint.DEPARTURE);
+        var retSingle = ProductTravelDates.parse("Regreso el 2026-05-17");
+        assertThat(retSingle.single()).isEqualTo(java.time.LocalDate.of(2026, 5, 17));
+        assertThat(retSingle.endpoint()).isEqualTo(ProductTravelDates.Endpoint.RETURN);
+
+        assertThat(ProductTravelDates.parse("mañana").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("próxima semana").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("15 de mayo").invalid()).isTrue();
+        assertThat(ProductTravelDates.parse("mayo").mentioned()).isTrue();
+
         for (String support : List.of(
                 "¿Cómo puedo instalar mi eSIM en iPhone?",
                 "No funciona la itinerancia de datos y estoy sin señal",

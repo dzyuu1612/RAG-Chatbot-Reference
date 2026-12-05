@@ -301,6 +301,26 @@ class SpanishLanguageSupportTest {
                 false, "", null, List.of(), List.of(), List.of(node));
         assertThat(replies.dialogSnapshot(snapshot, es).dialogNodes().getFirst().responseText())
                 .isEqualTo("¡Hola, bienvenido!");
+
+        var latamNode = new BotStudioDtos.DialogNodeInput(
+                "welcome", DialogNodeType.WELCOME, null, null, null, null, null,
+                "Xin chào", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 0,
+                DialogContextReusePolicy.NONE, null, null, null,
+                Map.of("es-419", new BotStudioDtos.DialogReplyInput("¡Hola LatAm!", null, null)));
+        var latamSnapshot = new BotSnapshot(1, "bot", "owner", "Bot", "", 1, "vi", "Asia/Ho_Chi_Minh",
+                false, "", null, List.of(), List.of(), List.of(latamNode));
+        assertThat(replies.dialogSnapshot(latamSnapshot, es).dialogNodes().getFirst().responseText())
+                .isEqualTo("¡Hola LatAm!");
+
+        var mxNode = new BotStudioDtos.DialogNodeInput(
+                "welcome", DialogNodeType.WELCOME, null, null, null, null, null,
+                "Xin chào", null, DialogNextStep.WAIT_FOR_REPLY, null, null, 0,
+                DialogContextReusePolicy.NONE, null, null, null,
+                Map.of("es-MX", new BotStudioDtos.DialogReplyInput("¡Hola México!", null, null)));
+        var mxSnapshot = new BotSnapshot(1, "bot", "owner", "Bot", "", 1, "vi", "Asia/Ho_Chi_Minh",
+                false, "", null, List.of(), List.of(), List.of(mxNode));
+        assertThat(replies.dialogSnapshot(mxSnapshot, es).dialogNodes().getFirst().responseText())
+                .isEqualTo("¡Hola México!");
     }
 
     @Test

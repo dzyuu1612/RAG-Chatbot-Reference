@@ -286,6 +286,11 @@ final class ProductCountryMatcher {
                             || before.matches("(?s).*\\b(?:cong hoa|di|den|sang|toi|nuoc|quoc gia|esim|sim|goi|du lich)\\s+$");
             if (allowed) matches.add(new CountryMatch(sec.start(), sec.end(), "CZ"));
         }
+        // Keep Portuguese "Omã" (OM) distinct from German "Oma" (grandmother).
+        var oma = Pattern.compile("(?iu)(?<!\\p{L})omã(?!\\p{L})").matcher(base);
+        while (oma.find()) {
+            matches.add(new CountryMatch(oma.start(), oma.end(), "OM"));
+        }
     }
 
     private static void addShorthandMatches(String base, String folded, boolean countrySlot, List<CountryMatch> matches) {
@@ -376,7 +381,7 @@ final class ProductCountryMatcher {
                 if (language.equals(thaiLocale) && ThaiSalesInput.PLACES.containsKey(normalized)) {
                     continue;
                 }
-                if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized)) {
+                if (!DIACRITIC_SENSITIVE_VI_COUNTRIES.contains(normalized) && !"oma".equals(normalized)) {
                     countries.put(normalized, code);
                 }
             }

@@ -180,6 +180,8 @@ class GermanSalesInputTest {
                 .containsExactly("AT");
         assertThat(ProductCountryMatcher.countryCodes("eSIM für die Schweiz 7 Tage"))
                 .containsExactly("CH");
+        assertThat(ProductCountryMatcher.countryCodes("Ich brauche eine eSIM für meine Oma in Japan"))
+                .containsExactly("JP");
 
         assertThat(parser.parse("Antworten Sie auf Deutsch.", List.of(), null).intent()).isFalse();
         assertThat(parser.parse("Deutsch bitte.", List.of(), null).intent()).isFalse();
