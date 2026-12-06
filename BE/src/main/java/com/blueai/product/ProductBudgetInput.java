@@ -2,6 +2,7 @@ package com.blueai.product;
 
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** A missing currency remains a pending field; it is never guessed or converted. */
@@ -21,6 +22,35 @@ final class ProductBudgetInput {
         String folded=("dong".equals(lower)||"đ".equals(lower))?"vnd":lower;
         return folded.matches("vnd|usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|inr|lak|khr|sar|aed|qar|kwd|egp|mad")?folded.toUpperCase(Locale.ROOT):null;
     }
+    private static final String FOREIGN_CURRENCIES="usd|eur|chf|brl|gbp|cny|jpy|krw|twd|hkd|mxn|inr|lak|khr|sar|aed|qar|kwd|egp|mad";
+    private static final Pattern VI_TRIEU_DIGIT=Pattern.compile("(?iu)(?<![a-z0-9.])(\\d+)\\s*(?:triệu|trieu|tr)\\s*(\\d)(?!\\d)(?!\\s*(?:"+FOREIGN_CURRENCIES+"))(?:\\s*(vnd|đ|₫|dong))?(?!\\p{L})");
+    private static final Pattern VI_TRIEU_HALF=Pattern.compile("(?iu)(?<![a-z0-9.])(\\d+)\\s*(?:triệu|trieu|tr)\\s*(?:rưỡi|ruoi)(?!\\p{L})(?!\\s*(?:"+FOREIGN_CURRENCIES+"))(?:\\s*(vnd|đ|₫|dong))?(?!\\p{L})");
+    private static final Pattern VI_TRIEU_AMOUNT=Pattern.compile("(?iu)(?<![a-z0-9.])(\\d+(?:[.,]\\d+)?)\\s*(?:triệu|trieu|tr)(?!\\p{L})(?:\\s*(vnd|đ|₫|dong|"+FOREIGN_CURRENCIES+")(?!\\p{L}))?");
+    private static String normalizeVietnameseTrieu(String text) {
+        var digitMatcher=VI_TRIEU_DIGIT.matcher(text);
+        StringBuilder digitOut=new StringBuilder();
+        while(digitMatcher.find()) {
+            boolean hasExplicitVnd=digitMatcher.group(3)!=null;
+            if(!hasExplicitVnd&&NON_MONEY_UNIT.matcher(text.substring(digitMatcher.end())).find()) {
+                digitMatcher.appendReplacement(digitOut,Matcher.quoteReplacement(digitMatcher.group()));
+            }else {
+                digitMatcher.appendReplacement(digitOut,Matcher.quoteReplacement(digitMatcher.group(1)+"."+digitMatcher.group(2)+" trieu vnd"));
+            }
+        }
+        digitMatcher.appendTail(digitOut);
+        String withHalf=VI_TRIEU_HALF.matcher(digitOut.toString()).replaceAll("$1.5 trieu vnd");
+        var amountMatcher=VI_TRIEU_AMOUNT.matcher(withHalf);
+        StringBuilder out=new StringBuilder();
+        while(amountMatcher.find()) {
+            String rawNum=amountMatcher.group(1);
+            String normalizedNum=rawNum.matches("\\d+,\\d{1,2}")?rawNum.replace(',','.'):rawNum;
+            String suffix=amountMatcher.group(2);
+            String currency=suffix==null?"vnd":("đ".equals(suffix)||"₫".equals(suffix)||"dong".equalsIgnoreCase(suffix)?"vnd":suffix.toLowerCase(Locale.ROOT));
+            amountMatcher.appendReplacement(out,Matcher.quoteReplacement(normalizedNum+" trieu "+currency));
+        }
+        amountMatcher.appendTail(out);
+        return out.toString();
+    }
     private static String currencyWords(String text) {
         String preserved=text
                 .replaceAll("(?iu)(\\d(?:\\s*(?:k|nghìn|nghin|ngàn|ngan|triệu|trieu))?)\\s*[đ₫](?!\\p{L})","$1 vnd")
@@ -31,7 +61,7 @@ final class ProductBudgetInput {
                 .replaceAll("베트남\\s*동","vnd").replaceAll("미국\\s*달러","usd")
                 .replaceAll("(\\d+(?:[.,]\\d+)*)(\\s*(?:만|천)?\\s*)원","$1$2 krw");
         value=ProductQuantities.foldRemainingNativeDigits(value);
-        return value.replaceFirst("^원(?=[.!。 ]*$)","krw");
+        return normalizeVietnameseTrieu(value.replaceFirst("^원(?=[.!。 ]*$)","krw"));
     }
     static final class State {
         BigDecimal amount;String currency;boolean pending;
@@ -112,7 +142,10 @@ final class ProductBudgetInput {
                 else if(number.indexOf(',')>=0)throw new NumberFormatException();
                 amount=new BigDecimal(number);
                 String multiplier=matcher.group(3);
-                if(multiplier!=null)amount=amount.multiply(BigDecimal.valueOf(Set.of("trieu","million").contains(multiplier)?1_000_000:"만".equals(multiplier)?10000:1000));
+                if(multiplier!=null) {
+                    amount=amount.multiply(BigDecimal.valueOf(Set.of("trieu","million").contains(multiplier)?1_000_000:"만".equals(multiplier)?10000:1000));
+                    if(amount.scale()>0&&amount.stripTrailingZeros().scale()<=0)amount=amount.setScale(0);
+                }
                 if(amount.signum()<0||amount.precision()>30)throw new NumberFormatException();
             }catch(NumberFormatException invalid){amount=null;}
             applyCurrency(prefix==null||prefix.equals(code) ? normalizeCurrency(code) : null);

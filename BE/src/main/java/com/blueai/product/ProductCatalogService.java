@@ -108,7 +108,14 @@ public class ProductCatalogService {
     }
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdviceSnapshot adviceSnapshot(Set<String> countries,Integer days,Budget budget,String exactSku,ProductDataRequirement data,ProductSalesRequirements requirements) {
-        return filteredAdviceSnapshot(days, budget, data, requirements, exactSku == null, (root, cb) -> {
+        String singleCountry = null;
+        if (exactSku == null && countries != null && countries.size() == 1) {
+            String candidate = countries.iterator().next();
+            if (candidate != null && !candidate.isBlank()) {
+                singleCountry = candidate.strip().toUpperCase(Locale.ROOT);
+            }
+        }
+        return filteredAdviceSnapshot(days, budget, data, requirements, exactSku == null, singleCountry, (root, cb) -> {
             var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
             if (countries != null) {
                 for (String country : countries) predicates.add(cb.like(root.get("locationCodes"), "%|" + country + "|%"));
@@ -121,10 +128,10 @@ public class ProductCatalogService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdviceSnapshot adviceSnapshotByRegion(String region, Integer days, Budget budget, ProductDataRequirement data, ProductSalesRequirements requirements) {
         if (region == null || region.isBlank()) {
-            return filteredAdviceSnapshot(days, budget, data, requirements, false, null);
+            return filteredAdviceSnapshot(days, budget, data, requirements, false, null, null);
         }
         String normalizedRegion = region.strip().toLowerCase(Locale.ROOT);
-        return filteredAdviceSnapshot(days, budget, data, requirements, true,
+        return filteredAdviceSnapshot(days, budget, data, requirements, true, null,
                 (root, cb) -> List.of(cb.equal(cb.lower(root.get("region")), normalizedRegion)));
     }
 
@@ -132,10 +139,10 @@ public class ProductCatalogService {
     public AdviceSnapshot adviceSnapshotByBundle(String bundleQuery, Integer days, Budget budget, ProductDataRequirement data, ProductSalesRequirements requirements) {
         String normalized = bundleQuery == null ? "" : normalize(bundleQuery).strip();
         if (normalized.isEmpty()) {
-            return filteredAdviceSnapshot(days, budget, data, requirements, false, null);
+            return filteredAdviceSnapshot(days, budget, data, requirements, false, null, null);
         }
         String escaped = escapeLike(normalized);
-        return filteredAdviceSnapshot(days, budget, data, requirements, true,
+        return filteredAdviceSnapshot(days, budget, data, requirements, true, null,
                 (root, cb) -> List.of(cb.like(root.get("searchText"), "%" + escaped + "%", '\\')));
     }
 
@@ -152,6 +159,7 @@ public class ProductCatalogService {
             ProductDataRequirement data,
             ProductSalesRequirements requirements,
             boolean allowShorter,
+            String singleCountry,
             ExtraPredicates extraPredicates) {
         if (!properties.adviceConfigured()) return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         if (budget != null && !properties.isSellingPriceCurrencyConfirmed())
@@ -161,7 +169,30 @@ public class ProductCatalogService {
         if (!fresh(latest)) return new AdviceSnapshot(Availability.STALE, List.of());
         if (extraPredicates == null) return new AdviceSnapshot(Availability.READY, List.of());
         ProductSalesRequirements effectiveRequirements = requirements == null ? ProductSalesRequirements.empty() : requirements;
-        Specification<Product> base = currentSourceSpec().and((root, query, cb) -> {
+        Sort priceAscSort = Sort.by("currencyCode", "sellingPrice", "sku");
+        if (singleCountry != null) {
+            Specification<Product> singleBase = adviceSnapshotBaseSpec(
+                    latest, budget, (root, cb) -> List.of(cb.equal(root.get("locationCodes"), "|" + singleCountry + "|")));
+            Specification<Product> singleSpec = days == null ? singleBase
+                    : singleBase.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
+            List<ProductFacts> singleFacts = eligible(singleSpec, priceAscSort, data, effectiveRequirements);
+            if (!singleFacts.isEmpty()) {
+                return new AdviceSnapshot(Availability.READY, singleFacts);
+            }
+        }
+        Specification<Product> base = adviceSnapshotBaseSpec(latest, budget, extraPredicates);
+        Specification<Product> spec = days == null ? base : base.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
+        List<ProductFacts> eligible = eligible(spec, priceAscSort, data, effectiveRequirements);
+        List<ProductFacts> shorter = List.of();
+        if (eligible.isEmpty() && days != null && days > 0 && allowShorter) {
+            var shorterSpec = base.and((root, query, cb) -> cb.and(cb.greaterThan(root.get("durationDays"), 0), cb.lessThan(root.get("durationDays"), days)));
+            shorter = eligible(shorterSpec, Sort.by(Sort.Order.desc("durationDays"), Sort.Order.asc("currencyCode"), Sort.Order.asc("sellingPrice"), Sort.Order.asc("sku")), data, effectiveRequirements);
+        }
+        return new AdviceSnapshot(Availability.READY, eligible, shorter);
+    }
+
+    private Specification<Product> adviceSnapshotBaseSpec(Product latest, Budget budget, ExtraPredicates extraPredicates) {
+        return currentSourceSpec().and((root, query, cb) -> {
             var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
             predicates.add(cb.equal(root.get("snapshotId"), latest.getSnapshotId()));
             predicates.addAll(extraPredicates.build(root, cb));
@@ -171,14 +202,6 @@ public class ProductCatalogService {
             }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
-        Specification<Product> spec = days == null ? base : base.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
-        List<ProductFacts> eligible = eligible(spec, Sort.by("currencyCode", "sellingPrice", "sku"), data, effectiveRequirements);
-        List<ProductFacts> shorter = List.of();
-        if (eligible.isEmpty() && days != null && days > 0 && allowShorter) {
-            var shorterSpec = base.and((root, query, cb) -> cb.and(cb.greaterThan(root.get("durationDays"), 0), cb.lessThan(root.get("durationDays"), days)));
-            shorter = eligible(shorterSpec, Sort.by(Sort.Order.desc("durationDays"), Sort.Order.asc("currencyCode"), Sort.Order.asc("sellingPrice"), Sort.Order.asc("sku")), data, effectiveRequirements);
-        }
-        return new AdviceSnapshot(Availability.READY, eligible, shorter);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -252,6 +275,22 @@ public class ProductCatalogService {
             ProductSalesRequirements requirements,
             SortOrder sortOrder,
             int limit) {
+        return searchForLlmTool(countries, region, bundleQuery, minDays, maxBudget, data, requirements, sortOrder, limit, false);
+    }
+
+    /** Bounded read-only catalog search for LLM tool resolution with optional single-country priority. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AdviceSnapshot searchForLlmTool(
+            Set<String> countries,
+            String region,
+            String bundleQuery,
+            Integer minDays,
+            Budget maxBudget,
+            ProductDataRequirement data,
+            ProductSalesRequirements requirements,
+            SortOrder sortOrder,
+            int limit,
+            boolean preferSingleCountry) {
         if (!properties.adviceConfigured()) {
             return new AdviceSnapshot(Availability.UNAVAILABLE, List.of());
         }
@@ -269,10 +308,44 @@ public class ProductCatalogService {
         ProductSalesRequirements effectiveRequirements = requirements == null ? ProductSalesRequirements.empty() : requirements;
         SortOrder effectiveSort = sortOrder == null ? SortOrder.PRICE_ASC : sortOrder;
         String normalizedBundle = bundleQuery == null ? "" : normalize(bundleQuery).strip();
-        Specification<Product> spec = currentSourceSpec().and((root, query, cb) -> {
+        String singleCountry = null;
+        if (preferSingleCountry && countries != null && countries.size() == 1
+                && (region == null || region.isBlank())
+                && normalizedBundle.isEmpty()) {
+            String candidate = countries.iterator().next();
+            if (candidate != null && !candidate.isBlank()) {
+                singleCountry = candidate.strip().toUpperCase(Locale.ROOT);
+            }
+        }
+        if (singleCountry != null) {
+            Specification<Product> singleSpec = buildSearchForLlmToolSpec(
+                    latest.getSnapshotId(), null, singleCountry, region, normalizedBundle, minDays, maxBudget);
+            List<ProductFacts> singleFacts = executeSearchForLlmTool(
+                    singleSpec, boundedLimit, data, effectiveRequirements, effectiveSort);
+            if (!singleFacts.isEmpty()) {
+                return new AdviceSnapshot(Availability.READY, singleFacts);
+            }
+        }
+        Specification<Product> spec = buildSearchForLlmToolSpec(
+                latest.getSnapshotId(), countries, null, region, normalizedBundle, minDays, maxBudget);
+        return new AdviceSnapshot(Availability.READY,
+                executeSearchForLlmTool(spec, boundedLimit, data, effectiveRequirements, effectiveSort));
+    }
+
+    private Specification<Product> buildSearchForLlmToolSpec(
+            String snapshotId,
+            Set<String> countries,
+            String singleCountry,
+            String region,
+            String normalizedBundle,
+            Integer minDays,
+            Budget maxBudget) {
+        return currentSourceSpec().and((root, query, cb) -> {
             var predicates = new ArrayList<jakarta.persistence.criteria.Predicate>();
-            predicates.add(cb.equal(root.get("snapshotId"), latest.getSnapshotId()));
-            if (countries != null) {
+            predicates.add(cb.equal(root.get("snapshotId"), snapshotId));
+            if (singleCountry != null) {
+                predicates.add(cb.equal(root.get("locationCodes"), "|" + singleCountry + "|"));
+            } else if (countries != null) {
                 for (String country : countries) {
                     if (country != null && !country.isBlank()) {
                         predicates.add(cb.like(root.get("locationCodes"), "%|" + country.strip().toUpperCase(Locale.ROOT) + "|%"));
@@ -294,7 +367,14 @@ public class ProductCatalogService {
             }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         });
+    }
 
+    private List<ProductFacts> executeSearchForLlmTool(
+            Specification<Product> spec,
+            int boundedLimit,
+            ProductDataRequirement data,
+            ProductSalesRequirements effectiveRequirements,
+            SortOrder effectiveSort) {
         if (effectiveSort == SortOrder.PRICE_SPREAD) {
             int cheapestCount = Math.max(1, boundedLimit / 2);
             int expensiveCount = Math.max(1, boundedLimit - cheapestCount);
@@ -312,7 +392,7 @@ public class ProductCatalogService {
                 if (merged.size() >= boundedLimit) break;
                 merged.putIfAbsent(fact.sku(), fact);
             }
-            return new AdviceSnapshot(Availability.READY, List.copyOf(merged.values()));
+            return List.copyOf(merged.values());
         }
         if (effectiveSort == SortOrder.DATA_DESC) {
             List<ProductFacts> pool = new ArrayList<>(
@@ -320,7 +400,7 @@ public class ProductCatalogService {
             pool.sort(((Comparator<ProductFacts>) ProductCatalogService::compareDataDescending)
                     .thenComparing(ProductFacts::sellingPrice, Comparator.nullsLast(BigDecimal::compareTo))
                     .thenComparing(ProductFacts::sku, Comparator.nullsLast(String::compareTo)));
-            return new AdviceSnapshot(Availability.READY, pool.stream().limit(boundedLimit).toList());
+            return pool.stream().limit(boundedLimit).toList();
         }
 
         Sort sort = switch (effectiveSort) {
@@ -333,7 +413,7 @@ public class ProductCatalogService {
                     Sort.Order.asc("sku"));
             case PRICE_SPREAD, DATA_DESC -> throw new IllegalStateException("Handled above");
         };
-        return new AdviceSnapshot(Availability.READY, eligible(spec, sort, data, effectiveRequirements, 0, boundedLimit));
+        return eligible(spec, sort, data, effectiveRequirements, 0, boundedLimit);
     }
 
     private static int compareDataDescending(ProductFacts a, ProductFacts b) {
