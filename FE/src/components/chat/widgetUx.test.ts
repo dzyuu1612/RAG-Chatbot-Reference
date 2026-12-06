@@ -375,4 +375,74 @@ describe('standalone widget UX, 18-lang chrome, persistence, copy & CSP', () => 
     expect(themeInitSource).toContain("localStorage.getItem('blueai-theme')");
     expect(nginxConf).toMatch(/location\s*=\s*\/widget\.js\s*\{[\s\S]*Cache-Control\s+"public, max-age=300, stale-while-revalidate=3600";/);
   });
+
+  it('hides idle textarea vertical scrollbar until scrollHeight exceeds 112px and resets when cleared or submitted', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/sessions?')) {
+        return new Response(JSON.stringify({
+          sessionId: 'sess-scroll',
+          accessToken: 'tok-scroll',
+          welcome: { message: 'Ready' },
+        }), { status: 201, headers: { 'Content-Language': 'en' } });
+      }
+      return new Response(JSON.stringify({
+        requestId: 'req-scroll',
+        result: { message: 'Received' },
+      }), { status: 200, headers: { 'Content-Language': 'en' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { shadow } = mountWidget({ botKey: 'scroll-bot', lang: 'en' });
+    const css = shadow.querySelector('style')!.textContent!;
+    expect(css).toMatch(/\.input\s*\{[^}]*overflow-y:\s*hidden;\s*scrollbar-width:\s*thin;/);
+    expect(css).not.toMatch(/\.input\s*\{[^}]*overflow-y:\s*auto;/);
+
+    const textarea = shadow.querySelector<HTMLTextAreaElement>('textarea.input')!;
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    let mockScrollHeight = 41;
+    Object.defineProperty(textarea, 'scrollHeight', {
+      configurable: true,
+      get: () => (textarea.value === '' ? 41 : mockScrollHeight),
+    });
+
+    // At or below 112px: overflowY remains hidden
+    textarea.value = 'Line 1\nLine 2';
+    mockScrollHeight = 84;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(textarea.style.height).toBe('84px');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    mockScrollHeight = 112;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(textarea.style.height).toBe('112px');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    // Above 112px: caps height at 112px and switches overflowY to auto
+    mockScrollHeight = 160;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(textarea.style.height).toBe('112px');
+    expect(textarea.style.overflowY).toBe('auto');
+
+    // When cleared via input: returns to hidden
+    textarea.value = '';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(textarea.style.height).toBe('41px');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    // Open session, type overflowing text, and submit: resets overflowY to hidden
+    shadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.status')!.textContent).toBe('Ready'));
+
+    textarea.value = 'Long message exceeding max composer height';
+    mockScrollHeight = 160;
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(textarea.style.overflowY).toBe('auto');
+    expect(textarea.style.height).toBe('112px');
+
+    shadow.querySelector<HTMLButtonElement>('.send')!.click();
+    await vi.waitFor(() => expect(textarea.value).toBe(''));
+    expect(textarea.style.height).toBe('41px');
+    expect(textarea.style.overflowY).toBe('hidden');
+  });
 });

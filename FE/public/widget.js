@@ -538,7 +538,7 @@
     .starter-chip { border: 1px solid #cbd5e1; border-radius: 14px; background: white; color: #1e293b; padding: 6px 11px; font-size: 12px; line-height: 1.4; cursor: pointer; text-align: start; unicode-bidi: plaintext; transition: border-color .15s, background .15s; }
     .starter-chip:hover { border-color: var(--blueai-primary); background: #eff6ff; }
     .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; background: white; }
-    .input { flex: 1; min-width: 0; border: 1px solid #cbd5e1; border-radius: 14px; padding: 9px 12px; color: #0f172a; background: white; outline: none; resize: none; overflow-y: auto; min-height: 41px; max-height: 112px; line-height: 1.45; unicode-bidi: plaintext; text-align: start; }
+    .input { flex: 1; min-width: 0; border: 1px solid #cbd5e1; border-radius: 14px; padding: 9px 12px; color: #0f172a; background: white; outline: none; resize: none; overflow-y: hidden; scrollbar-width: thin; min-height: 41px; max-height: 112px; line-height: 1.45; unicode-bidi: plaintext; text-align: start; }
     .input:focus { border-color: var(--blueai-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blueai-primary) 16%, transparent); }
     .send { width: 41px; height: 41px; flex: 0 0 auto; border: 0; border-radius: 13px; color: white; background: var(--blueai-primary); cursor: pointer; display: grid; place-items: center; }
     .send:disabled { opacity: .45; cursor: wait; }
@@ -652,10 +652,12 @@
 
   const resizeInput = () => {
     input.style.height = 'auto';
-    const nextHeight = Math.min(input.scrollHeight || 0, 112);
+    const scrollH = input.scrollHeight || 0;
+    const nextHeight = Math.min(scrollH, 112);
     if (nextHeight > 0) {
       input.style.height = `${nextHeight}px`;
     }
+    input.style.overflowY = scrollH > 112 ? 'auto' : 'hidden';
   };
   input.addEventListener('input', resizeInput);
 
@@ -762,6 +764,7 @@
   };
 
   applyLocaleChrome();
+  resizeInput();
 
   input.addEventListener('compositionstart', () => {
     composing = true;
