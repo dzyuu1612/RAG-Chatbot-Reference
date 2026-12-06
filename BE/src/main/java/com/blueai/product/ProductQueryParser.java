@@ -297,10 +297,13 @@ final class ProductQueryParser {
             Integer bare = ProductSalesFlow.bareDays(Normalizer.normalize(text, Normalizer.Form.NFKC));
             if (bare != null) durations = List.of(bare);
         }
+        boolean hadDisplayedSkusBeforeTurn = !state.displayedSkus.isEmpty();
         boolean comparing = COMPARE.matcher(text).find();
         boolean budgetInput = priceChoice == null && trip.budget.accepts(turn);
         boolean destinationChange = CHANGE_DESTINATION.matcher(text).find() && !ProductSalesFlow.quantityChange(turn);
-        boolean requirementsInput = !ProductSalesRequirements.update(trip.requirements, turn, budgetInput || trip.budget.amount != null).equals(trip.requirements);
+        boolean requirementsInput = !ProductSalesRequirements.update(
+                trip.requirements, turn, shouldCheckBudgetScope(trip, budgetInput, hadDisplayedSkusBeforeTurn))
+                .equals(trip.requirements);
         boolean support = isSupportQuery(text);
         boolean next = trip.active && trip.flow.mode() == ProductSalesFlow.Mode.BROWSE && ProductSalesFlow.next(text);
         boolean misplacedNumber = trip.active && trip.flow.awaiting() == ProductSalesFlow.Slot.COUNTRY && ProductQuantities.foldRemainingNativeDigits(text).matches("[0-9０-９]{1,4}");
@@ -465,7 +468,8 @@ final class ProductQueryParser {
         }
         boolean currentTurnAssertsCapability = ProductSalesRequirements.update(
                 ProductSalesRequirements.empty(), turn, false).pending().contains(ProductSalesRequirements.Clarification.CAPABILITIES);
-        trip.requirements = ProductSalesRequirements.update(trip.requirements, turn, budgetInput || trip.budget.amount != null);
+        trip.requirements = ProductSalesRequirements.update(
+                trip.requirements, turn, shouldCheckBudgetScope(trip, budgetInput, hadDisplayedSkusBeforeTurn));
         if (!destinations.isEmpty()) {
             trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION, false);
         } else if (destinationChange && !LANG_CHANGE_EXCLUSION.matcher(text).find()) {
@@ -739,6 +743,15 @@ final class ProductQueryParser {
                 || LaoSalesInput.enabled(rawTurn)
                 || KhmerSalesInput.enabled(rawTurn)
                 || ArabicSalesInput.enabled(rawTurn);
+    }
+
+    private static boolean shouldCheckBudgetScope(
+            TripContext trip, boolean budgetInput, boolean hadDisplayedSkusBeforeTurn) {
+        if (budgetInput || trip.budget.pending) return true;
+        if (trip.budget.amount == null) return false;
+        return trip.requirements.pending().contains(ProductSalesRequirements.Clarification.BUDGET_SCOPE)
+                || trip.requirements.quantity() == null
+                || !hadDisplayedSkusBeforeTurn;
     }
 
     static boolean isSupportQuery(String normalizedText) {

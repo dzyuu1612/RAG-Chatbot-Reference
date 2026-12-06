@@ -219,4 +219,60 @@ class ProductSmoothFlowTest {
         assertThat(userPrompt).contains("quantity=2");
         assertThat(second.grounding().continuation().requirements().quantity()).isEqualTo(2);
     }
+
+    @Test
+    void explicitCheckoutAfterDisplayedMultiCountryCouplePlansDoesNotFalselyTriggerBudgetScope() {
+        ProductFacts cheap = plans.get(0);
+        ProductFacts pro = plans.get(1);
+        Map<String, String> signatures = Map.of(
+                cheap.sku(), ProductSelection.quoteSignature(cheap),
+                pro.sku(), ProductSelection.quoteSignature(pro)
+        );
+        ProductSalesRequirements priorReq = new ProductSalesRequirements(
+                null,
+                Set.of(),
+                2,
+                false,
+                Set.of(),
+                List.of(
+                        new ProductSalesRequirements.TravelLeg(Set.of("TH"), 4),
+                        new ProductSalesRequirements.TravelLeg(Set.of("SG"), 3),
+                        new ProductSalesRequirements.TravelLeg(Set.of("MY"), 2)
+                ));
+        ProductConversationState savedState = new ProductConversationState(
+                1,
+                Set.of("TH", "SG", "MY"),
+                List.of(9),
+                false,
+                true,
+                false,
+                false,
+                null,
+                null,
+                "1200000",
+                "VND",
+                false,
+                null,
+                false,
+                null,
+                false,
+                List.of("APAC-10D-CHEAP", "APAC-10D-PRO"),
+                priorReq,
+                ProductSalesFlow.advice(),
+                null,
+                null,
+                signatures);
+
+        String checkoutTurn = "Ok vậy chốt cho mình gói khu vực 10 ngày rẻ nhất đó cho 2 vợ chồng nhé";
+        ProductAdvisor.Grounding grounding = advisor.grounding(checkoutTurn, List.of(), true, savedState);
+
+        assertThat(grounding.details()).doesNotContain(ProductAdvisor.Detail.BUDGET_SCOPE);
+        assertThat(grounding.isOrderSelection()).isTrue();
+        assertThat(grounding.selectedProduct()).contains(cheap);
+        assertThat(grounding.facts()).extracting(ProductFacts::sku).containsExactly("APAC-10D-CHEAP");
+
+        ProductAdvisor.Grounding control = advisor.grounding(
+                "Recommend USA eSIM 30 days for 4 people, budget 800000 VND", List.of(), true, null);
+        assertThat(control.details()).contains(ProductAdvisor.Detail.BUDGET_SCOPE);
+    }
 }
