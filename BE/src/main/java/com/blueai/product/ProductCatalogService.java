@@ -176,8 +176,15 @@ public class ProductCatalogService {
             Specification<Product> singleSpec = days == null ? singleBase
                     : singleBase.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
             List<ProductFacts> singleFacts = eligible(singleSpec, priceAscSort, data, effectiveRequirements);
-            if (!singleFacts.isEmpty()) {
+            if (singleFacts.size() >= 6) {
                 return new AdviceSnapshot(Availability.READY, singleFacts);
+            }
+            if (!singleFacts.isEmpty()) {
+                Specification<Product> base = adviceSnapshotBaseSpec(latest, budget, extraPredicates);
+                Specification<Product> spec = days == null ? base
+                        : base.and((root, query, cb) -> cb.greaterThanOrEqualTo(root.get("durationDays"), days));
+                List<ProductFacts> allMatches = eligible(spec, priceAscSort, data, effectiveRequirements);
+                return new AdviceSnapshot(Availability.READY, mergeSingleCountryFirst(singleFacts, allMatches, 6));
             }
         }
         Specification<Product> base = adviceSnapshotBaseSpec(latest, budget, extraPredicates);
@@ -189,6 +196,20 @@ public class ProductCatalogService {
             shorter = eligible(shorterSpec, Sort.by(Sort.Order.desc("durationDays"), Sort.Order.asc("currencyCode"), Sort.Order.asc("sellingPrice"), Sort.Order.asc("sku")), data, effectiveRequirements);
         }
         return new AdviceSnapshot(Availability.READY, eligible, shorter);
+    }
+
+    private static List<ProductFacts> mergeSingleCountryFirst(
+            List<ProductFacts> singleFacts, List<ProductFacts> allMatches, int limit) {
+        Map<String, ProductFacts> ordered = new LinkedHashMap<>();
+        for (ProductFacts fact : singleFacts) {
+            if (ordered.size() >= limit) break;
+            ordered.putIfAbsent(fact.sku(), fact);
+        }
+        for (ProductFacts fact : allMatches) {
+            if (ordered.size() >= limit) break;
+            ordered.putIfAbsent(fact.sku(), fact);
+        }
+        return List.copyOf(ordered.values());
     }
 
     private Specification<Product> adviceSnapshotBaseSpec(Product latest, Budget budget, ExtraPredicates extraPredicates) {
@@ -322,8 +343,15 @@ public class ProductCatalogService {
                     latest.getSnapshotId(), null, singleCountry, region, normalizedBundle, minDays, maxBudget);
             List<ProductFacts> singleFacts = executeSearchForLlmTool(
                     singleSpec, boundedLimit, data, effectiveRequirements, effectiveSort);
-            if (!singleFacts.isEmpty()) {
+            if (singleFacts.size() >= boundedLimit) {
                 return new AdviceSnapshot(Availability.READY, singleFacts);
+            }
+            if (!singleFacts.isEmpty()) {
+                Specification<Product> allSpec = buildSearchForLlmToolSpec(
+                        latest.getSnapshotId(), countries, null, region, normalizedBundle, minDays, maxBudget);
+                List<ProductFacts> allMatches = executeSearchForLlmTool(
+                        allSpec, boundedLimit, data, effectiveRequirements, effectiveSort);
+                return new AdviceSnapshot(Availability.READY, mergeSingleCountryFirst(singleFacts, allMatches, boundedLimit));
             }
         }
         Specification<Product> spec = buildSearchForLlmToolSpec(

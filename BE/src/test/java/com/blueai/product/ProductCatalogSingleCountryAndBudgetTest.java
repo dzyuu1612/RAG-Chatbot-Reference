@@ -92,20 +92,27 @@ class ProductCatalogSingleCountryAndBudgetTest {
     }
 
     @Test
-    void singleCountryPriorityExcludesMultiCountryAndGlobalPlansWhenSingleCountryMatchesExist() {
+    void singleCountryPriorityRanksExclusivePlansAheadOfMultiCountryAndGlobalPlans() {
         syncCatalog();
 
         var snapshot = catalog.adviceSnapshot(Set.of("VN"), 7, null, null);
         assertThat(snapshot.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        // Exclusive VN plans rank first ahead of cheaper/larger Global plans while filling remaining snapshot slots.
         assertThat(snapshot.facts()).extracting(ProductFacts::sku)
+                .containsExactly("VN-SMALL", "VN-MID", "VN-BIG", "GLOBAL-CHEAP", "GLOBAL-HUGE");
+
+        var llmPriceAscCap3 = catalog.searchForLlmTool(
+                Set.of("VN"), null, null, 7, null, null, null,
+                ProductCatalogService.SortOrder.PRICE_ASC, 3, true);
+        assertThat(llmPriceAscCap3.availability()).isEqualTo(ProductCatalogService.Availability.READY);
+        assertThat(llmPriceAscCap3.facts()).extracting(ProductFacts::sku)
                 .containsExactly("VN-SMALL", "VN-MID", "VN-BIG");
 
-        var llmPriceAsc = catalog.searchForLlmTool(
+        var llmPriceAscFill = catalog.searchForLlmTool(
                 Set.of("VN"), null, null, 7, null, null, null,
                 ProductCatalogService.SortOrder.PRICE_ASC, 6, true);
-        assertThat(llmPriceAsc.availability()).isEqualTo(ProductCatalogService.Availability.READY);
-        assertThat(llmPriceAsc.facts()).extracting(ProductFacts::sku)
-                .containsExactly("VN-SMALL", "VN-MID", "VN-BIG");
+        assertThat(llmPriceAscFill.facts()).extracting(ProductFacts::sku)
+                .containsExactly("VN-SMALL", "VN-MID", "VN-BIG", "GLOBAL-CHEAP", "GLOBAL-HUGE");
 
         var llmDataDesc = catalog.searchForLlmTool(
                 Set.of("VN"), null, null, 7, null, null, null,
