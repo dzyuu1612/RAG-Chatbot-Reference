@@ -2,6 +2,7 @@ package com.blueai.rag.chat.service;
 
 import com.blueai.product.ProductAdvisor;
 import com.blueai.product.ProductCatalogToolAgent;
+import com.blueai.product.ProductConversationState;
 import com.blueai.product.ProductFacts;
 import com.blueai.rag.conversation.model.AnswerStatus;
 
@@ -200,8 +201,57 @@ public final class ProductCatalogReplyGuard {
                             && isAllowedPriceAmount(amount, fact.sellingPrice())
                             && CheckoutQuoteText.currencyMatches(prefix, fact.currencyCode())
                             && CheckoutQuoteText.currencyMatches(suffix, fact.currencyCode()));
-            if (!matchedFact) {
+            if (!matchedFact && !isAllowedStatedBudget(amount, prefix, suffix, grounding)) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedStatedBudget(
+            BigDecimal amount,
+            String prefix,
+            String suffix,
+            ProductAdvisor.Grounding grounding) {
+        if (grounding == null || grounding.continuation() == null) {
+            return false;
+        }
+        ProductConversationState continuation = grounding.continuation();
+        if (continuation.budgetPending()
+                || continuation.budgetAmount() == null
+                || continuation.budgetCurrency() == null) {
+            return false;
+        }
+        BigDecimal budget;
+        try {
+            budget = new BigDecimal(continuation.budgetAmount().trim());
+        } catch (NumberFormatException exception) {
+            return false;
+        }
+        if (budget.signum() <= 0) {
+            return false;
+        }
+        String budgetCurrency = continuation.budgetCurrency().trim().toUpperCase(Locale.ROOT);
+        if (!CheckoutQuoteText.currencyMatches(prefix, budgetCurrency)
+                || !CheckoutQuoteText.currencyMatches(suffix, budgetCurrency)) {
+            return false;
+        }
+        if (amount.compareTo(budget) == 0) {
+            return true;
+        }
+        Integer quantity = continuation.requirements() == null
+                ? null
+                : continuation.requirements().quantity();
+        if (quantity != null && quantity >= 2) {
+            BigDecimal qty = BigDecimal.valueOf(quantity);
+            if (amount.compareTo(budget.multiply(qty)) == 0) {
+                return true;
+            }
+            if (budget.remainder(qty).compareTo(BigDecimal.ZERO) == 0) {
+                BigDecimal perPerson = budget.divideToIntegralValue(qty);
+                if (amount.compareTo(perPerson) == 0) {
+                    return true;
+                }
             }
         }
         return false;

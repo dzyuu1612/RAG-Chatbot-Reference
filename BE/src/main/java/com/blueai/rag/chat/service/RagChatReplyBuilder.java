@@ -37,6 +37,7 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.io.UncheckedIOException;
+import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -504,7 +505,7 @@ final class RagChatReplyBuilder {
                         customization,
                         assistantName,
                         customInstructions)
-                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language))
+                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language), product.continuation())
                         + ReplyLanguagePolicy.instruction(language)));
         for (ConversationHistoryMessage message : context.recentHistory()) {
             messages.add(new LlmChatMessage(
@@ -552,7 +553,7 @@ final class RagChatReplyBuilder {
                 buildSystemPrompt(
                         List.of(), null, sources, List.of(), false,
                         customization, snapshot.name(), snapshot.customInstructions())
-                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language))
+                        + buildOrderSelectionLockDirective(selected, product.selectedProductVariables(language), product.continuation())
                         + ReplyLanguagePolicy.instruction(language)));
         if (history != null) {
             history.stream()
@@ -647,7 +648,7 @@ final class RagChatReplyBuilder {
         return new OrderSelectionResult(verified, keptLlmReply ? combinedSources : grounding.sources());
     }
 
-    private String buildCatalogConsultationDirective(ProductAdvisor.Grounding grounding) {
+    String buildCatalogConsultationDirective(ProductAdvisor.Grounding grounding) {
         boolean hasSandbox = grounding.facts().stream().anyMatch(RagChatReplyBuilder::isSandbox);
         StringBuilder directive = new StringBuilder("\nPRODUCT_CATALOG_CONSULTATION_LOCK:\n");
         directive.append(grounding.context());
@@ -661,6 +662,34 @@ final class RagChatReplyBuilder {
                 """);
         if (hasSandbox) {
             directive.append("6. SANDBOX WARNING REQUIRED: One or more matching products come from SANDBOX data, NOT verified production quotes. You MUST include the word SANDBOX and explicitly warn the customer that this is SANDBOX data and not a verified production quote.\n");
+        }
+        ProductConversationState continuation = grounding.continuation();
+        Integer quantity = continuation != null && continuation.requirements() != null
+                ? continuation.requirements().quantity()
+                : null;
+        if (quantity != null && quantity >= 2) {
+            directive.append("- Customer quantity: ").append(quantity)
+                    .append(" eSIMs/travelers. For every recommended plan, clearly show both the unit price per eSIM and the exact total price for ")
+                    .append(quantity)
+                    .append(" eSIMs (unit price x ").append(quantity)
+                    .append("). Prefer highlighting the top 2-4 best-matching options cleanly.\n");
+        }
+        if (continuation != null
+                && !continuation.budgetPending()
+                && continuation.budgetAmount() != null
+                && continuation.budgetCurrency() != null) {
+            directive.append("- Customer stated budget: ")
+                    .append(continuation.budgetAmount())
+                    .append(' ')
+                    .append(continuation.budgetCurrency())
+                    .append(".\n");
+        }
+        if (grounding.request() != null
+                && grounding.request().countries() != null
+                && grounding.request().countries().size() == 1
+                && !grounding.facts().isEmpty()
+                && grounding.facts().stream().allMatch(f -> f.countryCodes() != null && f.countryCodes().size() > 1)) {
+            directive.append("- Single-country notice: No single-country-only plan is currently available for this query in the synced catalog; the verified options above are multi-country/Global plans that include this destination. Mention this briefly and naturally.\n");
         }
         if (properties.isConversationalModeEnabled()) {
             directive.append("""
@@ -708,12 +737,27 @@ final class RagChatReplyBuilder {
         return base.isEmpty() ? enrichment : base + " " + enrichment;
     }
 
-    private String buildOrderSelectionLockDirective(ProductFacts selected, Map<String, String> vars) {
+    String buildOrderSelectionLockDirective(ProductFacts selected, Map<String, String> vars) {
+        return buildOrderSelectionLockDirective(selected, vars, null);
+    }
+
+    String buildOrderSelectionLockDirective(
+            ProductFacts selected, Map<String, String> vars, ProductConversationState continuation) {
         boolean sandbox = isSandbox(selected);
         String rawPrice = selected.sellingPrice() == null
                 ? "unknown"
                 : selected.sellingPrice().stripTrailingZeros().toPlainString()
                         + (selected.currencyCode() == null ? "" : " " + selected.currencyCode());
+        Integer quantity = continuation != null && continuation.requirements() != null
+                ? continuation.requirements().quantity()
+                : null;
+        boolean hasMultiQuantity = quantity != null && quantity >= 2
+                && selected.sellingPrice() != null
+                && selected.currencyCode() != null;
+        String verifiedTotal = hasMultiQuantity
+                ? selected.sellingPrice().multiply(BigDecimal.valueOf(quantity))
+                        .stripTrailingZeros().toPlainString() + " " + selected.currencyCode()
+                : null;
         StringBuilder directive = new StringBuilder("\nSELECTED_PRODUCT_CHECKOUT_LOCK:\n");
         directive.append("The customer has selected ONE verified product for checkout/ordering. Treat these catalogue facts as immutable ground truth:\n")
                 .append("- Verified SKU: ").append(selected.sku()).append('\n')
@@ -723,8 +767,13 @@ final class RagChatReplyBuilder {
                 .append("- Validity: ").append(vars.getOrDefault("selected_days", String.valueOf(selected.validityDays()))).append('\n')
                 .append("- Data allowance: ").append(vars.getOrDefault("selected_data", "")).append('\n')
                 .append("- Verified price: ").append(vars.getOrDefault("selected_price", rawPrice))
-                .append(" (exact: ").append(rawPrice).append(")\n")
-                .append("- Environment status: ").append(sandbox ? "SANDBOX" : "PRODUCTION").append('\n');
+                .append(" (exact: ").append(rawPrice).append(")\n");
+        if (hasMultiQuantity) {
+            directive.append("- Quantity: ").append(quantity).append(" eSIMs\n")
+                    .append("- Verified total for ").append(quantity).append(" eSIMs: ")
+                    .append(verifiedTotal).append('\n');
+        }
+        directive.append("- Environment status: ").append(sandbox ? "SANDBOX" : "PRODUCTION").append('\n');
         directive.append("""
                 Mandatory checkout rules:
                 1. Include the exact verified SKU and verified price above in your reply. Use ONLY this verified SKU and price; strictly ignore any older, conflicting prices, or DEMO/TEST products mentioned inside retrieved KB documents.
@@ -736,6 +785,10 @@ final class RagChatReplyBuilder {
             directive.append("5. SANDBOX WARNING REQUIRED: This product comes from SANDBOX data, NOT a verified production quote. You MUST include the word SANDBOX and explicitly warn the customer that this is SANDBOX data and not a verified production quote.\n");
         } else {
             directive.append("5. Still never claim an order has been created, payment recorded, stock reserved, or QR code issued.\n");
+        }
+        if (hasMultiQuantity) {
+            directive.append("6. State the verified total for ").append(quantity).append(" eSIMs (")
+                    .append(verifiedTotal).append(") in the checkout summary.\n");
         }
         return directive.toString();
     }
