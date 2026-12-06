@@ -90,6 +90,7 @@ public class ProductCatalogToolAgent {
               "data_period": "TOTAL" | "DAILY" | "UNLIMITED" | null,
               "networks": ["4G" | "5G"],
               "top_up_required": boolean | null,
+              "quantity": integer (1..100) | null,
               "sort_order": "PRICE_ASC" | "PRICE_DESC" | "PRICE_SPREAD" | "DATA_DESC" | "VALIDITY_ASC" | null,
               "limit": integer (1..6) | null,
               "selected_sku": string | null,
@@ -101,6 +102,8 @@ public class ProductCatalogToolAgent {
             - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, device/carrier/SIM lock, phone model compatibility, refund/cancellation policies, or pure travel/weather/airport/transport and non-catalog questions.
             - Use "INSPECT_DISPLAYED" when the user asks details or compares previously displayed SKUs without confirming purchase.
             - Use "SEARCH_CATALOG" when the user asks for plans, prices, recommendations, availability, cheapest/most-expensive/largest-data comparisons across the catalog, or filtered browsing.
+            - For "SEARCH_CATALOG", prefer limit=3 or 4 for general recommendations unless the user asks for all/more options or has a low-data objection (limit=6).
+            - Extract "quantity" as the total number of travelers or eSIMs when mentioned (e.g., "2 vợ chồng" -> 2, "for 3 people" -> 3), otherwise null.
             - For low-data complaints or objections (e.g., too little data, need more GB), use "SEARCH_CATALOG" with sort_order="DATA_DESC", limit=6, preserving destination/days from Existing conversation state.
             - For high-price complaints or objections (e.g., too expensive, cheaper options), use "SEARCH_CATALOG" with sort_order="PRICE_ASC", preserving destination/days from Existing conversation state.
             - For app or data sufficiency questions (e.g., whether data is enough for maps, social, video, or calls), use "SEARCH_CATALOG" with sort_order="DATA_DESC", limit=4, or "INSPECT_DISPLAYED" when asking specifically about previously displayed SKUs.
@@ -194,7 +197,7 @@ public class ProductCatalogToolAgent {
         try {
             List<LlmChatMessage> messages = buildMessages(trimmed, history, originalState);
             String rawResponse = completionClient.completeJson(messages, MAX_OUTPUT_TOKENS);
-            plan = parseAndValidate(rawResponse, originalState);
+            plan = parseAndValidate(rawResponse, trimmed, originalState);
         } catch (ApiException error) {
             if (error.getStatus() == HttpStatus.TOO_MANY_REQUESTS
                     || (error.getCode() != null && error.getCode().startsWith("AI_"))) {
@@ -690,7 +693,8 @@ public class ProductCatalogToolAgent {
         boolean hasDisplayedSkus = state.displayedSkus() != null && !state.displayedSkus().isEmpty();
         boolean hasBudget = state.budgetAmount() != null && !state.budgetAmount().isBlank()
                 && state.budgetCurrency() != null && !state.budgetCurrency().isBlank() && !state.budgetPending();
-        if (!hasCountries && !hasDurations && !hasRegion && !hasBundle && !hasSelectedSku && !hasDisplayedSkus && !hasBudget) {
+        boolean hasQuantity = state.requirements() != null && state.requirements().quantity() != null;
+        if (!hasCountries && !hasDurations && !hasRegion && !hasBundle && !hasSelectedSku && !hasDisplayedSkus && !hasBudget && !hasQuantity) {
             return;
         }
         builder.append("Existing conversation state:");
@@ -699,6 +703,7 @@ public class ProductCatalogToolAgent {
         if (hasRegion) builder.append(" region=").append(state.region());
         if (hasBundle) builder.append(" bundle_query=").append(state.bundleQuery());
         if (hasBudget) builder.append(" max_budget=").append(state.budgetAmount()).append(' ').append(state.budgetCurrency());
+        if (hasQuantity) builder.append(" quantity=").append(state.requirements().quantity());
         if (hasSelectedSku) builder.append(" selected_sku=").append(state.selectedSku());
         if (hasDisplayedSkus) builder.append(" displayed_skus=").append(state.displayedSkus());
         builder.append('\n');
@@ -723,7 +728,7 @@ public class ProductCatalogToolAgent {
         }
     }
 
-    private ToolPlan parseAndValidate(String rawResponse, ProductConversationState originalState) throws JsonProcessingException {
+    private ToolPlan parseAndValidate(String rawResponse, String question, ProductConversationState originalState) throws JsonProcessingException {
         String cleaned = stripCodeFences(rawResponse);
         if (cleaned.isEmpty()) {
             return null;
@@ -748,7 +753,7 @@ public class ProductCatalogToolAgent {
         ProductCatalogService.Budget maxBudget = parseBudget(root.path("max_budget_amount"), root.path("max_budget_currency"));
         ProductDataRequirement data = parseData(root.path("data_gb"), root.path("data_period"));
         ProductSalesRequirements requirements = parseRequirements(
-                root.path("networks"), root.path("top_up_required"), originalState);
+                root.path("networks"), root.path("top_up_required"), root.path("quantity"), question, originalState);
         ProductCatalogService.SortOrder sortOrder = parseSortOrder(root.path("sort_order"));
         int limit = parseLimit(root.path("limit"));
         String selectedSku = parseText(root.path("selected_sku"), MAX_SKU_LEN);
@@ -886,6 +891,8 @@ public class ProductCatalogToolAgent {
 
     private static ProductSalesRequirements parseRequirements(JsonNode networksNode,
                                                             JsonNode topUpNode,
+                                                            JsonNode quantityNode,
+                                                            String question,
                                                             ProductConversationState originalState) {
         ProductSalesRequirements base = originalState != null && originalState.requirements() != null
                 ? originalState.requirements()
@@ -904,11 +911,26 @@ public class ProductCatalogToolAgent {
         Boolean topUp = (topUpNode != null && topUpNode.isBoolean())
                 ? Boolean.valueOf(topUpNode.asBoolean())
                 : base.topUpRequired();
-        if (networks.isEmpty() && topUp == null && originalState == null) {
+        Integer deterministicQty = question == null || question.isBlank()
+                ? null
+                : ProductSalesRequirements.update(ProductSalesRequirements.empty(), question, false).quantity();
+        Integer llmQty = parseQuantity(quantityNode);
+        Integer quantity = deterministicQty != null
+                ? deterministicQty
+                : (llmQty != null ? llmQty : base.quantity());
+        if (networks.isEmpty() && topUp == null && quantity == null && originalState == null) {
             return ProductSalesRequirements.empty();
         }
-        return new ProductSalesRequirements(topUp, networks, base.quantity(), base.groupBudget(),
+        return new ProductSalesRequirements(topUp, networks, quantity, base.groupBudget(),
                 base.pending(), base.legs());
+    }
+
+    private static Integer parseQuantity(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()) {
+            return null;
+        }
+        int val = node.intValue();
+        return (val >= 1 && val <= 100) ? val : null;
     }
 
     private static ProductCatalogService.SortOrder parseSortOrder(JsonNode node) {

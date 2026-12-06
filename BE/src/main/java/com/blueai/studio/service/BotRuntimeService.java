@@ -612,7 +612,7 @@ public class BotRuntimeService {
         }
     }
 
-    private static boolean isCapabilitiesPolicyKbFollowup(
+    public static boolean isCapabilitiesPolicyKbFollowup(
             ProductAdvisor.Grounding product,
             String message,
             ProductConversationState originalProductState
@@ -639,8 +639,14 @@ public class BotRuntimeService {
                 return false;
             }
             Integer reqDays = product.request().days();
-            if (reqDays != null && !Objects.equals(reqDays, origDays)) {
-                return false;
+            if (reqDays != null) {
+                boolean hasDisplayedSkus = originalProductState.displayedSkus() != null
+                        && !originalProductState.displayedSkus().isEmpty();
+                boolean allowedDisplayedPlanDays = hasDisplayedSkus
+                        && (origDays == null || reqDays >= origDays);
+                if (!allowedDisplayedPlanDays && !Objects.equals(reqDays, origDays)) {
+                    return false;
+                }
             }
         }
         String safe = message == null ? "" : message;
