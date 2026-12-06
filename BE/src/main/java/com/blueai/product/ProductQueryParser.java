@@ -463,6 +463,8 @@ final class ProductQueryParser {
                     ? ProductSalesFlow.Mode.AVAILABILITY
                     : ProductSalesFlow.Mode.ADVICE);
         }
+        boolean currentTurnAssertsCapability = ProductSalesRequirements.update(
+                ProductSalesRequirements.empty(), turn, false).pending().contains(ProductSalesRequirements.Clarification.CAPABILITIES);
         trip.requirements = ProductSalesRequirements.update(trip.requirements, turn, budgetInput || trip.budget.amount != null);
         if (!destinations.isEmpty()) {
             trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.DESTINATION, false);
@@ -535,6 +537,10 @@ final class ProductQueryParser {
             trip.sku = null;
             trip.selectionInvalid = true;
             state.orderSelection = false;
+        }
+        if (state.orderSelection && !trip.selectionInvalid && !currentTurnAssertsCapability
+                && trip.requirements.pending().contains(ProductSalesRequirements.Clarification.CAPABILITIES)) {
+            trip.requirements = trip.requirements.pending(ProductSalesRequirements.Clarification.CAPABILITIES, false);
         }
         state.lastTurnWasOrdinal = ordinal != null && exactSku == null && !comparing;
     }
