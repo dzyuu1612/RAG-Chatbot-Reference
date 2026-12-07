@@ -67,6 +67,13 @@ python scripts/check_secrets.py --root ..  # secret scan
 
 ## Architecture
 
+### Modular Monolith & Subpackage Rules (Enforced by `ArchitectureGuardTest`)
+
+- Authoritative Backend map: [BE/ARCHITECTURE.md](BE/ARCHITECTURE.md) (package-by-feature Spring Boot Modular Monolith).
+- **`com.blueai.product`**: Zero `.java` files at package root; organize code in `controller/`, `config/`, `model/`, `repository/`, `sync/`, `catalog/`, `locale/` (`ProductLabels`, `*SalesInput`), and `pipeline/` (`ProductConsultationPipeline` only at `pipeline/` root, plus `tier1/`, `tier2/`, `tier3/`).
+- **`com.blueai.rag.chat`**: Only `RagChatProperties.java` at root; organize code in `controller/`, `dto/`, `guard/`, `locale/`, `locale/languages/` (`*Language.java`), and `service/`.
+- **Size & Layer Gate**: New `.java` classes in `BE/src/main/java` must stay `<= 600` lines, import boundaries are enforced in CI by `com.blueai.ArchitectureGuardTest`, and `ResourceBundle` paths (`com/blueai/product/labels*.properties`, `com/blueai/rag/chat/messages*.properties`, `ui_terms*.properties`) must remain stable.
+
 ### The answer path
 
 `POST /api/v1/conversations/{id}/ask` → `RagChatService.ask` runs the whole orchestration in one transaction:
@@ -105,7 +112,7 @@ Refresh tokens are persisted as SHA-256 only, rotated on every use, and grouped 
 
 ### Persistence
 
-Hibernate `ddl-auto=update` owns the MySQL schema. There is no Flyway despite what `BE/README.md` claims, and no migration directory — entity changes *are* the migration, so check them for destructive column changes before running against a populated database.
+Flyway owns MySQL schema migrations under `BE/src/main/resources/db/migration/V*.sql`. Never edit already-applied migrations (`V1`..`V18`); add a new versioned `V<next>__*.sql` file when schema changes are needed. H2 tests use `src/test/resources/application-test.properties`.
 
 ### Frontend
 
@@ -125,7 +132,7 @@ Only chat, login, `AdminDashboard`, `KnowledgeDashboard`, `RagMiniChat` and `Kno
 
 ## Gotchas
 
-- `BE/target/` is tracked in git (the jar plus `.class` files) and there is no `.gitignore` at the repo root or in `BE/`. Any Maven build dirties ~100 files. Stage explicit paths; never `git add -A`.
+- `.gitignore` ignores `target/`, `node_modules/`, `.env*`, etc. Prefer staging explicit file paths rather than blind `git add -A`.
 - `feature-rag-chatbot/.github/workflows/*.yml` never runs — GitHub only reads `.github/workflows` at the repo root, and those workflows also assume `rag-chatbot/` is top-level. Treat their steps as the checks to run locally.
 - The FAISS index persists in `RAG_INDEX_DIR` (Docker volume `blueai-rag-index`) and is loaded with `allow_dangerous_deserialization=True` — it is a pickle, so only load an index this project built. Changing `GEMINI_EMBEDDING_MODEL` invalidates it; delete the directory or volume to force a rebuild.
 - With no index present, the first search builds one from `Papers/blueai_rag_knowledge_base_sample.csv`, which spends embedding calls. Those 33 records are synthetic demo data and must not be presented as Bluecom policy.

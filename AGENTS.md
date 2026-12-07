@@ -1,3 +1,26 @@
+# Backend Architecture & Planning Rules
+
+Authoritative Backend map: [BE/ARCHITECTURE.md](BE/ARCHITECTURE.md)
+Automated CI/Maven gate: [BE/src/test/java/com/blueai/ArchitectureGuardTest.java](BE/src/test/java/com/blueai/ArchitectureGuardTest.java)
+
+Before creating any `/plan` or editing any Backend (`BE/`) file:
+
+1. **Mandatory Subpackage Placement (`BE/src/main/java/com/blueai`)**:
+   - **`com.blueai.product`**: Root MUST have **0 `.java` files**. Place code strictly in `controller/`, `config/`, `model/`, `repository/`, `sync/`, `catalog/`, `locale/` (`ProductLabels`, `*SalesInput`), or `pipeline/` (`ProductConsultationPipeline.java` only at root; `pipeline/tier1/`, `pipeline/tier2/`, `pipeline/tier3/`).
+   - **`com.blueai.rag.chat`**: Root may contain **only `RagChatProperties.java`**. Place code strictly in `controller/`, `dto/`, `guard/` (`*Guard`, `CheckoutQuoteText`), `locale/`, `locale/languages/` (all `*Language.java`), or `service/`.
+   - **Tests**: Mirror the same subpackages under `BE/src/test/java/com/blueai/...`.
+2. **Anti-God-Class Line Budget**:
+   - New `.java` classes in `BE/src/main/java` MUST stay **<= 600 lines** (aim for <= 450 lines).
+   - When modifying an existing class near its ceiling in `ArchitectureGuardTest`, extract cohesive helpers into the appropriate subpackage instead of growing past its limit.
+3. **Layer, Migration & Contract Guardrails**:
+   - Keep `ResourceBundle` properties (`com/blueai/product/labels*.properties`, `com/blueai/rag/chat/messages*.properties`, `ui_terms*.properties`) in place.
+   - Never edit existing Flyway migrations (`BE/src/main/resources/db/migration/V*.sql`); add a new `V<next>__*.sql` when schema changes are needed.
+   - Preserve `com.blueai.ai.task/**`, HubCore sync, and CEP / Widget API contracts.
+   - Enforce layer boundaries: `product/{config,repository,sync,catalog}` never imports `rag`/`studio`/`ai.task`; `product/**` never imports `studio`/`ai.task`/`rag.chat.controller`/chat orchestrators; `tier1` & `tier2` never import `tier3`; non-controllers (except `exception/`) never import `*.controller.*`.
+4. **Verification Gate**:
+   - Every Backend plan MUST state target subpackages matching `BE/ARCHITECTURE.md`.
+   - Run `ArchitectureGuardTest` and relevant test suites before finishing any Backend task.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
