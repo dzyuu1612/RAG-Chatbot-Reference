@@ -9,7 +9,6 @@ import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.RagChatService.WidgetCoreReply;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
-import com.blueai.rag.chat.locale.ReplyLanguages;
 import com.blueai.rag.chat.locale.BilingualReplyService;
 import com.blueai.studio.config.WidgetProtectionProperties;
 import com.blueai.studio.dto.BotStudioDtos.CreateWidgetSessionResponse;
@@ -40,28 +39,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
 
 @Service
 public class BotRuntimeService {
-
-    private static final Pattern POLICY_FOLLOWUP_CUE = Pattern.compile(
-            "(?:hotspot|fup|throttl|tether|chia se|phat wifi|giam toc|gioi han|chinh sach|policy|speed|toc do|"
-                    + "locked|khoa mang|compatible|tuong thich|hoan tien|refund|cai dat|install|kich hoat|activate|"
-                    + "apn|sms|nghe goi|voice|call|phone number|sim lock|sim-lock)"
-    );
 
     private final BotRepository botRepository;
     private final BotReleaseRepository releaseRepository;
@@ -463,7 +451,7 @@ public class BotRuntimeService {
                         boolean handled = result.context().pendingEntity() != null || !result.fallback() || result.dialogHandled();
                         if (handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
                                 && result.context().pendingEntity() == null
-                                && isCannedNonAnswer(result.message())) {
+                                && WidgetRuntimeSupport.isCannedNonAnswer(result.message())) {
                             handled = false;
                         }
                         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
@@ -617,101 +605,11 @@ public class BotRuntimeService {
             String message,
             ProductConversationState originalProductState
     ) {
-        if (product == null
-                || originalProductState == null
-                || product.isOrderSelection()
-                || !product.details().contains(ProductAdvisor.Detail.CAPABILITIES)
-                || product.details().contains(ProductAdvisor.Detail.DESTINATION_CHANGE)) {
-            return false;
-        }
-        Set<String> origCountries = originalProductState.countries() == null ? Set.of() : originalProductState.countries();
-        Set<String> reqCountries = product.request() == null || product.request().countries() == null
-                ? Set.of()
-                : product.request().countries();
-        if (!reqCountries.isEmpty() && !reqCountries.equals(origCountries)) {
-            return false;
-        }
-        Integer origDays = originalProductState.durations() != null && originalProductState.durations().size() == 1
-                ? originalProductState.durations().getFirst()
-                : null;
-        if (product.request() != null) {
-            if (product.request().dates() != null) {
-                return false;
-            }
-            Integer reqDays = product.request().days();
-            if (reqDays != null) {
-                boolean hasDisplayedSkus = originalProductState.displayedSkus() != null
-                        && !originalProductState.displayedSkus().isEmpty();
-                boolean allowedDisplayedPlanDays = hasDisplayedSkus
-                        && (origDays == null || reqDays >= origDays);
-                if (!allowedDisplayedPlanDays && !Objects.equals(reqDays, origDays)) {
-                    return false;
-                }
-            }
-        }
-        String safe = message == null ? "" : message;
-        if (safe.contains("?") || safe.contains("？") || safe.contains("؟")) {
-            return true;
-        }
-        return POLICY_FOLLOWUP_CUE.matcher(DialogRuntimeService.normalize(safe)).find();
-    }
-
-    private static boolean isCannedNonAnswer(String message) {
-        String normalized = DialogRuntimeService.normalize(message);
-        return normalized.contains("chua co thong tin")
-                || normalized.contains("khong co thong tin")
-                || normalized.contains("chua hieu yeu cau")
-                || normalized.contains("could not understand your request")
-                || normalized.contains("do not have enough verified information");
+        return WidgetRuntimeSupport.isCapabilitiesPolicyKbFollowup(product, message, originalProductState);
     }
 
     static ReplyLanguagePolicy.State resolveInitialLanguage(String requestedLang) {
-        if (requestedLang == null || requestedLang.isBlank()) {
-            return new ReplyLanguagePolicy.State("vi", false);
-        }
-        for (String part : requestedLang.split(",")) {
-            String rawTag = part.split(";")[0].trim();
-            if (rawTag.isEmpty() || "*".equals(rawTag) || "auto".equalsIgnoreCase(rawTag)) {
-                continue;
-            }
-            String mapped = normalizeLanguageTag(rawTag);
-            if (mapped == null) {
-                continue;
-            }
-            String canonical = ReplyLanguages.canonical(mapped);
-            if ("vi".equals(canonical) && !"vi".equals(mapped)) {
-                continue;
-            }
-            return new ReplyLanguagePolicy.State(canonical, false);
-        }
-        return new ReplyLanguagePolicy.State("vi", false);
-    }
-
-    private static String normalizeLanguageTag(String rawTag) {
-        String clean = rawTag.replace('_', '-').trim().toLowerCase(Locale.ROOT);
-        if (clean.isEmpty()) return null;
-        if (clean.equals("vi") || clean.startsWith("vi-")) return "vi";
-        if (clean.equals("en") || clean.startsWith("en-")) return "en";
-        if (clean.equals("zh-tw") || clean.equals("zh-hk") || clean.equals("zh-mo") || clean.startsWith("zh-hant")) {
-            return "zh-TW";
-        }
-        if (clean.equals("zh") || clean.equals("zh-cn") || clean.equals("zh-sg") || clean.startsWith("zh-hans")) {
-            return "zh-CN";
-        }
-        if (clean.equals("ko") || clean.startsWith("ko-")) return "ko-KR";
-        if (clean.equals("ja") || clean.startsWith("ja-")) return "ja-JP";
-        if (clean.equals("fr") || clean.startsWith("fr-")) return "fr-FR";
-        if (clean.equals("es") || clean.startsWith("es-")) return "es-ES";
-        if (clean.equals("pt") || clean.startsWith("pt-")) return "pt-PT";
-        if (clean.equals("de") || clean.startsWith("de-")) return "de-DE";
-        if (clean.equals("it") || clean.startsWith("it-")) return "it-IT";
-        if (clean.equals("ru") || clean.startsWith("ru-")) return "ru-RU";
-        if (clean.equals("th") || clean.startsWith("th-")) return "th-TH";
-        if (clean.equals("hi") || clean.startsWith("hi-")) return "hi-IN";
-        if (clean.equals("lo") || clean.startsWith("lo-")) return "lo-LA";
-        if (clean.equals("km") || clean.startsWith("km-")) return "km-KH";
-        if (clean.equals("ar") || clean.startsWith("ar-")) return "ar-SA";
-        return null;
+        return WidgetRuntimeSupport.resolveInitialLanguage(requestedLang);
     }
 
     private record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
@@ -745,18 +643,7 @@ public class BotRuntimeService {
     }
 
     static WidgetState readWidgetState(ObjectMapper mapper, String json) {
-        if (json == null || json.isBlank()) {
-            return new WidgetState(null, List.of(), Map.of(), Map.of());
-        }
-        try {
-            if (mapper.readTree(json).has("dialogContext")) {
-                return mapper.readValue(json, WidgetState.class);
-            }
-            // Sessions created by the earlier Dialog-only runtime remain readable.
-            return new WidgetState(mapper.readValue(json, PreviewContext.class), List.of(), Map.of(), Map.of());
-        } catch (JsonProcessingException exception) {
-            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "WIDGET_STATE_INVALID", "Không thể đọc trạng thái widget.");
-        }
+        return WidgetRuntimeSupport.readWidgetState(mapper, json);
     }
 
     private void requireValidToken(BotSession session, String accessToken) {
@@ -780,12 +667,7 @@ public class BotRuntimeService {
     }
 
     static String sha256Hex(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable.", exception);
-        }
+        return WidgetRuntimeSupport.sha256Hex(value);
     }
 
     private String writeJson(Object value) {
