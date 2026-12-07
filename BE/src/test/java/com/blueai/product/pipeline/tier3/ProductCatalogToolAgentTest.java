@@ -50,6 +50,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -630,6 +631,80 @@ class ProductCatalogToolAgentTest {
                 else System.setProperty(flags[i], prev[i]);
             }
         }
+    }
+
+    @Test
+    void downgradesPureDestinationAndLocalLawSearchCatalogToPassToKb() {
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.94,"countries":["CH"]}
+                """);
+
+        var viTravelTurn = agent.resolve(
+                "tư vấn cho mình về Nước Thụy Sĩ đi , mình chưa đi bao giờ , ở đó có được hút thuốc không ?",
+                List.of(new LlmChatMessage("assistant", "Bạn cần tư vấn eSIM cho chuyến đi nào?")),
+                false,
+                null);
+        assertThat(viTravelTurn.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        var enTravelTurn = agent.resolve(
+                "Tell me about Switzerland, I have never been there, is smoking allowed?",
+                List.of(new LlmChatMessage("assistant", "Would you like help choosing an eSIM plan?")),
+                false,
+                null);
+        assertThat(enTravelTurn.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        assertThat(CatalogToolPrompt.SYSTEM_PROMPT)
+                .contains("smoking rules")
+                .contains("first-time visitor")
+                .contains("even if the previous assistant message offered eSIM help");
+        verify(catalog, never()).searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt());
+        verify(catalog, never()).snapshotBySkus(any());
+    }
+
+    @Test
+    void preservesSearchCatalogForGenuineProductDurationOrActiveStateTurns() {
+        var chPlan = fact("BLU-ESIM-CH-7D", Set.of("CH"), 7, BigDecimal.valueOf(5120), false, "180000", "VND", "SANDBOX");
+        when(catalog.searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(chPlan)));
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.94,"countries":["CH"]}
+                """);
+        var explicitProduct = agent.resolve("tư vấn gói eSIM đi Thụy Sĩ", List.of(), false, null);
+        assertThat(explicitProduct.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(explicitProduct.grounding().facts()).containsExactly(chPlan);
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.93,"countries":["CH"],"min_days":7}
+                """);
+        var explicitDuration = agent.resolve("đi Thụy Sĩ 7 ngày", List.of(), false, null);
+        assertThat(explicitDuration.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(explicitDuration.grounding().facts()).containsExactly(chPlan);
+
+        var activeState = new ProductConversationState(1, Set.of("CH"), List.of(7), false, false, false, false,
+                null, null, null, null, false, null, false, null, false, List.of("BLU-ESIM-CH-7D"));
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.92,"countries":["CH"]}
+                """);
+        var withActiveState = agent.resolve("có lựa chọn khác ở Thụy Sĩ không?", List.of(), false, activeState);
+        assertThat(withActiveState.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(withActiveState.grounding().facts()).containsExactly(chPlan);
+    }
+
+    @Test
+    void detectsMultilingualCatalogAndConnectivityCues() {
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("tư vấn gói eSIM đi Thụy Sĩ")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("日本 套餐 流量 多少钱")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("유심 요금제 가격")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("データ プラン 料金")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("купить симку тариф интернет")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("แพ็กเกจ ซิม เน็ต")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("सिम प्लान डेटा")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("ຊິມ ແພັກເກດ")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("ស៊ីម កញ្ចប់")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("شريحة باقة بيانات")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("Tell me about Switzerland, is smoking allowed?")).isFalse();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("tư vấn cho mình về Nước Thụy Sĩ đi , ở đó có được hút thuốc không ?")).isFalse();
     }
 
     @Nested

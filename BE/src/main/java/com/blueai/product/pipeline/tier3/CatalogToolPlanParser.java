@@ -104,8 +104,34 @@ final class CatalogToolPlanParser {
         Integer optionIndex = parseOptionIndex(root.path("option_index"));
         SelectionPreference preference = parsePreference(root.path("preference"));
 
+        if (action == Action.SEARCH_CATALOG
+                && !hasActiveProductContext(originalState)
+                && minDays == null
+                && maxBudget == null
+                && data == null
+                && selectedSku == null
+                && optionIndex == null
+                && preference == null
+                && (requirements == null || (requirements.networks().isEmpty()
+                        && requirements.topUpRequired() == null
+                        && requirements.quantity() == null))
+                && !CatalogToolPrompt.hasCatalogOrConnectivityCue(question)) {
+            action = Action.KB_ONLY;
+        }
+
         return new ToolPlan(action, needsKbContext, countries, region, bundleQuery, minDays,
                 maxBudget, data, requirements, sortOrder, limit, selectedSku, optionIndex, preference);
+    }
+
+    private static boolean hasActiveProductContext(ProductConversationState state) {
+        if (state == null) {
+            return false;
+        }
+        return (state.countries() != null && !state.countries().isEmpty())
+                || (state.region() != null && !state.region().isBlank())
+                || (state.bundleQuery() != null && !state.bundleQuery().isBlank())
+                || (state.selectedSku() != null && !state.selectedSku().isBlank())
+                || (state.displayedSkus() != null && !state.displayedSkus().isEmpty());
     }
 
     static String truncate(String value, int maxLen) {
