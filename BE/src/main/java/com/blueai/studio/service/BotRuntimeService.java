@@ -1,9 +1,9 @@
 package com.blueai.studio.service;
 
 import com.blueai.auth.exception.ApiException;
-import com.blueai.product.ProductAdvisor;
-import com.blueai.product.ProductCatalogToolAgent;
-import com.blueai.product.ProductConversationState;
+import com.blueai.product.pipeline.tier1.ProductAdvisor;
+import com.blueai.product.pipeline.tier3.ProductCatalogToolAgent;
+import com.blueai.product.model.ProductConversationState;
 import com.blueai.rag.chat.service.GroundedReplyComposer;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.RagChatService.WidgetCoreReply;

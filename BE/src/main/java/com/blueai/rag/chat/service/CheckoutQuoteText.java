@@ -1,6 +1,6 @@
 package com.blueai.rag.chat.service;
 
-import com.blueai.product.ProductFacts;
+import com.blueai.product.model.ProductFacts;
 
 import java.math.BigDecimal;
 import java.util.Locale;

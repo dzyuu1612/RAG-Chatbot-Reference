@@ -2,10 +2,10 @@ package com.blueai.rag.chat.service;
 
 import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.UserRole;
-import com.blueai.product.ProductAdvisor;
-import com.blueai.product.ProductCatalogToolAgent;
-import com.blueai.product.ProductConversationState;
-import com.blueai.product.ProductFacts;
+import com.blueai.product.pipeline.tier1.ProductAdvisor;
+import com.blueai.product.pipeline.tier3.ProductCatalogToolAgent;
+import com.blueai.product.model.ProductConversationState;
+import com.blueai.product.model.ProductFacts;
 import com.blueai.quota.AiTokenQuotaService;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.chat.dto.ConversationContextSourceResponse;

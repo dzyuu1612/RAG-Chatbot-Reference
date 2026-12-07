@@ -2,9 +2,9 @@ package com.blueai.studio.service;
 
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
-import com.blueai.product.ProductAdvisor;
-import com.blueai.product.ProductCatalogToolAgent;
-import com.blueai.product.ProductConversationState;
+import com.blueai.product.pipeline.tier1.ProductAdvisor;
+import com.blueai.product.pipeline.tier3.ProductCatalogToolAgent;
+import com.blueai.product.model.ProductConversationState;
 import com.blueai.rag.chat.service.BilingualReplyService;
 import com.blueai.rag.chat.service.GroundedReplyComposer;
 import com.blueai.rag.chat.service.RagChatService;

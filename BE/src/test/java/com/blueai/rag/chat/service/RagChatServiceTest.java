@@ -4,9 +4,9 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
-import com.blueai.product.ProductAdvisor;
-import com.blueai.product.ProductConversationState;
-import com.blueai.product.ProductFacts;
+import com.blueai.product.pipeline.tier1.ProductAdvisor;
+import com.blueai.product.model.ProductConversationState;
+import com.blueai.product.model.ProductFacts;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.chat.dto.AskQuestionRequest;
 import com.blueai.rag.context.ConversationContextService;
@@ -243,7 +243,7 @@ class RagChatServiceTest {
         assertThat(emojiTurn.reply().status()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
 
         var emojiTier3 = service.resolveTier3CatalogForWidgetTurn(snapshot, "😊👍❓", List.of(), null);
-        assertThat(emojiTier3.outcome()).isEqualTo(com.blueai.product.ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+        assertThat(emojiTier3.outcome()).isEqualTo(com.blueai.product.pipeline.tier3.ProductCatalogToolAgent.Outcome.PASS_TO_KB);
 
         var emojiPreview = service.previewWithSnapshot("owner-1", snapshot, new PreviewRequest("😊👍❓", null));
         assertThat(emojiPreview.answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);

@@ -240,7 +240,7 @@ public final class BotStudioDtos {
             @Size(max = 500) String suggestionSource,
             @Pattern(regexp = "vi|en|zh-CN|zh-TW|zh-HK|ko|ko-KR|ja|ja-JP|fr|fr-FR|es|es-ES|es-419|es-MX|pt|pt-PT|pt-BR|de|de-DE|de-AT|de-CH|it|it-IT|it-CH|ru|ru-RU|th|th-TH|hi|hi-IN|lo|lo-LA|km|km-KH|ar|ar-SA|ar-AE|ar-EG|ar-QA|ar-KW|ar-MA|ar-BH|ar-OM|ar-JO|ar-LB|ar-IQ|ar-TN|ar-DZ|ar-001") String replyLanguage,
             boolean languageExplicit,
-            @Valid com.blueai.product.ProductConversationState productState
+            @Valid com.blueai.product.model.ProductConversationState productState
     ) {
         public PreviewContext(String pendingIntent,String pendingEntity,String lastIntent,Map<String,String> variables,
                               String waitingNode,Map<String,String> suggestedVariables,String suggestionSource,String replyLanguage,boolean languageExplicit) {
@@ -274,7 +274,7 @@ public final class BotStudioDtos {
                     suggestedVariables, suggestionSource, language.code(), language.explicit(),productState);
         }
 
-        public PreviewContext withProductState(com.blueai.product.ProductConversationState state) {
+        public PreviewContext withProductState(com.blueai.product.model.ProductConversationState state) {
             return new PreviewContext(pendingIntent,pendingEntity,lastIntent,variables,waitingNode,suggestedVariables,suggestionSource,replyLanguage,languageExplicit,state);
         }
 
@@ -363,7 +363,7 @@ public final class BotStudioDtos {
             return new RuntimeResponse(message, matchedIntent, recognizedEntities, matchedNode, context,
                     fallback, dialogHandled, trace, sources, contextSources, status);
         }
-        public RuntimeResponse withProductState(com.blueai.product.ProductConversationState state) {
+        public RuntimeResponse withProductState(com.blueai.product.model.ProductConversationState state) {
             PreviewContext base=context==null?new PreviewContext(null,null,null,Map.of()):context;
             return new RuntimeResponse(message,matchedIntent,recognizedEntities,matchedNode,base.withProductState(state),fallback,dialogHandled,trace,sources,contextSources,answerStatus);
         }

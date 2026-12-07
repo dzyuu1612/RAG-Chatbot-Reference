@@ -1,6 +1,6 @@
 package com.blueai.rag.chat.service;
 
-import com.blueai.product.ProductFacts;
+import com.blueai.product.model.ProductFacts;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;

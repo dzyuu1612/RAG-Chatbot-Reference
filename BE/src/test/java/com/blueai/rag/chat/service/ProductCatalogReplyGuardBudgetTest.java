@@ -2,10 +2,10 @@ package com.blueai.rag.chat.service;
 
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
-import com.blueai.product.ProductAdvisor;
-import com.blueai.product.ProductConversationState;
-import com.blueai.product.ProductFacts;
-import com.blueai.product.ProductSalesRequirements;
+import com.blueai.product.pipeline.tier1.ProductAdvisor;
+import com.blueai.product.model.ProductConversationState;
+import com.blueai.product.model.ProductFacts;
+import com.blueai.product.model.ProductSalesRequirements;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.context.ResolvedConversationContext;
 import com.blueai.rag.conversation.model.AnswerStatus;
