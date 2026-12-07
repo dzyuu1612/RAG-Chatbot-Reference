@@ -189,4 +189,24 @@ class OutputLanguageAssessmentTest {
                 "Bản LL/A rất tốt. Please enable your cellular connection now.", vi, List.of()))
                 .isEqualTo(MISMATCH);
     }
+
+    @Test
+    void isoCurrencyCodesDoNotTriggerMismatchInVietnameseChineseOrJapaneseProse() {
+        var vi = new ReplyLanguagePolicy.State("vi", false);
+        var zh = new ReplyLanguagePolicy.State("zh-CN", false);
+        var ja = new ReplyLanguagePolicy.State("ja-JP", false);
+
+        assertThat(OutputLanguageAssessment.assess(
+                "Chi phí tại Thụy Sĩ thường tính bằng CHF, còn sang Anh dùng GBP và Hàn Quốc dùng KRW.", vi, List.of()))
+                .isEqualTo(MATCH);
+        assertThat(OutputLanguageAssessment.assess(
+                "在瑞士消费通常使用 CHF，在英国使用 GBP，在韩国使用 KRW。", zh, List.of()))
+                .isEqualTo(MATCH);
+        assertThat(OutputLanguageAssessment.assess(
+                "スイスでは CHF、イギリスでは GBP、韓国では KRW が使われます。", ja, List.of()))
+                .isEqualTo(MATCH);
+        assertThat(OutputLanguageAssessment.assess(
+                "Chi phí tính bằng CHF. Please enable data roaming now.", vi, List.of()))
+                .isEqualTo(MISMATCH);
+    }
 }

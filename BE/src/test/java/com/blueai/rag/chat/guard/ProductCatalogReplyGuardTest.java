@@ -264,4 +264,21 @@ class ProductCatalogReplyGuardTest {
                 g, VI);
         assertThat(wrongCurrencyMultiple.text()).contains(catalogSku).doesNotContain("$190,000");
     }
+
+    @Test
+    void allowsBenignNonSkuHyphenatedTokensWhileStillRejectingHallucinatedSkus() {
+        var f1 = fact("BLU-ESIM-JP-7D", "150000", "VND", "PRODUCTION");
+        var g = grounding(ProductAdvisor.Status.MATCHES, f1);
+
+        String naturalWithBenignTokens = "Các nước EU-27 đã bỏ quy định COVID-19; gói BLU-ESIM-JP-7D giá 150,000 VND dùng trên SIM-1 hoặc ESIM-2 (chuẩn ISO-3166, UTF-8, TYPE-C).";
+        var verified = ProductCatalogReplyGuard.verifyOrFallback(
+                GroundedReplyComposer.Reply.answered(naturalWithBenignTokens), g, VI);
+        assertThat(verified.text()).isEqualTo(naturalWithBenignTokens);
+
+        for (String fakeSku : List.of("FAKE-999", "DASH-KR-1GB-7D", "BLU-ESIM-FAKE-99D")) {
+            var rejected = ProductCatalogReplyGuard.verifyOrFallback(
+                    GroundedReplyComposer.Reply.answered("Thử gói " + fakeSku + " giá 150,000 VND nhé."), g, VI);
+            assertThat(rejected.text()).contains("BLU-ESIM-JP-7D").doesNotContain(fakeSku);
+        }
+    }
 }

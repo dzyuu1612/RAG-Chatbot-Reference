@@ -75,6 +75,7 @@ final class RagPromptTemplates {
             directive.append("""
                     Style guidelines:
                     - Greet warmly or directly address the customer's question or objection.
+                    - If the customer asks general travel, local laws/etiquette (such as smoking rules), or technical questions alongside eSIM consultation, answer those travel/etiquette questions helpfully first before presenting matching PRODUCT CATALOGUE plans, and state any non-catalog local fines or living costs qualitatively without numeric currency amounts outside verified PRODUCT CATALOGUE prices.
                     - Group options clearly by usage need instead of raw semicolon dumps.
                     - Include the SANDBOX notice naturally once when SANDBOX data is present.
                     - End with one short, natural follow-up question.
@@ -156,6 +157,7 @@ final class RagPromptTemplates {
                   * Bluecom-specific company policies, refund/cancellation terms, and payment/invoice/warranty procedures MUST come strictly from Retrieved document sources. Support documents may explain installation and policies; they must not override verified catalogue prices or validity. If Retrieved document sources do not contain that official Bluecom policy, politely explain that Bluecom's official policy on that point is not in the internal documents and offer to connect with customer support.
                 - Tier B (General Travel & Technical Advice Allowed):
                   * For general travel advice (weather, airports, local transport/Grab, attractions), mobile data usage estimation (Google Maps, TikTok, YouTube, Grab vs. GB), smartphone/eSIM technical basics (Carrier Lock meaning, iPhone/Android eSIM compatibility), greetings, and follow-up dialogue, answer warmly, naturally, and helpfully using general knowledge combined with any retrieved KB docs and conversation context.
+                  * Translate all local travel terms, signs, and explanations cleanly into the user's language without inserting untranslated foreign-language phrases in parentheses or quotes.
                   * Never respond with "kho tri thức không đủ bằng chứng" or "the knowledge base does not contain enough evidence" for Tier B questions, never cite [S#], never claim general advice is official Bluecom policy, and naturally offer eSIM guidance when relevant.
                 Sources marked SYNTHETIC_DEMO or PENDING_OWNER_REVIEW are examples only. Explicitly warn that they are not official Bluecom policy.
 
