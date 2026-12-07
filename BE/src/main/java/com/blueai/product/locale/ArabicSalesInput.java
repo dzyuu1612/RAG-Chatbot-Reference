@@ -1,8 +1,8 @@
 package com.blueai.product.locale;
 
 import com.blueai.product.pipeline.tier1.ProductSelection;
-import com.blueai.rag.chat.service.ArabicLanguage;
-import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.chat.locale.languages.ArabicLanguage;
+import com.blueai.rag.chat.locale.ReplyLanguages;
 
 import java.math.BigDecimal;
 import java.text.Normalizer;

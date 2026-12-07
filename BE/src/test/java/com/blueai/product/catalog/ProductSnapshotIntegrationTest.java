@@ -207,7 +207,7 @@ class ProductSnapshotIntegrationTest {
         var topUp=advisor.grounding("Tư vấn eSIM Nhật Bản 7 ngày có thể nạp thêm dung lượng",List.of());
         assertThat(topUp.status()).isEqualTo(ProductAdvisor.Status.NEEDS_DETAILS);
         assertThat(topUp.details()).contains(ProductAdvisor.Detail.TOPUP_UNCONFIRMED);
-        assertThat(topUp.deterministicReply(new com.blueai.rag.chat.service.ReplyLanguagePolicy.State("vi",false)).orElseThrow())
+        assertThat(topUp.deterministicReply(new com.blueai.rag.chat.locale.ReplyLanguagePolicy.State("vi",false)).orElseThrow())
                 .contains("Chưa xác nhận được gói này có hỗ trợ nạp thêm hay không.");
     }
     @Test void eligibleScanFinds5GPlanBeyondFirst1024CheapestRows() {

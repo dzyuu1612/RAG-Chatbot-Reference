@@ -1,7 +1,7 @@
 package com.blueai.auth.exception;
 
-import com.blueai.rag.chat.service.BilingualReplyService;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;

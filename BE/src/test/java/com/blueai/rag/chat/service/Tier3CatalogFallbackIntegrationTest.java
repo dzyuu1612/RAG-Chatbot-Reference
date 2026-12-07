@@ -1,5 +1,6 @@
 package com.blueai.rag.chat.service;
 
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.repository.UserRepository;

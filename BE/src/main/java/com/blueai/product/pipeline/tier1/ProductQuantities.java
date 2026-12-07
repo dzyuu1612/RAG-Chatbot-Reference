@@ -49,10 +49,10 @@ public final class ProductQuantities {
     }
     public static String foldRemainingNativeDigits(String text) {
         if (text == null || text.isEmpty()) return text;
-        boolean hi = com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled();
-        boolean lo = com.blueai.rag.chat.service.ReplyLanguages.laoEnabled();
-        boolean km = com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled();
-        boolean ar = com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled();
+        boolean hi = com.blueai.rag.chat.locale.ReplyLanguages.hindiEnabled();
+        boolean lo = com.blueai.rag.chat.locale.ReplyLanguages.laoEnabled();
+        boolean km = com.blueai.rag.chat.locale.ReplyLanguages.khmerEnabled();
+        boolean ar = com.blueai.rag.chat.locale.ReplyLanguages.arabicEnabled();
         if (!hi && !lo && !km && !ar) return text;
         StringBuilder out = new StringBuilder(text.length());
         for (int i = 0; i < text.length(); i++) {

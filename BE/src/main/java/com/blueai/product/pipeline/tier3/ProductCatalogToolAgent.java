@@ -16,7 +16,7 @@ import com.blueai.product.pipeline.tier3.CatalogToolPlanParser.ToolPlan;
 import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagCompletionClient;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;

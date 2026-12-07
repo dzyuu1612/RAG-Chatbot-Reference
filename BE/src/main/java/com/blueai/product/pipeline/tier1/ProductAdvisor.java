@@ -9,7 +9,7 @@ import com.blueai.product.catalog.ProductQuality;
 import com.blueai.product.model.ProductSalesRequirements;
 import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.chat.service.LlmChatMessage;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;

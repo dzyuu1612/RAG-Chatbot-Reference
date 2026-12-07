@@ -4,7 +4,7 @@ import com.blueai.BlueAiAuthApplication;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.repository.UserRepository;
-import com.blueai.rag.chat.service.BilingualReplyService;
+import com.blueai.rag.chat.locale.BilingualReplyService;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.studio.config.WidgetProtectionProperties;
 import com.blueai.studio.dto.BotStudioDtos.BotConfigurationResponse;

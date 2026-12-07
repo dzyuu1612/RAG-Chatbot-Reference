@@ -4,15 +4,17 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.product.model.ProductConversationState;
 import com.blueai.product.pipeline.tier1.ProductAdvisor;
 import com.blueai.product.pipeline.tier3.ProductCatalogToolAgent;
-import com.blueai.product.model.ProductConversationState;
 import com.blueai.quota.AiTokenQuotaService;
 import com.blueai.rag.chat.RagChatProperties;
 import com.blueai.rag.chat.dto.AskQuestionRequest;
 import com.blueai.rag.chat.dto.ConversationContextSourceResponse;
 import com.blueai.rag.chat.dto.RagAnswerResponse;
-import com.blueai.rag.chat.dto.RagSourceResponse;
+import com.blueai.rag.chat.guard.ChatInputGuard;
+import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.rag.context.ConversationContextService;
 import com.blueai.rag.context.ResolvedConversationContext;
 import com.blueai.rag.conversation.model.AnswerOrigin;
@@ -43,11 +45,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.regex.Pattern;
 
+/**
+ * Primary backend service entrypoint for admin chat, draft preview, custom assistant, and widget core turns.
+ * Delegates shared routing to {@link RagChatTurnPipeline}, input filtering to {@link ChatInputGuard},
+ * and reply assembly/retrieval to {@link RagChatReplyBuilder}.
+ */
 @Service
 public class RagChatService {
 
@@ -58,6 +62,7 @@ public class RagChatService {
     private final int requestsPerUserPerMinute;
     private final RagChatDialogCoordinator dialogCoordinator;
     private final RagChatReplyBuilder replyBuilder;
+    private final RagChatTurnPipeline turnPipeline;
     private AiTokenQuotaService tokenQuota;
     private ProductAdvisor productAdvisor;
     private ProductCatalogToolAgent productCatalogToolAgent;
@@ -127,6 +132,10 @@ public class RagChatService {
                 () -> this.replyComposer,
                 () -> this.productAdvisor,
                 () -> this.productCatalogToolAgent);
+        this.turnPipeline = new RagChatTurnPipeline(
+                this.dialogCoordinator,
+                this.replyBuilder,
+                () -> this.productAdvisor);
     }
 
     @Transactional
@@ -134,34 +143,10 @@ public class RagChatService {
         String question = request.question().trim();
         BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
         requireActiveUser(ownerId);
-        String normalizedSlot = question.toLowerCase(java.util.Locale.ROOT).replaceFirst("[.!?]+$", "").trim();
-        String foldedSlot = java.text.Normalizer.normalize(
-                        java.text.Normalizer.normalize(normalizedSlot, java.text.Normalizer.Form.NFKC)
-                                .toLowerCase(Locale.ROOT).replace("ß", "ss"),
-                        java.text.Normalizer.Form.NFD)
-                .replaceAll("\\p{M}+", "")
-                .replace('đ', 'd')
-                .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                .trim();
-        boolean needsLocaleForQuota = ReplyLanguages.russianEnabled() && RussianLanguage.isSlot(normalizedSlot)
-                || ReplyLanguages.thaiEnabled() && ThaiLanguage.isQuantitySlot(question)
-                || ReplyLanguages.hindiEnabled() && (HindiLanguage.isNeutralSlot(question) || HindiLanguage.isQuantitySlot(question))
-                || ReplyLanguages.laoEnabled() && (LaoLanguage.isNeutralSlot(question) || LaoLanguage.isQuantitySlot(question))
-                || ReplyLanguages.khmerEnabled() && (KhmerLanguage.isNeutralSlot(question) || KhmerLanguage.isQuantitySlot(question))
-                || ReplyLanguages.arabicEnabled() && (ArabicLanguage.isNeutralSlot(question) || ArabicLanguage.isQuantitySlot(question))
-                || ReplyLanguages.spanishEnabled() && SpanishLanguage.isNeutralSlot(foldedSlot)
-                || ReplyLanguages.portugueseEnabled() && PortugueseLanguage.isNeutralSlot(foldedSlot)
-                || ReplyLanguages.germanEnabled() && GermanLanguage.isNeutralSlot(foldedSlot)
-                || ReplyLanguages.italianEnabled() && ItalianLanguage.isNeutralSlot(foldedSlot)
-                || ReplyLanguages.traditionalChineseEnabled() && normalizedSlot.matches("\\d+\\s*(?:天|日|週|月|人|張|個)")
-                || (ReplyLanguages.russianEnabled() || ReplyLanguages.thaiEnabled()
-                        || ReplyLanguages.hindiEnabled() || ReplyLanguages.laoEnabled()
-                        || ReplyLanguages.khmerEnabled() || ReplyLanguages.arabicEnabled()
-                        || ReplyLanguages.spanishEnabled() || ReplyLanguages.portugueseEnabled()
-                        || ReplyLanguages.germanEnabled() || ReplyLanguages.italianEnabled()
-                        || ReplyLanguages.traditionalChineseEnabled())
-                        && normalizedSlot.matches("\\d+(?:[.,]\\d+)?\\s*(?:gb|mb|tb|days?|months?)");
-        if (!needsLocaleForQuota) checkUserQuota(ownerId);
+        boolean needsLocaleForQuota = ChatInputGuard.needsLocaleBeforeQuota(question);
+        if (!needsLocaleForQuota) {
+            checkUserQuota(ownerId);
+        }
         Conversation conversation = findOwnedConversation(ownerId, conversationId);
         RagChatDialogCoordinator.ActiveConfiguration activeConfiguration = dialogCoordinator.loadActiveConfiguration();
         PreviewContext dialogContext = dialogCoordinator.readDialogContext(
@@ -175,7 +160,6 @@ public class RagChatService {
                 ownerId, conversation, dialogCoordinator.contextLookupQuestion(question, dialogContext));
         ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(question, dialogContext, context);
         BilingualReplyService.bindLanguage(language);
-        dialogContext = dialogCoordinator.languageContext(dialogContext, language);
         ProductConversationState originalProductState = dialogContext == null ? null : dialogContext.productState();
         ProductAdvisor.Grounding deferredTier1Comparison = null;
         // Verified product advice/clarification precedes broad Dialog purchase intents.
@@ -188,7 +172,7 @@ public class RagChatService {
                         activeConfiguration,
                         dialogCoordinator.languageContext(dialogContext, language).withProductState(originalProductState)));
                 return replyBuilder.saveAnswer(
-                        conversation, question, localizedRephrase(language), List.of(),
+                        conversation, question, turnPipeline.localizedRephrase(language), List.of(),
                         List.of(), AnswerOrigin.CORE, AnswerStatus.NEEDS_DETAILS);
             }
             if (isGibberish(question)) {
@@ -202,7 +186,7 @@ public class RagChatService {
             }
             ProductAdvisor.Grounding product = replyBuilder.products(question, context, originalProductState);
             if (product.isOrderSelection()) {
-                return handleOrderSelectionAsk(
+                return turnPipeline.handleOrderSelectionAsk(
                         ownerId, conversation, activeConfiguration, dialogContext, question, context, product, language);
             }
             if (isEligibleForTier1LlmConsultation(product)) {
@@ -270,85 +254,9 @@ public class RagChatService {
                     origin, dialogResponse.answerStatus());
         }
 
-        ProductCatalogToolAgent.Resolution tier3 = coreEnabled
-                ? replyBuilder.resolveTier3CatalogFallback(question, context, originalProductState)
-                : ProductCatalogToolAgent.Resolution.passToKb();
-        return switch (tier3.outcome()) {
-            case ORDER_SELECTION -> handleOrderSelectionAsk(
-                    ownerId, conversation, activeConfiguration, dialogContext, question, context,
-                    tier3.grounding(), language);
-            case DETERMINISTIC -> {
-                ProductAdvisor.Grounding grounding = tier3.grounding();
-                GroundedReplyComposer.Reply reply = replyBuilder.productReply(grounding, language);
-                if (reply == null) {
-                    reply = GroundedReplyComposer.safeFallback(language);
-                }
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(
-                                dialogResponse == null ? null : dialogResponse.context(), language)
-                                .withProductState(grounding.continuation())));
-                yield replyBuilder.saveAnswer(
-                        conversation, question, reply.text(), grounding.sources(),
-                        context.sources(), AnswerOrigin.CORE, reply.status());
-            }
-            case CATALOG_CONSULTATION -> {
-                ProductAdvisor.Grounding grounding = tier3.grounding();
-                RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeProductConsultation(
-                        ownerId,
-                        question,
-                        context,
-                        tier3,
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                        language);
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(
-                                dialogResponse == null ? null : dialogResponse.context(), language)
-                                .withProductState(grounding.continuation())));
-                yield replyBuilder.saveAnswer(
-                        conversation, question, consultation.reply().text(), consultation.sources(),
-                        context.sources(), AnswerOrigin.CORE, consultation.reply().status());
-            }
-            case PASS_TO_KB -> {
-                if (deferredTier1Comparison != null) {
-                    var deferredReply = replyBuilder.productReply(deferredTier1Comparison, language);
-                    if (deferredReply != null) {
-                        conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                                activeConfiguration,
-                                dialogCoordinator.languageContext(null, language)
-                                        .withProductState(deferredTier1Comparison.continuation())));
-                        yield replyBuilder.saveAnswer(
-                                conversation, question, deferredReply.text(), deferredTier1Comparison.sources(),
-                                context.sources(), AnswerOrigin.CORE, deferredReply.status());
-                    }
-                }
-                List<RagChatReplyBuilder.RetrievedChunk> chunks = context.contextRecall()
-                        ? List.of()
-                        : replyBuilder.retrieve(ownerId, context.retrievalQuery());
-                List<RagSourceResponse> sources = replyBuilder.toVerifiedSources(ownerId, chunks);
-                GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
-                        question, context, sources,
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                        language,
-                        originalProductState);
-                ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(question)
-                        ? null
-                        : originalProductState;
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(
-                                dialogResponse == null ? null : dialogResponse.context(), language)
-                                .withProductState(nextKbState)));
-                yield replyBuilder.saveAnswer(
-                        conversation, question, reply.text(), sources,
-                        context.sources(), AnswerOrigin.CORE, reply.status());
-            }
-        };
+        return turnPipeline.resolveAskTier3AndKb(
+                ownerId, conversation, activeConfiguration, dialogContext, question, context,
+                dialogResponse, language, originalProductState, deferredTier1Comparison, coreEnabled);
     }
 
     /** Read-only draft simulation; never writes to the selected sales conversation. */
@@ -370,7 +278,7 @@ public class RagChatService {
         if (!Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
             if (isPureEmojiOrPunctuation(request.message())) {
                 return new RuntimeResponse(
-                        localizedRephrase(language), null, Map.of(), "BlueAI Core",
+                        turnPipeline.localizedRephrase(language), null, Map.of(), "BlueAI Core",
                         dialogCoordinator.languageContext(request.context(), language)
                                 .withProductState(originalProductState),
                         false)
@@ -397,7 +305,7 @@ public class RagChatService {
                     request.message(), productHistory, false,
                     originalProductState);
             if (product.isOrderSelection()) {
-                return handleOrderSelectionPreview(ownerId, selected, snapshot, request, base, product, language);
+                return turnPipeline.handleOrderSelectionPreview(ownerId, selected, snapshot, request, base, product, language);
             }
             if (isEligibleForTier1LlmConsultation(product)) {
                 ResolvedConversationContext context = dialogCoordinator.boundPreviewContext(base, request.history());
@@ -459,108 +367,9 @@ public class RagChatService {
                     .withEvidence(List.of(), contextSources);
         }
 
-        ResolvedConversationContext context = dialogCoordinator.boundPreviewContext(base, request.history());
-        try {
-            ProductCatalogToolAgent.Resolution tier3 = Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
-                    ? ProductCatalogToolAgent.Resolution.passToKb()
-                    : replyBuilder.resolveTier3CatalogFallback(request.message(), context, originalProductState);
-            return switch (tier3.outcome()) {
-                case ORDER_SELECTION -> handleOrderSelectionPreview(
-                        ownerId, selected, snapshot, request, base, tier3.grounding(), language);
-                case DETERMINISTIC -> {
-                    ProductAdvisor.Grounding grounding = tier3.grounding();
-                    GroundedReplyComposer.Reply reply = replyBuilder.productReply(grounding, language);
-                    if (reply == null) {
-                        reply = GroundedReplyComposer.safeFallback(language);
-                    }
-                    yield new RuntimeResponse(
-                            reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
-                            dialogCoordinator.languageContext(result.context(), language)
-                                    .withProductState(grounding.continuation()),
-                            reply.fallback())
-                            .withTrace(new DialogTrace(
-                                    "CORE",
-                                    "Đã xử lý truy vấn danh mục sản phẩm qua công cụ xác minh.",
-                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
-                                    Map.of(),
-                                    null))
-                            .withEvidence(grounding.sources(), contextSources)
-                            .withAnswerStatus(reply.status());
-                }
-                case CATALOG_CONSULTATION -> {
-                    ProductAdvisor.Grounding grounding = tier3.grounding();
-                    RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeProductConsultation(
-                            ownerId,
-                            request.message(),
-                            context,
-                            tier3,
-                            snapshot.customization(),
-                            snapshot.name(),
-                            snapshot.customInstructions(),
-                            language);
-                    yield new RuntimeResponse(
-                            consultation.reply().text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
-                            dialogCoordinator.languageContext(result.context(), language)
-                                    .withProductState(grounding.continuation()),
-                            consultation.reply().fallback())
-                            .withTrace(new DialogTrace(
-                                    "CORE",
-                                    "Đã tư vấn danh mục sản phẩm từ dữ kiện đã xác minh.",
-                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
-                                    Map.of(),
-                                    null))
-                            .withEvidence(consultation.sources(), contextSources)
-                            .withAnswerStatus(consultation.reply().status());
-                }
-                case PASS_TO_KB -> {
-                    if (deferredTier1Comparison != null) {
-                        var deferredReply = replyBuilder.productReply(deferredTier1Comparison, language);
-                        if (deferredReply != null) {
-                            yield new RuntimeResponse(
-                                    deferredReply.text(), null, Map.of(), "BlueAI Core",
-                                    dialogCoordinator.languageContext(null, language)
-                                            .withProductState(deferredTier1Comparison.continuation()),
-                                    deferredReply.fallback())
-                                    .withEvidence(deferredTier1Comparison.sources(), List.of())
-                                    .withAnswerStatus(deferredReply.status());
-                        }
-                    }
-                    List<RagSourceResponse> sources = context.contextRecall()
-                            ? List.of()
-                            : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, context.retrievalQuery()));
-                    GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
-                            request.message(), context, sources, snapshot.customization(),
-                            snapshot.name(), snapshot.customInstructions(), language, originalProductState);
-                    ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(request.message())
-                            ? null
-                            : originalProductState;
-                    yield new RuntimeResponse(
-                            reply.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
-                            dialogCoordinator.languageContext(result.context(), language)
-                                    .withProductState(nextKbState),
-                            reply.fallback())
-                            .withTrace(new DialogTrace(
-                                    "CORE",
-                                    "Không có nhánh Dialog phù hợp; đã gọi AI với context được giới hạn và nguồn KB.",
-                                    result.trace() == null ? List.of() : result.trace().visitedNodes(),
-                                    Map.of(),
-                                    null))
-                            .withEvidence(sources, contextSources)
-                            .withAnswerStatus(reply.status());
-                }
-            };
-        } catch (ApiException unavailable) {
-            if (unavailable.getStatus() == HttpStatus.TOO_MANY_REQUESTS
-                    || (unavailable.getCode() != null && unavailable.getCode().startsWith("AI_"))) {
-                throw unavailable;
-            }
-            var safe = GroundedReplyComposer.safeFallback(language);
-            return new RuntimeResponse(
-                    safe.text(), result.matchedIntent(), result.recognizedEntities(), "BlueAI Core",
-                    dialogCoordinator.languageContext(result.context(), language), true)
-                    .withAnswerStatus(safe.status())
-                    .withTrace(new DialogTrace("CORE_UNAVAILABLE", "AI/RAG không khả dụng.", List.of(), Map.of(), null));
-        }
+        return turnPipeline.resolvePreviewTier3AndKb(
+                ownerId, selected, snapshot, request, base, result, contextSources,
+                language, originalProductState, deferredTier1Comparison);
     }
 
     public void checkUserQuota(String ownerId) {
@@ -612,42 +421,13 @@ public class RagChatService {
     public record WidgetCoreReply(GroundedReplyComposer.Reply reply, ProductConversationState productState) {}
 
     public ProductAdvisor.Grounding pendingCheckoutProduct(BotSnapshot snapshot, PreviewContext context, boolean publicAccess) {
-        if (productAdvisor == null || snapshot == null || !snapshot.isDialogEnabled()
-                || Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())
-                || !dialogCoordinator.hasPendingOrderCheckout(snapshot, context)
-                || context.productState() == null || context.productState().selectedSku() == null) return null;
-        return productAdvisor.recheckCheckoutSelection(context.productState(), publicAccess);
+        return turnPipeline.pendingCheckoutProduct(snapshot, context, publicAccess);
     }
 
     public RuntimeResponse checkoutDialogReply(RuntimeResponse result, PreviewContext original,
                                                ReplyLanguagePolicy.State language, BotSnapshot snapshot,
                                                ProductAdvisor.Grounding checkout) {
-        if (!checkout.isOrderSelection()) {
-            var reply = replyBuilder.productReply(checkout, language);
-            if (reply == null) reply = GroundedReplyComposer.safeFallback(language);
-            var continuation = checkout.continuation() == null ? null : checkout.continuation().withSelectedSku(null);
-            PreviewContext cleared = (original == null ? new PreviewContext(null, null, null, Map.of()) : original.languageOnly())
-                    .withLanguage(language)
-                    .withProductState(continuation);
-            return new RuntimeResponse(reply.text(), result.matchedIntent(), Map.of(), result.matchedNode(),
-                    cleared, true, true).withAnswerStatus(reply.status());
-        }
-        var variables = checkout.selectedProductVariables(language);
-        var localized = dialogCoordinator.localizeCheckoutDialog(result, language, snapshot.blueAiCoreEnabled(), variables)
-                .withProductState(checkout.continuation());
-        var fact = checkout.selectedProduct().orElseThrow();
-        var text = CheckoutQuoteText.hasSku(localized.message(), fact.sku())
-                ? CheckoutQuoteText.verified(localized.message(), fact, variables.get("selected_price"))
-                : java.util.Optional.<String>empty();
-        String note = variables.get("selected_sandbox_note");
-        String answer = text.map(verified -> note == null || note.isBlank()
-                        || verified.toUpperCase(Locale.ROOT).contains("SANDBOX")
-                        ? verified
-                        : verified + "\n" + note)
-                .orElseGet(() -> checkout.orderSelectionFallbackReply(language).orElseThrow());
-        return new RuntimeResponse(answer, localized.matchedIntent(), localized.recognizedEntities(), localized.matchedNode(),
-                localized.context(), localized.fallback(), localized.dialogHandled(), localized.trace(),
-                localized.sources(), localized.contextSources(), localized.answerStatus());
+        return turnPipeline.checkoutDialogReply(result, original, language, snapshot, checkout);
     }
 
     public ProductAdvisor.Grounding resolveProductForWidgetTurn(
@@ -703,7 +483,7 @@ public class RagChatService {
         requireActiveUser(snapshot.ownerId());
         if (isPureEmojiOrPunctuation(question)) {
             return new WidgetCoreReply(
-                    new GroundedReplyComposer.Reply(localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
+                    new GroundedReplyComposer.Reply(turnPipeline.localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
                     state);
         }
         if (isGibberish(question)) {
@@ -712,22 +492,11 @@ public class RagChatService {
         return replyBuilder.composeWidgetTurn(snapshot, question, history, language, state);
     }
 
-    private static final java.util.regex.Pattern EXPLICIT_SKU_TOKEN = java.util.regex.Pattern.compile(
-            "(?i)(?<![A-Za-z0-9_])(?:BLU-ESIM-[A-Za-z0-9._-]+|"
-                    + "SKU\\s*(?:[:=]\\s*[A-Za-z0-9._-]+|(?=[A-Za-z0-9_-]*(?:\\d|-|_))[A-Za-z0-9._-]+|(?-i:[A-Z0-9]{2,}))|"
-                    + "(?-i:(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+))(?![A-Za-z0-9_])");
-
     public static boolean isOpenComparisonEligibleForTier3(
             ProductAdvisor.Grounding product,
             String question,
             ProductConversationState originalProductState) {
-        return product != null
-                && product.status() == ProductAdvisor.Status.NEEDS_DETAILS
-                && product.details().contains(ProductAdvisor.Detail.COMPARISON)
-                && product.facts().isEmpty()
-                && (originalProductState == null || originalProductState.displayedSkus().isEmpty())
-                && question != null
-                && !EXPLICIT_SKU_TOKEN.matcher(question).find();
+        return ChatInputGuard.isOpenComparisonEligibleForTier3(product, question, originalProductState);
     }
 
     public boolean isEligibleForTier1LlmConsultation(ProductAdvisor.Grounding product) {
@@ -786,7 +555,7 @@ public class RagChatService {
         requireActiveUser(snapshot.ownerId());
         if (isPureEmojiOrPunctuation(question)) {
             return new WidgetCoreReply(
-                    new GroundedReplyComposer.Reply(localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
+                    new GroundedReplyComposer.Reply(turnPipeline.localizedRephrase(language), AnswerStatus.NEEDS_DETAILS, false),
                     state);
         }
         if (isGibberish(question)) {
@@ -795,192 +564,12 @@ public class RagChatService {
         return replyBuilder.composeWidgetKbOnly(snapshot, question, history, language, state);
     }
 
-    private static final Pattern KEYBOARD_SMASH = Pattern.compile(
-            "(?i)(?:asdf|sdfg|dfgh|fghj|ghjk|hjkl|qwer|wert|erty|rtyu|tyui|yuio|uiop|zxcv|xcvb|cvbn|vbnm|qazw|wsxe)");
-    private static final Pattern REPEATED_LETTER = Pattern.compile("(?i)([a-z])\\1{4,}");
-    private static final Pattern CONSONANT_RUN = Pattern.compile("(?i)[bcdfghjklmnpqrstvwxz]{6,}");
-    private static final Pattern LATIN_WORD = Pattern.compile("[A-Za-z]+");
-    private static final Set<String> SHORT_KNOWN_LATIN_TOKENS = Set.of(
-            "ok", "okay", "hi", "hey", "hello", "sim", "esim", "apn", "eid", "imei", "qr",
-            "ios", "vip", "pro", "max", "usd", "vnd", "gb", "mb", "tb", "sms", "otp", "fup", "yes", "no");
-
     static boolean isPureEmojiOrPunctuation(String text) {
-        return text != null && !text.isBlank()
-                && text.codePoints().noneMatch(cp -> Character.isLetter(cp) || Character.isDigit(cp));
+        return ChatInputGuard.isPureEmojiOrPunctuation(text);
     }
 
     static boolean isGibberish(String text) {
-        if (text == null || text.isBlank() || isPureEmojiOrPunctuation(text)) {
-            return false;
-        }
-        if (text.codePoints().anyMatch(cp -> Character.isLetter(cp)
-                && Character.UnicodeScript.of(cp) != Character.UnicodeScript.LATIN)) {
-            return false;
-        }
-        if (EXPLICIT_SKU_TOKEN.matcher(text).find() || text.contains("*#06#")) {
-            return false;
-        }
-        if (LocalLanguageDetector.detect(text) != null || LocalLanguageDetector.detectLatin(text) != null) {
-            return false;
-        }
-        var matcher = LATIN_WORD.matcher(text);
-        List<String> words = new ArrayList<>();
-        while (matcher.find()) {
-            words.add(matcher.group().toLowerCase(Locale.ROOT));
-        }
-        if (words.isEmpty()) {
-            return false;
-        }
-        if (words.stream().anyMatch(SHORT_KNOWN_LATIN_TOKENS::contains)) {
-            return false;
-        }
-        if (KEYBOARD_SMASH.matcher(text).find() || REPEATED_LETTER.matcher(text).find()) {
-            return true;
-        }
-        return words.stream().anyMatch(word ->
-                (word.length() >= 7 && word.chars().noneMatch(ch -> "aeiouy".indexOf(ch) >= 0))
-                        || CONSONANT_RUN.matcher(word).find());
-    }
-
-    private String localizedRephrase(ReplyLanguagePolicy.State language) {
-        return dialogCoordinator.localizeBuiltIn(
-                "Mình chưa hiểu yêu cầu này. Bạn thử diễn đạt theo cách khác nhé.", language);
-    }
-
-    private RagAnswerResponse handleOrderSelectionAsk(
-            String ownerId,
-            Conversation conversation,
-            RagChatDialogCoordinator.ActiveConfiguration activeConfiguration,
-            PreviewContext dialogContext,
-            String question,
-            ResolvedConversationContext context,
-            ProductAdvisor.Grounding product,
-            ReplyLanguagePolicy.State language) {
-        if (activeConfiguration != null) {
-            RagChatDialogCoordinator.DialogEvaluation orderEvaluation = dialogCoordinator.evaluateOrderSelectionDialog(
-                    ownerId,
-                    conversation,
-                    activeConfiguration.snapshot(),
-                    dialogContext,
-                    question,
-                    context,
-                    product.selectedProductVariables(language));
-            RuntimeResponse orderDialogResponse = orderEvaluation.response();
-            if (dialogCoordinator.isOrderCheckoutHandled(activeConfiguration.snapshot(), orderDialogResponse)) {
-                RuntimeResponse localized = checkoutDialogReply(
-                        orderDialogResponse, dialogContext, language, activeConfiguration.snapshot(), product);
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration, localized.context()));
-                boolean usedContext = localized.trace() != null && localized.trace().contextSource() != null;
-                AnswerOrigin origin = localized.trace() != null
-                        && "CONTEXT_CONFIRMATION".equals(localized.trace().route())
-                        ? AnswerOrigin.DIALOG_CONTEXT_CONFIRMATION
-                        : AnswerOrigin.DIALOG;
-                return replyBuilder.saveAnswer(
-                        conversation,
-                        question,
-                        localized.message(),
-                        product.sources(),
-                        usedContext ? orderEvaluation.grounding().sources() : List.of(),
-                        origin,
-                        localized.answerStatus());
-            }
-        }
-        RagChatReplyBuilder.OrderSelectionResult handoff = replyBuilder.composeOrderSelectionHandoff(
-                ownerId,
-                question,
-                context,
-                product,
-                activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
-                activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
-                activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                language);
-        conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                activeConfiguration,
-                dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
-        return replyBuilder.saveAnswer(
-                conversation,
-                question,
-                handoff.reply().text(),
-                handoff.sources(),
-                context.sources(),
-                AnswerOrigin.CORE,
-                handoff.reply().status());
-    }
-
-    private RuntimeResponse handleOrderSelectionPreview(
-            String ownerId,
-            Conversation selected,
-            BotSnapshot snapshot,
-            PreviewRequest request,
-            ResolvedConversationContext base,
-            ProductAdvisor.Grounding product,
-            ReplyLanguagePolicy.State language) {
-        List<String> visitedNodes = List.of();
-        if (snapshot != null && snapshot.isDialogEnabled()) {
-            RagChatDialogCoordinator.DialogEvaluation orderEvaluation = dialogCoordinator.evaluateOrderSelectionDialog(
-                    ownerId,
-                    selected,
-                    snapshot,
-                    dialogCoordinator.languageContext(request.context(), language),
-                    request.message(),
-                    base,
-                    product.selectedProductVariables(language));
-            RuntimeResponse orderResult = orderEvaluation.response();
-            visitedNodes = orderResult.trace() == null ? List.of() : orderResult.trace().visitedNodes();
-            if (dialogCoordinator.isOrderCheckoutHandled(snapshot, orderResult)) {
-                List<ConversationContextSourceResponse> orderContextSources = orderEvaluation.grounding().sources().stream()
-                        .map(ConversationContextSourceResponse::from)
-                        .toList();
-                return checkoutDialogReply(orderResult, request.context(), language, snapshot, product)
-                        .withEvidence(product.sources(), orderContextSources);
-            }
-        }
-        ResolvedConversationContext context = dialogCoordinator.boundPreviewContext(base, request.history());
-        List<ConversationContextSourceResponse> contextSources = base.sources().stream()
-                .map(ConversationContextSourceResponse::from)
-                .toList();
-        try {
-            RagChatReplyBuilder.OrderSelectionResult handoff = replyBuilder.composeOrderSelectionHandoff(
-                    ownerId,
-                    request.message(),
-                    context,
-                    product,
-                    snapshot == null ? null : snapshot.customization(),
-                    snapshot == null ? null : snapshot.name(),
-                    snapshot == null ? null : snapshot.customInstructions(),
-                    language);
-            return new RuntimeResponse(
-                    handoff.reply().text(), null, Map.of(), "BlueAI Core",
-                    dialogCoordinator.languageContext(null, language).withProductState(product.continuation()),
-                    handoff.reply().fallback())
-                    .withTrace(new DialogTrace(
-                            "CORE",
-                            "Đã chuyển lượt chọn mua sản phẩm sang BlueAI Core với dữ kiện SKU đã xác minh.",
-                            visitedNodes,
-                            Map.of(),
-                            null))
-                    .withEvidence(handoff.sources(), contextSources)
-                    .withAnswerStatus(handoff.reply().status());
-        } catch (ApiException unavailable) {
-            if (unavailable.getStatus() == HttpStatus.TOO_MANY_REQUESTS
-                    || (unavailable.getCode() != null && unavailable.getCode().startsWith("AI_"))) {
-                throw unavailable;
-            }
-            String fallbackText = product.orderSelectionFallbackReply(language).orElseThrow();
-            return new RuntimeResponse(
-                    fallbackText, null, Map.of(), "BlueAI Core",
-                    dialogCoordinator.languageContext(null, language).withProductState(product.continuation()),
-                    false)
-                    .withTrace(new DialogTrace(
-                            "CORE",
-                            "Đã trả về thông tin xác nhận gói sản phẩm đã chọn từ danh mục.",
-                            visitedNodes,
-                            Map.of(),
-                            null))
-                    .withEvidence(product.sources(), contextSources)
-                    .withAnswerStatus(AnswerStatus.ANSWERED);
-        }
+        return ChatInputGuard.isGibberish(text);
     }
 
     private User requireActiveUser(String ownerId) {

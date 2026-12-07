@@ -4,7 +4,7 @@ import com.blueai.product.locale.ArabicSalesInput;
 import com.blueai.product.model.ProductFacts;
 import com.blueai.product.locale.ProductLabels;
 import com.blueai.product.model.ProductSalesRequirements;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import java.math.BigDecimal;
 import java.util.*;
 

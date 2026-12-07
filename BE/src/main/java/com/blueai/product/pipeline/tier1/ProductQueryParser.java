@@ -208,18 +208,18 @@ public final class ProductQueryParser {
         state.orderSelection = false;
         state.selectionPreference = ProductSelection.Preference.NONE;
         state.priceChoice = null;
-        if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(turn)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(turn)) {
+        if (com.blueai.rag.chat.locale.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(turn)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(turn)) {
             state.intent = false;
             return;
         }

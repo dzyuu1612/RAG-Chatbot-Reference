@@ -1,6 +1,6 @@
 package com.blueai.auth.exception;
 
-import com.blueai.rag.chat.service.BilingualReplyService;
+import com.blueai.rag.chat.locale.BilingualReplyService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;

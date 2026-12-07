@@ -1,6 +1,6 @@
 package com.blueai.studio.service;
 
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityValueInput;

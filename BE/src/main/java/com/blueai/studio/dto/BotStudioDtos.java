@@ -265,11 +265,11 @@ public final class BotStudioDtos {
             suggestedVariables = suggestedVariables == null ? Map.of() : Map.copyOf(suggestedVariables);
         }
 
-        public com.blueai.rag.chat.service.ReplyLanguagePolicy.State languageState() {
-            return replyLanguage == null ? null : new com.blueai.rag.chat.service.ReplyLanguagePolicy.State(replyLanguage, languageExplicit);
+        public com.blueai.rag.chat.locale.ReplyLanguagePolicy.State languageState() {
+            return replyLanguage == null ? null : new com.blueai.rag.chat.locale.ReplyLanguagePolicy.State(replyLanguage, languageExplicit);
         }
 
-        public PreviewContext withLanguage(com.blueai.rag.chat.service.ReplyLanguagePolicy.State language) {
+        public PreviewContext withLanguage(com.blueai.rag.chat.locale.ReplyLanguagePolicy.State language) {
             return new PreviewContext(pendingIntent, pendingEntity, lastIntent, variables, waitingNode,
                     suggestedVariables, suggestionSource, language.code(), language.explicit(),productState);
         }

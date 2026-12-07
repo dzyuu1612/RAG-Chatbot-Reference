@@ -1,6 +1,6 @@
 package com.blueai.product.locale;
 
-import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.chat.locale.ReplyLanguages;
 
 import java.util.List;
 import java.util.Locale;

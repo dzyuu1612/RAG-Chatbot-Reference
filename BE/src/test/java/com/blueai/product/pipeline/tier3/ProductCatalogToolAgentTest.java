@@ -17,7 +17,7 @@ import com.blueai.BlueAiAuthApplication;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagCompletionClient;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;

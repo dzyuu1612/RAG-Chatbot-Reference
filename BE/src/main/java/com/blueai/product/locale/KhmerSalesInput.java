@@ -2,8 +2,8 @@ package com.blueai.product.locale;
 
 import com.blueai.product.pipeline.tier1.ProductBudgetInput;
 import com.blueai.product.pipeline.tier1.ProductSelection;
-import com.blueai.rag.chat.service.KhmerLanguage;
-import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.chat.locale.languages.KhmerLanguage;
+import com.blueai.rag.chat.locale.ReplyLanguages;
 
 import java.math.BigDecimal;
 import java.util.Comparator;

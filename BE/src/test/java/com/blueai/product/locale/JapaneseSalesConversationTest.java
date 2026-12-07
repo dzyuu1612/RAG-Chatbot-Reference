@@ -1,5 +1,6 @@
 package com.blueai.product.locale;
 
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.product.pipeline.tier1.ProductAdvisor;
 import com.blueai.product.pipeline.tier1.SalesAdviceSafetyTest;
 import com.blueai.product.catalog.ProductCatalogService;

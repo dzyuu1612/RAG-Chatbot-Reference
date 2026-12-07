@@ -1,7 +1,7 @@
 package com.blueai.studio.controller;
 
-import com.blueai.rag.chat.service.BilingualReplyService;
-import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.chat.locale.ReplyLanguages;
 import com.blueai.studio.dto.BotStudioDtos.CreateWidgetSessionResponse;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeFeedbackRequest;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeFeedbackResponse;

@@ -1,5 +1,7 @@
 package com.blueai.rag.chat.service;
 
+import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserStatus;

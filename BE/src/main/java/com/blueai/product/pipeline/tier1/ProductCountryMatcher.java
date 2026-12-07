@@ -137,12 +137,12 @@ public final class ProductCountryMatcher {
             boolean lao = script == Character.UnicodeScript.LAO;
             boolean khmer = script == Character.UnicodeScript.KHMER;
             boolean arabic = script == Character.UnicodeScript.ARABIC;
-            if (cyrillic && !com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()) return;
-            if (thai && !com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()) return;
-            if (devanagari && !com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled()) return;
-            if (lao && !com.blueai.rag.chat.service.ReplyLanguages.laoEnabled()) return;
-            if (khmer && !com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled()) return;
-            if (arabic && !com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled()) return;
+            if (cyrillic && !com.blueai.rag.chat.locale.ReplyLanguages.russianEnabled()) return;
+            if (thai && !com.blueai.rag.chat.locale.ReplyLanguages.thaiEnabled()) return;
+            if (devanagari && !com.blueai.rag.chat.locale.ReplyLanguages.hindiEnabled()) return;
+            if (lao && !com.blueai.rag.chat.locale.ReplyLanguages.laoEnabled()) return;
+            if (khmer && !com.blueai.rag.chat.locale.ReplyLanguages.khmerEnabled()) return;
+            if (arabic && !com.blueai.rag.chat.locale.ReplyLanguages.arabicEnabled()) return;
             String left = cyrillic ? "(?<!\\p{L})"
                     : thai ? "(?<!ภาษา)"
                     : devanagari ? "(?<![\\p{L}\\p{M}])"

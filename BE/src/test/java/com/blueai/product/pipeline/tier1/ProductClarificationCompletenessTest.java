@@ -5,7 +5,7 @@ import com.blueai.product.model.ProductConversationState;
 import com.blueai.product.model.ProductDataRequirement;
 import com.blueai.product.model.ProductFacts;
 import com.blueai.rag.chat.service.LlmChatMessage;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;

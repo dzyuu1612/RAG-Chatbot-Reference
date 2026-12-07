@@ -84,10 +84,10 @@ public final class ProductTravelDates {
             return new Input("", null, true, true, null, Endpoint.UNSPECIFIED);
         }
         text=RussianSalesInput.dates(java.text.Normalizer.normalize(original,java.text.Normalizer.Form.NFKC));
-        if (com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled()) text = HindiSalesInput.normalizeDigits(text);
-        if (com.blueai.rag.chat.service.ReplyLanguages.laoEnabled()) text = LaoSalesInput.normalizeDigits(text);
-        if (com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled()) text = KhmerSalesInput.normalizeDigits(text);
-        if (com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled()) text = ArabicSalesInput.dates(ArabicSalesInput.digitsAndSeparators(text));
+        if (com.blueai.rag.chat.locale.ReplyLanguages.hindiEnabled()) text = HindiSalesInput.normalizeDigits(text);
+        if (com.blueai.rag.chat.locale.ReplyLanguages.laoEnabled()) text = LaoSalesInput.normalizeDigits(text);
+        if (com.blueai.rag.chat.locale.ReplyLanguages.khmerEnabled()) text = KhmerSalesInput.normalizeDigits(text);
+        if (com.blueai.rag.chat.locale.ReplyLanguages.arabicEnabled()) text = ArabicSalesInput.dates(ArabicSalesInput.digitsAndSeparators(text));
         String normalizedText=ProductCatalogService.normalize(text);
         if(Pattern.compile("ngay mai|ngay kia|tuan sau|cuoi tuan|\\b(?:tomorrow|tonight|next week|next weekend|this weekend)\\b|明天|后天|後天|下周|下週|周末|週末|내일|모레|다음\\s*주|이번\\s*주말|明日|明後日|来週|今週末|来月|\\b(?:demain|apres-demain|la semaine prochaine|le mois prochain)\\b|(?<!\\bguten\\s)\\bmorgen\\b|\\b(?:ubermorgen|uebermorgen|nachste woche|naechste woche|nachstes wochenende|naechstes wochenende|dieses wochenende|nachsten monat|naechsten monat|domani|dopodomani|prossima settimana|settimana prossima|prossimo weekend|questo weekend|prossimo fine settimana|questo fine settimana|prossimo mese|mese prossimo|manana|pasado manana|proxima semana|semana que viene|proximo fin de semana|este fin de semana|proximo mes|mes que viene|amanha|depois de amanha|semana que vem|mes que vem)\\b|(?<![\\p{L}\\p{M}])(?:कल|परसों|अगले\\s*(?:हफ\u093C्ते|हफ्ते|सप्ताह|महीने))(?![\\p{L}\\p{M}])|ມື້ອື່ນ|ມື້ຮື|ອາທິດໜ້າ|ອາທິດຫນ້າ|ເດືອນໜ້າ|ເດືອນຫນ້າ|ທ້າຍອາທິດ|ស្អែក|ថ្ងៃស្អែក|ខានស្អែក|សប្តាហ៍ក្រោយ|សប្ដាហ៍ក្រោយ|ខែក្រោយ|ចុងសប្តាហ៍|ចុងសប្ដាហ៍|(?<![\\p{L}\\p{M}])(?:غدا|بعد\\s+غد|الاسبوع\\s+(?:القادم|الجاي|المقبل)|الشهر\\s+(?:القادم|الجاي|المقبل)|نهايه\\s+الاسبوع|عيد\\s+(?:الفطر|الاضحي)|موسم\\s+الحج|العمره)(?![\\p{L}\\p{M}])").matcher(normalizedText).find())
             return new Input("",null,true,true,null,Endpoint.UNSPECIFIED);

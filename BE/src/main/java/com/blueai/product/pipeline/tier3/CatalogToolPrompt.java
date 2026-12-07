@@ -9,7 +9,7 @@ import com.blueai.product.locale.RussianSalesInput;
 import com.blueai.product.locale.ThaiSalesInput;
 import com.blueai.product.model.ProductConversationState;
 import com.blueai.rag.chat.service.LlmChatMessage;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 
 import java.util.List;
 import java.util.regex.Pattern;

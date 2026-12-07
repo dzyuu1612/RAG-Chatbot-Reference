@@ -1,5 +1,6 @@
 package com.blueai.studio.controller;
 
+import com.blueai.rag.chat.locale.BilingualReplyService;
 import com.blueai.ai.task.service.PublishedBotApiService;
 import com.blueai.auth.model.*;
 import com.blueai.auth.repository.UserRepository;

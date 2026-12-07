@@ -125,18 +125,18 @@ public final class ProductHybridCoordinator {
         if (hybridExtractor == null || !hybridExtractor.isEnabled()) return false;
         if (!catalog.integrationConfigured() || (publicAccess && !catalog.publicAdviceEnabled())) return false;
         String trimmed = question.trim();
-        if (trimmed.isEmpty() || com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(trimmed)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(trimmed)) return false;
+        if (trimmed.isEmpty() || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(trimmed)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(trimmed)) return false;
         String normalized = ProductCatalogService.normalize(trimmed);
         if (answer.status() == ProductAdvisor.Status.NONE) {
             if (skipZoneA) return false;

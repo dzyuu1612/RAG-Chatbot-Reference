@@ -12,8 +12,8 @@ import com.blueai.product.pipeline.tier1.ProductQuantities;
 import com.blueai.product.locale.RussianSalesInput;
 import com.blueai.product.locale.SpanishSalesInput;
 import com.blueai.product.locale.ThaiSalesInput;
-import com.blueai.rag.chat.service.ReplyLanguagePolicy;
-import com.blueai.rag.chat.service.ReplyLanguages;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
+import com.blueai.rag.chat.locale.ReplyLanguages;
 
 import java.math.BigDecimal;
 import java.util.*;

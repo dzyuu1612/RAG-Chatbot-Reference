@@ -2,8 +2,8 @@ package com.blueai.product.locale;
 
 import com.blueai.product.pipeline.tier1.ProductBudgetInput;
 import com.blueai.product.pipeline.tier1.ProductSelection;
-import com.blueai.rag.chat.service.ReplyLanguages;
-import com.blueai.rag.chat.service.ThaiLanguage;
+import com.blueai.rag.chat.locale.ReplyLanguages;
+import com.blueai.rag.chat.locale.languages.ThaiLanguage;
 
 import java.util.Locale;
 import java.util.Map;

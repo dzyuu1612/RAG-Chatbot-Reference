@@ -38,18 +38,18 @@ final class DialogMessagePolicy {
     }
 
     static boolean isIndependentRequest(String message, String normalized, boolean hasRecognizedEntity) {
-        if (com.blueai.rag.chat.service.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(message)
-                || com.blueai.rag.chat.service.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(message)) return false;
+        if (com.blueai.rag.chat.locale.ReplyLanguagePolicy.isFrenchLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isSpanishLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isPortugueseLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isGermanLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isItalianLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isRussianLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isThaiLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isHindiLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isLaoLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isKhmerLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isArabicLanguageOnlyRequest(message)
+                || com.blueai.rag.chat.locale.ReplyLanguagePolicy.isTraditionalChineseLanguageOnlyRequest(message)) return false;
         int words = normalized.isBlank() ? 0 : normalized.split(" ").length;
         long han = normalized.codePoints().filter(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN).count();
         boolean chineseRequest = han >= 4 && !isGreetingOnly(normalized)
@@ -64,39 +64,39 @@ final class DialogMessagePolicy {
         boolean japaneseRequest=normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)==Character.UnicodeScript.HIRAGANA
                 ||Character.UnicodeScript.of(cp)==Character.UnicodeScript.KATAKANA) && !isGreetingOnly(normalized)
                 &&Pattern.compile("どう|なぜ|何|いつ|どこ|教えて|ください|インストール|使えない|圏外|おすすめ|購入|返金").matcher(normalized).find();
-        boolean russianRequest = com.blueai.rag.chat.service.ReplyLanguages.russianEnabled()
+        boolean russianRequest = com.blueai.rag.chat.locale.ReplyLanguages.russianEnabled()
                 && normalized.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp) == Character.UnicodeScript.CYRILLIC)
                 && !isGreetingOnly(normalized)
                 && ((words >= 3 && message.contains("?"))
                 || Pattern.compile("(?:^| )(?:как|почему|зачем|что|где|когда|сколько|можно|нужно|хочу|подскажите|помогите|установить|активировать|настроить|подключить|работает|не работает|нет сети|нет сигнала|нет интернета|роуминг|возврат|совместим|посоветуйте|какой|какие)(?: |$)").matcher(normalized).find());
-        boolean thaiRequest = com.blueai.rag.chat.service.ReplyLanguages.thaiEnabled()
-                && com.blueai.rag.chat.service.ThaiLanguage.hasScript(message)
+        boolean thaiRequest = com.blueai.rag.chat.locale.ReplyLanguages.thaiEnabled()
+                && com.blueai.rag.chat.locale.languages.ThaiLanguage.hasScript(message)
                 && !isGreetingOnly(normalized)
                 && Pattern.compile("อย่างไร|ยังไง|ทำไม|เมื่อไหร่|เท่าไหร่|ติดตั้ง|เปิดใช้งาน|โรมมิ่ง|ใช้งานไม่ได้|ไม่มีสัญญาณ|ไม่มีเน็ต|เน็ตไม่ขึ้น|เชื่อมต่อไม่ได้|รองรับไหม|ขอคำแนะนำ")
-                        .matcher(com.blueai.rag.chat.service.ThaiLanguage.text(message)).find();
+                        .matcher(com.blueai.rag.chat.locale.languages.ThaiLanguage.text(message)).find();
         boolean hasQuestionMark = message != null && (message.contains("?") || message.contains("？") || message.contains("؟"));
-        boolean hindiRequest = com.blueai.rag.chat.service.ReplyLanguages.hindiEnabled()
-                && com.blueai.rag.chat.service.HindiLanguage.hasScript(message)
-                && !com.blueai.rag.chat.service.HindiLanguage.isOtherDevanagariLanguage(message)
+        boolean hindiRequest = com.blueai.rag.chat.locale.ReplyLanguages.hindiEnabled()
+                && com.blueai.rag.chat.locale.languages.HindiLanguage.hasScript(message)
+                && !com.blueai.rag.chat.locale.languages.HindiLanguage.isOtherDevanagariLanguage(message)
                 && !isGreetingOnly(normalized)
                 && ((words >= 3 && hasQuestionMark)
                 || Pattern.compile("(?<![\\p{L}\\p{M}])(?:कैसे|क्यों|क्या|कहाँ|कहां|कब|कितना|कितने|कितनी|कौन|चाहिए|बताइए|बताएं|समझाइए|मदद|इंस्टॉल|ऐक्टिवेट|एक्टिवेट|रोमिंग|सिग्नल|नेटवर्क|इंटरनेट|रीफंड|रिफंड|कंपैटिबल|संगत|काम\\s+नहीं|नहीं\\s+चल)(?![\\p{L}\\p{M}])")
                         .matcher(normalized).find());
-        boolean laoRequest = com.blueai.rag.chat.service.ReplyLanguages.laoEnabled()
-                && com.blueai.rag.chat.service.LaoLanguage.hasScript(message)
+        boolean laoRequest = com.blueai.rag.chat.locale.ReplyLanguages.laoEnabled()
+                && com.blueai.rag.chat.locale.languages.LaoLanguage.hasScript(message)
                 && !isGreetingOnly(normalized)
                 && (hasQuestionMark
                 || Pattern.compile("ແນວໃດ|ເປັນຫຍັງ|ເທົ່າໃດ|ເມື່ອໃດ|ຢູ່ໃສ|ຕິດຕັ້ງ|ເປີດໃຊ້|ໂຣມມິງ|ໃຊ້ບໍ່ໄດ້|ບໍ່ມີສັນຍານ|ບໍ່ມີເນັດ|ເຊື່ອມຕໍ່ບໍ່ໄດ້|ຮອງຮັບບໍ່|ຮອງຮັບບໍ|ແນະນຳ|ຂໍຄຳແນະນຳ|ຄືນເງິນ")
-                        .matcher(com.blueai.rag.chat.service.LaoLanguage.text(message)).find());
-        boolean khmerRequest = com.blueai.rag.chat.service.ReplyLanguages.khmerEnabled()
-                && com.blueai.rag.chat.service.KhmerLanguage.hasScript(message)
+                        .matcher(com.blueai.rag.chat.locale.languages.LaoLanguage.text(message)).find());
+        boolean khmerRequest = com.blueai.rag.chat.locale.ReplyLanguages.khmerEnabled()
+                && com.blueai.rag.chat.locale.languages.KhmerLanguage.hasScript(message)
                 && !isGreetingOnly(normalized)
                 && (hasQuestionMark
                 || Pattern.compile("ដូចម្តេច|ម៉េច|ហេតុអ្វី|ប៉ុន្មាន|ពេលណា|នៅឯណា|ដំឡើង|បើកដំណើរការ|រ៉ូមីង|ប្រើមិនបាន|គ្មានសេវា|គ្មានអ៊ីនធឺណិត|ភ្ជាប់មិនបាន|គាំទ្រទេ|ណែនាំ|សងប្រាក់")
-                        .matcher(com.blueai.rag.chat.service.KhmerLanguage.text(message)).find());
-        boolean arabicRequest = com.blueai.rag.chat.service.ReplyLanguages.arabicEnabled()
-                && com.blueai.rag.chat.service.ArabicLanguage.hasScript(message)
-                && !com.blueai.rag.chat.service.ArabicLanguage.isOtherArabicScriptLanguage(message)
+                        .matcher(com.blueai.rag.chat.locale.languages.KhmerLanguage.text(message)).find());
+        boolean arabicRequest = com.blueai.rag.chat.locale.ReplyLanguages.arabicEnabled()
+                && com.blueai.rag.chat.locale.languages.ArabicLanguage.hasScript(message)
+                && !com.blueai.rag.chat.locale.languages.ArabicLanguage.isOtherArabicScriptLanguage(message)
                 && !isGreetingOnly(normalized)
                 && ((words >= 3 && hasQuestionMark)
                 || Pattern.compile("(?<![\\p{L}\\p{M}])(?:كيف|لماذا|ما|ماذا|متى|اين|كم|هل|اريد|احتاج|ساعدني|مساعده|مساعدة|تثبيت|تفعيل|تجوال|لا\\s+يعمل|لا\\s+تعمل|بدون\\s+انترنت|لا\\s+يوجد\\s+انترنت|لا\\s+توجد\\s+اشاره|لا\\s+توجد\\s+اشارة|متوافق|استرداد|اقترح|انصحني)(?![\\p{L}\\p{M}])")
