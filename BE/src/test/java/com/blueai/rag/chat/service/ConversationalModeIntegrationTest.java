@@ -525,4 +525,68 @@ class ConversationalModeIntegrationTest {
         assertThat(widgetTx.result().answerStatus()).isEqualTo(AnswerStatus.NEEDS_DETAILS);
         verifyNoInteractions(completion);
     }
+
+    @Test
+    void threeTurnSoloEuropeToSwitzerlandSmokingToSevenDayConsultationAcrossAllChannels() throws Exception {
+        when(upstream.fetchAll()).thenReturn(List.of(
+                plan("CH-5GB-7D", "CH", 7, 5, "190000"),
+                plan("CH-10GB-7D", "CH", 7, 10, "290000")));
+        catalog.sync();
+        clearInvocations(upstream);
+        var config = botWithoutCheckoutNode(List.of(kbDoc.getId()));
+        String addr = "127.40.5.1";
+        var session = runtime.createSession(config.bot().publicKey(), addr);
+        var conv = conversations.saveAndFlush(new Conversation(owner, "Europe Switzerland Flow"));
+
+        // Turn 1: solo stress Europe -> PASS_TO_KB
+        expectEmptyKbRetrieval(3);
+        when(completion.completeJson(anyList(), anyInt())).thenReturn(
+                "{\"action\":\"KB_ONLY\",\"confidence\":0.95,\"needs_kb_context\":false}");
+        when(completion.complete(anyList())).thenReturn(
+                "Đi châu Âu một mình lúc đầu dễ căng thẳng; bạn hãy chia lịch trình nhẹ nhàng và giữ kết nối ổn định nhé.");
+        String q1 = "Mình đi du lịch châu Âu một mình thấy hơi căng thẳng nên chuẩn bị gì?";
+        var c1 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q1));
+        var p1 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q1, null));
+        var w1 = runtime.message(session.sessionId(), session.accessToken(), new RuntimeMessageRequest(UUID.randomUUID().toString(), q1), addr);
+        for (String text : List.of(c1.assistantMessage().content(), p1.message(), w1.result().message())) {
+            assertThat(text).contains("châu Âu").doesNotContain("CH-5GB-7D", "PRODUCT CATALOGUE");
+        }
+        retrieval.verify();
+        retrieval.reset();
+
+        // Turn 2: Switzerland overview + smoking -> PASS_TO_KB preserving natural LLM answer with no raw catalog dump
+        expectEmptyKbRetrieval(3);
+        String t2Reply = "Thụy Sĩ nổi bật với núi Alps và tàu hỏa đúng giờ. Quy định hút thuốc trong không gian kín khá nghiêm và có mức phạt hành chính (khác khối EU-27).";
+        when(completion.complete(anyList())).thenReturn(t2Reply);
+        String q2 = "Thụy Sĩ có gì hay và quy định hút thuốc ở đó thế nào?";
+        var c2 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q2));
+        var p2 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q2, p1.context()));
+        var w2 = runtime.message(session.sessionId(), session.accessToken(), new RuntimeMessageRequest(UUID.randomUUID().toString(), q2), addr);
+        for (String text : List.of(c2.assistantMessage().content(), p2.message(), w2.result().message())) {
+            assertThat(text).isEqualTo(t2Reply).doesNotContain("CH-5GB-7D", "CH-10GB-7D", "PRODUCT CATALOGUE");
+        }
+        retrieval.verify();
+        retrieval.reset();
+
+        // Turn 3: 7-day Switzerland eSIM consultation -> CATALOG_CONSULTATION with verified plan
+        capturedCompletePrompts.clear();
+        when(completion.completeJson(anyList(), anyInt())).thenReturn(
+                "{\"action\":\"SEARCH_CATALOG\",\"confidence\":0.96,\"needs_kb_context\":false,\"countries\":[\"CH\"],\"min_days\":7,\"limit\":6}");
+        doAnswer(inv -> {
+            capturedCompletePrompts.add(List.copyOf(inv.getArgument(0)));
+            return "Với 7 ngày tại Thụy Sĩ, bạn có thể chọn CH-5GB-7D (5 GB, 190,000 VND) hoặc CH-10GB-7D (10 GB, 290,000 VND). Cảnh báo SANDBOX: dữ liệu tham khảo.";
+        }).when(completion).complete(anyList());
+        String q3 = "So sánh giúp mình các gói eSIM đi Thụy Sĩ 7 ngày";
+        var c3 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q3));
+        var p3 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q3, p2.context()));
+        var w3 = runtime.message(session.sessionId(), session.accessToken(), new RuntimeMessageRequest(UUID.randomUUID().toString(), q3), addr);
+        for (String text : List.of(c3.assistantMessage().content(), p3.message(), w3.result().message())) {
+            assertThat(text).contains("CH-5GB-7D", "190,000 VND", "CH-10GB-7D", "290,000 VND", "SANDBOX");
+        }
+        assertThat(capturedCompletePrompts).hasSize(3).allSatisfy(msgs ->
+                assertThat(msgs.getFirst().content()).contains("PRODUCT_CATALOG_CONSULTATION_LOCK", "Style guidelines:", "qualitatively"));
+        assertThat(p3.context().productState().displayedSkus()).contains("CH-5GB-7D", "CH-10GB-7D");
+        assertThat(persistedChatProductState(conv.getId()).path("displayedSkus").toString()).contains("CH-5GB-7D");
+        assertThat(persistedWidgetProductState(session.sessionId()).path("displayedSkus").toString()).contains("CH-5GB-7D");
+    }
 }

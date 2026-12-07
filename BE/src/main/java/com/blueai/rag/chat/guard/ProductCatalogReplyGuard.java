@@ -37,6 +37,8 @@ public final class ProductCatalogReplyGuard {
             "(?<![A-Za-z0-9_-])(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\\d)[A-Z0-9]+(?:-[A-Z0-9]+)+(?![A-Za-z0-9_-])");
     private static final Pattern DATA_OR_NETWORK_RANGE = Pattern.compile(
             "^\\d+(?:KB|MB|GB|TB|KO|MO|GO|TO|G)-\\d+(?:KB|MB|GB|TB|KO|MO|GO|TO|G)?$");
+    private static final Pattern NON_SKU_HYPHENATED_TOKEN = Pattern.compile(
+            "^(?:COVID-19|UTF-8|ISO-\\d+|EU-\\d+|E?SIM-[12]|TYPE-[A-Z0-9])$");
 
     private ProductCatalogReplyGuard() { }
 
@@ -175,7 +177,8 @@ public final class ProductCatalogReplyGuard {
         Matcher codeMatcher = HYPHENATED_PRODUCT_CODE.matcher(text);
         while (codeMatcher.find()) {
             String token = codeMatcher.group().toUpperCase(Locale.ROOT);
-            if (DATA_OR_NETWORK_RANGE.matcher(token).matches()) {
+            if (DATA_OR_NETWORK_RANGE.matcher(token).matches()
+                    || NON_SKU_HYPHENATED_TOKEN.matcher(token).matches()) {
                 continue;
             }
             if (!allowedSkus.contains(token)) {
