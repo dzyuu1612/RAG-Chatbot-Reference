@@ -103,6 +103,8 @@ class KhmerSalesInputTest {
                 new BigDecimal("200000"), "KHR",
                 new ProductFacts.Provenance("https://api.sandbox.bluesim.com.vn/api/open/v1", "SANDBOX", "s1", Instant.now()));
         var km = new ReplyLanguagePolicy.State("km-KH", true);
+        assertThat(ProductLabels.price(new BigDecimal("200000"), "KHR", "km-KH")).isEqualTo("200,000 KHR");
+        assertThat(ProductLabels.price(new BigDecimal("12.50"), "USD", "km-KH")).isEqualTo("12.5 USD");
         String reply = new ProductAdvisor.Grounding("", List.of(), ProductAdvisor.Status.MATCHES, List.of(fact), Set.of())
                 .deterministicReply(km).orElseThrow();
         assertThat(reply).contains("កញ្ចប់ពីកាតាឡុកដែលបានធ្វើសមកាលកម្ម", "KM-JP-7D", "200,000 KHR", "SANDBOX");

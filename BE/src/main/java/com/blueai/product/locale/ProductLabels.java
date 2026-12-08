@@ -2,6 +2,8 @@ package com.blueai.product.locale;
 
 import com.blueai.product.model.ProductFacts;
 import java.math.BigDecimal;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.util.*;
 
@@ -70,8 +72,17 @@ public final class ProductLabels {
         });
     }
     public static String price(BigDecimal amount, String currency, String language) {
-        NumberFormat format = NumberFormat.getNumberInstance(locale(language));
-        format.setMaximumFractionDigits(Math.max(0,amount.scale()));
+        Locale targetLocale = locale(language);
+        NumberFormat format = NumberFormat.getNumberInstance(targetLocale);
+        if ("km".equals(targetLocale.getLanguage()) && format instanceof DecimalFormat decimalFormat) {
+            // Pin Khmer grouping/decimal separators so JDK 21 (CLDR 42) and JDK 25+ (CLDR 46+)
+            // produce consistent modern Cambodian formatting ("200,000 KHR", "12.5 USD").
+            DecimalFormatSymbols symbols = decimalFormat.getDecimalFormatSymbols();
+            symbols.setGroupingSeparator(',');
+            symbols.setDecimalSeparator('.');
+            decimalFormat.setDecimalFormatSymbols(symbols);
+        }
+        format.setMaximumFractionDigits(Math.max(0, amount.scale()));
         format.setMinimumFractionDigits(0);
         return format.format(amount) + " " + currency;
     }
