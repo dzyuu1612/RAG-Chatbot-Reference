@@ -297,9 +297,11 @@ final class RagChatTurnPipeline {
                                 context.sources(), AnswerOrigin.CORE, deferredReply.status());
                     }
                 }
+                String kbQuery = TripPlannerQueryEnricher.enrichForKbRetrieval(
+                        context.retrievalQuery(), context, replyBuilder.isConversationalModeEnabled());
                 List<RagKnowledgeRetriever.RetrievedChunk> chunks = context.contextRecall()
                         ? List.of()
-                        : replyBuilder.retrieve(ownerId, context.retrievalQuery());
+                        : replyBuilder.retrieve(ownerId, kbQuery);
                 List<RagSourceResponse> sources = replyBuilder.toVerifiedSources(ownerId, chunks);
                 GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
                         question, context, sources,
@@ -308,7 +310,8 @@ final class RagChatTurnPipeline {
                         activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
                         language,
                         originalProductState);
-                ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(question)
+                ProductConversationState nextKbState = (RagChatReplyBuilder.shouldClearProductStateOnKbTurn(question)
+                        || TripPlannerQueryEnricher.shouldClearIncompleteProductState(question, originalProductState))
                         ? null
                         : originalProductState;
                 conversation.updateDialogState(dialogCoordinator.writeDialogState(
@@ -400,13 +403,16 @@ final class RagChatTurnPipeline {
                                     .withAnswerStatus(deferredReply.status());
                         }
                     }
+                    String kbQuery = TripPlannerQueryEnricher.enrichForKbRetrieval(
+                            context.retrievalQuery(), context, replyBuilder.isConversationalModeEnabled());
                     List<RagSourceResponse> sources = context.contextRecall()
                             ? List.of()
-                            : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, context.retrievalQuery()));
+                            : replyBuilder.toVerifiedSources(ownerId, replyBuilder.retrieve(ownerId, kbQuery));
                     GroundedReplyComposer.Reply reply = replyBuilder.askLlm(
                             request.message(), context, sources, snapshot.customization(),
                             snapshot.name(), snapshot.customInstructions(), language, originalProductState);
-                    ProductConversationState nextKbState = RagChatReplyBuilder.shouldClearProductStateOnKbTurn(request.message())
+                    ProductConversationState nextKbState = (RagChatReplyBuilder.shouldClearProductStateOnKbTurn(request.message())
+                            || TripPlannerQueryEnricher.shouldClearIncompleteProductState(request.message(), originalProductState))
                             ? null
                             : originalProductState;
                     yield new RuntimeResponse(
