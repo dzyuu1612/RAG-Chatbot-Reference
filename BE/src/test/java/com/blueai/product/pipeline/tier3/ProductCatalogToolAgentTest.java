@@ -705,6 +705,134 @@ class ProductCatalogToolAgentTest {
         assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("شريحة باقة بيانات")).isTrue();
         assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("Tell me about Switzerland, is smoking allowed?")).isFalse();
         assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("tư vấn cho mình về Nước Thụy Sĩ đi , ở đó có được hút thuốc không ?")).isFalse();
+
+        assertThat(CatalogToolPrompt.hasExplicitConnectivityCue("eSIM")).isTrue();
+        assertThat(CatalogToolPrompt.hasExplicitConnectivityCue("gói cước")).isTrue();
+        assertThat(CatalogToolPrompt.hasExplicitConnectivityCue("mạng 5G")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("eSIM")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("gói cước")).isTrue();
+        assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue("mạng 5G")).isTrue();
+
+        for (String nonConnectivity : List.of("mang theo vape", "gợi ý nước", "travel plan", "quốc gia")) {
+            assertThat(CatalogToolPrompt.hasExplicitConnectivityCue(nonConnectivity)).as(nonConnectivity).isFalse();
+            assertThat(CatalogToolPrompt.hasCatalogOrConnectivityCue(nonConnectivity)).as(nonConnectivity).isFalse();
+        }
+    }
+
+    @Test
+    void downgradesDestinationDiscoveryTripItineraryAndWholeTripBudgetToPassToKb() {
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.91,
+                  "countries": [],
+                  "max_budget_amount": 20000000,
+                  "max_budget_currency": "VND"
+                }
+                """);
+        var discoveryTurn = agent.resolve(
+                "chào bạn , dạo này mình áp lực công việc quá , tính tìm nơi nào đó để du lịch khuây khỏa , bạn có thể gợi ý cho mình nước nào đó không ? ngân sách của mình cỡ 20 triệu",
+                List.of(),
+                false,
+                null);
+        assertThat(discoveryTurn.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.93,
+                  "countries": ["TH"],
+                  "min_days": 5,
+                  "max_budget_amount": 15000000,
+                  "max_budget_currency": "VND"
+                }
+                """);
+        var itineraryTurn = agent.resolve(
+                "lập lịch trình đi Thái Lan 5 ngày 4 đêm nghỉ dưỡng biển, ngân sách 15 triệu",
+                List.of(),
+                false,
+                null);
+        assertThat(itineraryTurn.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.92,
+                  "countries": ["ID"],
+                  "min_days": 4,
+                  "max_budget_amount": 300,
+                  "max_budget_currency": "USD"
+                }
+                """);
+        var wholeTripUsdTurn = agent.resolve(
+                "Bali 4 days budget 300 USD",
+                List.of(),
+                false,
+                null);
+        assertThat(wholeTripUsdTurn.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.PASS_TO_KB);
+
+        verify(catalog, never()).searchForLlmTool(any(), any(), any(), any(), any(), any(), any(), any(), anyInt());
+        verify(catalog, never()).snapshotBySkus(any());
+    }
+
+    @Test
+    void preservesSearchCatalogForTerseLookupCoupleMultiCountryAndMixedVapeWithEsimCue() {
+        var chPlan = fact("BLU-ESIM-CH-7D", Set.of("CH"), 7, BigDecimal.valueOf(5120), false, "180000", "VND", "SANDBOX");
+        var seaPlan = fact("BLU-ESIM-SEA-9D", Set.of("TH", "SG", "MY"), 9, BigDecimal.valueOf(10240), false, "550000", "VND", "SANDBOX");
+        var twPlan = fact("BLU-ESIM-TW-5D", Set.of("TW"), 5, BigDecimal.valueOf(5120), false, "150000", "VND", "SANDBOX");
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {"action":"SEARCH_CATALOG","confidence":0.93,"countries":["CH"],"min_days":7}
+                """);
+        when(catalog.searchForLlmTool(eq(Set.of("CH")), any(), any(), eq(7), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(chPlan)));
+        var terseCh = agent.resolve("đi Thụy Sĩ 7 ngày", List.of(), false, null);
+        assertThat(terseCh.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(terseCh.grounding().facts()).containsExactly(chPlan);
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.93,
+                  "countries": ["TH", "SG", "MY"],
+                  "min_days": 9,
+                  "max_budget_amount": 1200000,
+                  "max_budget_currency": "VND",
+                  "quantity": 2
+                }
+                """);
+        when(catalog.searchForLlmTool(eq(Set.of("TH", "SG", "MY")), any(), any(), eq(9),
+                eq(new ProductCatalogService.Budget(new BigDecimal("1200000"), "VND")),
+                any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(seaPlan)));
+        var coupleMultiCountry = agent.resolve(
+                "Mình đi Thái Lan 4 ngày rồi qua Singapore 3 ngày và Malaysia 2 ngày cho 2 vợ chồng, ngân sách dưới 1 triệu 2, tư vấn giúp mình nhé",
+                List.of(),
+                false,
+                null);
+        assertThat(coupleMultiCountry.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(coupleMultiCountry.grounding().facts()).containsExactly(seaPlan);
+        assertThat(coupleMultiCountry.grounding().continuation().requirements().quantity()).isEqualTo(2);
+
+        when(completionClient.completeJson(anyList(), eq(1024))).thenReturn("""
+                {
+                  "action": "SEARCH_CATALOG",
+                  "confidence": 0.94,
+                  "needs_kb_context": true,
+                  "countries": ["TW"],
+                  "min_days": 5
+                }
+                """);
+        when(catalog.searchForLlmTool(eq(Set.of("TW")), any(), any(), eq(5), any(), any(), any(), any(), anyInt()))
+                .thenReturn(new ProductCatalogService.AdviceSnapshot(ProductCatalogService.Availability.READY, List.of(twPlan)));
+        var mixedVapeEsim = agent.resolve(
+                "Mình sắp đi Đài Loan 5 ngày, tư vấn giúp mình gói eSIM phù hợp và cho hỏi mang thuốc lá điện tử (vape) sang Đài Loan có bị cấm không?",
+                List.of(),
+                false,
+                null);
+        assertThat(mixedVapeEsim.outcome()).isEqualTo(ProductCatalogToolAgent.Outcome.CATALOG_CONSULTATION);
+        assertThat(mixedVapeEsim.needsKbContext()).isTrue();
+        assertThat(mixedVapeEsim.grounding().facts()).containsExactly(twPlan);
     }
 
     @Nested

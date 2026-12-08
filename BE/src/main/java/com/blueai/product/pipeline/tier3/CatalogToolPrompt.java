@@ -8,6 +8,7 @@ import com.blueai.product.locale.LaoSalesInput;
 import com.blueai.product.locale.RussianSalesInput;
 import com.blueai.product.locale.ThaiSalesInput;
 import com.blueai.product.model.ProductConversationState;
+import com.blueai.product.pipeline.tier1.ProductCueFilter;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 
@@ -20,30 +21,6 @@ import java.util.regex.Pattern;
 final class CatalogToolPrompt {
 
     private static final int MAX_HISTORY_TURNS = 6;
-
-    private static final Pattern LATIN_CATALOG_CUE = Pattern.compile(
-            "\\b(?:esims?|e-sim|sim|data|internet|roaming|connectivity|network|wifi|wi-fi|hotspot|"
-                    + "4g|5g|lte|gb|mb|tb|gigas?|megas?|planos?|plans?|packages?|products?|produtos?|"
-                    + "forfaits?|paquetes?|pacotes?|tarifas?|productos?|tarife?n?|pakete?n?|angebote?n?|"
-                    + "optionen|options?|pian[oi]|pacchett[oi]|tariff[ae]|offert[ae]|prodott[oi]|opzion[ei]|"
-                    + "goi|san\\s+pham|dung\\s+luong|ket\\s+noi|mang|cuoc|mua|gia|bao\\s+nhieu|re\\s+nhat|"
-                    + "dat\\s+nhat|ngan\\s+sach|buy|purchase|price|prices|cost|how\\s+much|budget|cheapest|unlimited)\\b"
-    );
-
-    private static final Pattern CJK_CATALOG_CUE = Pattern.compile(
-            "套餐|方案|流量|上網|上网|網卡|网卡|漫游|漫遊|价格|價格|多少錢|多少钱|购买|購買|"
-                    + "유심|이심|요금제|데이터|패키지|플랜|로밍|가격|얼마|구매|"
-                    + "プラン|パッケージ|データ|通信|回線|ローミング|料金|価格|いくら|購入"
-    );
-
-    private static final Pattern CYRILLIC_CATALOG_CUE = Pattern.compile(
-            "(?<!\\p{L})(?:сим(?:ка|ку|ки|ке|кой)?|тариф\\p{L}*|пакет\\p{L}*|интернет\\p{L}*|"
-                    + "трафик\\p{L}*|роуминг\\p{L}*|цен[ауы]|сколько\\s+стоит|купить)(?!\\p{L})"
-    );
-
-    private static final Pattern NATIVE_SCRIPT_CATALOG_CUE = Pattern.compile(
-            "แพ็กเกจ|ซิม|เน็ต|सिम|प्लान|डेटा|ຊິມ|ແພັກເກດ|ແພັກເກັດ|ស៊ីម|កញ្ចប់|شريح[ةه]|باق[ةه]|بيانات"
-    );
 
     private static final Pattern TRIVIAL_GREETING = Pattern.compile(
             "^[¡¿ ]*(?:"
@@ -110,7 +87,7 @@ final class CatalogToolPrompt {
             }
             Rules:
             - Never invent prices, SKUs, or availability.
-            - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, device/carrier/SIM lock, phone model compatibility, refund/cancellation policies, or pure travel, destination overview, culture, local laws/etiquette (e.g., smoking rules, customs), weather/airport/transport, itinerary, first-time visitor, and non-catalog questions — even if the previous assistant message offered eSIM help, unless the user mentions eSIM/SIM/data/plans/prices or specifies trip duration/budget/data.
+            - Use "KB_ONLY" for installation, activation, QR code, APN, troubleshooting, device compatibility, device/carrier/SIM lock, phone model compatibility, refund/cancellation policies, destination discovery/inspiration, itinerary/trip planning (where to go, what to eat/do, hotels, flights, relaxing getaway), total trip budgets (e.g., "gợi ý nước đi chơi, ngân sách 20 triệu", "lập lịch trình Thái Lan 5 ngày, ngân sách 15 triệu"), pure travel, destination overview, culture, local laws/etiquette (e.g., smoking rules, customs), weather/airport/transport, first-time visitor, and general travel advice — even if the previous assistant message offered eSIM help — unless the user explicitly asks for eSIM/SIM/data/plans/connectivity or sends a terse destination+duration eSIM lookup (e.g., "đi Thụy Sĩ 7 ngày").
             - Use "INSPECT_DISPLAYED" when the user asks details or compares previously displayed SKUs without confirming purchase.
             - Use "SEARCH_CATALOG" when the user asks for plans, prices, recommendations, availability, cheapest/most-expensive/largest-data comparisons across the catalog, or filtered browsing.
             - For "SEARCH_CATALOG", prefer limit=3 or 4 for general recommendations unless the user asks for all/more options or has a low-data objection (limit=6).
@@ -176,21 +153,11 @@ final class CatalogToolPrompt {
     }
 
     static boolean hasCatalogOrConnectivityCue(String question) {
-        if (question == null || question.isBlank()) {
-            return false;
-        }
-        String normalized = ProductCatalogService.normalize(question);
-        if (LATIN_CATALOG_CUE.matcher(normalized).find()
-                || CJK_CATALOG_CUE.matcher(normalized).find()
-                || CYRILLIC_CATALOG_CUE.matcher(normalized).find()) {
-            return true;
-        }
-        return ThaiSalesInput.isProduct(normalized)
-                || HindiSalesInput.isProduct(question)
-                || LaoSalesInput.isProduct(question)
-                || KhmerSalesInput.isProduct(question)
-                || ArabicSalesInput.isProduct(question)
-                || NATIVE_SCRIPT_CATALOG_CUE.matcher(normalized).find();
+        return ProductCueFilter.hasCatalogOrConnectivityCue(question);
+    }
+
+    static boolean hasExplicitConnectivityCue(String question) {
+        return ProductCueFilter.hasExplicitConnectivityCue(question);
     }
 
     private static void appendStateHints(StringBuilder builder, ProductConversationState state) {

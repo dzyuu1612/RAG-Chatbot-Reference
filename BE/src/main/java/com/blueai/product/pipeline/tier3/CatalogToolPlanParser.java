@@ -5,6 +5,7 @@ import com.blueai.product.model.ProductConversationState;
 import com.blueai.product.model.ProductDataRequirement;
 import com.blueai.product.model.ProductFacts;
 import com.blueai.product.model.ProductSalesRequirements;
+import com.blueai.product.pipeline.tier1.ProductCueFilter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectReader;
@@ -119,8 +120,45 @@ final class CatalogToolPlanParser {
             action = Action.KB_ONLY;
         }
 
+        if (action == Action.SEARCH_CATALOG
+                && !hasActiveProductContext(originalState)
+                && !CatalogToolPrompt.hasExplicitConnectivityCue(question)) {
+            boolean noDestinationOrScope = countries.isEmpty()
+                    && region == null
+                    && bundleQuery == null
+                    && selectedSku == null;
+            boolean wholeTripBudget = data == null
+                    && preference == null
+                    && optionIndex == null
+                    && isWholeTripBudget(maxBudget, requirements);
+            if (noDestinationOrScope || ProductCueFilter.hasTripPlanningCue(question) || wholeTripBudget) {
+                action = Action.KB_ONLY;
+            }
+        }
+
         return new ToolPlan(action, needsKbContext, countries, region, bundleQuery, minDays,
                 maxBudget, data, requirements, sortOrder, limit, selectedSku, optionIndex, preference);
+    }
+
+    private static boolean isWholeTripBudget(ProductCatalogService.Budget maxBudget,
+                                             ProductSalesRequirements requirements) {
+        if (maxBudget == null || maxBudget.amount() == null || maxBudget.currencyCode() == null) {
+            return false;
+        }
+        if (requirements != null && (!requirements.networks().isEmpty()
+                || requirements.topUpRequired() != null
+                || (requirements.quantity() != null && requirements.quantity() > 1))) {
+            return false;
+        }
+        BigDecimal amount = maxBudget.amount();
+        return switch (maxBudget.currencyCode().toUpperCase(Locale.ROOT)) {
+            case "VND" -> amount.compareTo(BigDecimal.valueOf(5_000_000L)) >= 0;
+            case "USD", "EUR", "GBP", "CHF", "AUD", "SGD", "CAD" -> amount.compareTo(BigDecimal.valueOf(200L)) >= 0;
+            case "JPY" -> amount.compareTo(BigDecimal.valueOf(30_000L)) >= 0;
+            case "KRW" -> amount.compareTo(BigDecimal.valueOf(250_000L)) >= 0;
+            case "THB" -> amount.compareTo(BigDecimal.valueOf(7_000L)) >= 0;
+            default -> false;
+        };
     }
 
     private static boolean hasActiveProductContext(ProductConversationState state) {
