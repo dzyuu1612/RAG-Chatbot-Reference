@@ -158,17 +158,17 @@ final class ProductIntentPatterns {
             ))
     );
 
-    static final Pattern PRODUCT = anyOfPattern(
+    static final Pattern PRODUCT_CORE = anyOfPattern(
             "esim|e-sim",
-            "\\b(?:sim|plans?|planos?|packages?|products?|produtos?|forfaits?|paquetes?|pacotes?|tarifas?|productos?|tarif(?:e|en)?|paket(?:e|en)?|angebot(?:e|en)?|optionen|pian[oi]|pacchett[oi]|tariff[ae]|offert[ae]|prodott[oi]|opzion[ei]|goi|san pham)\\b",
+            "\\b(?:sim|planos?|packages?|products?|produtos?|forfaits?|paquetes?|pacotes?|tarifas?|productos?|tarif(?:e|en)?|paket(?:e|en)?|angebot(?:e|en)?|optionen|pian[oi]|pacchett[oi]|tariff[ae]|offert[ae]|prodott[oi]|opzion[ei]|san pham)\\b",
             "(?<!\\p{L})(?:сим(?:ка|ку|ки|ке|кой)?|тариф(?:ы|а|ов|у|е)?|пакет(?:ы|а|ов|у|е)?)(?!\\p{L})|套餐|方案|網卡|上網卡|产品|產品|요금제",
             "유심|이심|상품|패키지|플랜|プラン|商品|パッケージ"
     );
 
-    static final Pattern SALES = anyOfPattern(
+    static final Pattern SALES_CORE = anyOfPattern(
             "\\b(?:list|recommend|offer|provide|sell|buy|purchase|support|available|availability|which|what|price|prices|cost|budget|under|cheaper|cheapest|duration|validity|travel|suitable|plans|packages|products|acheter|voyage|voyager|prix|coute|tarifs?|forfaits?|conseiller|recommander|recommandez|proposez|disponible|combien|lista|listar|recomendar|recomienda|recomiendas|recomiende|recomenda|recomende|ofrec(?:er|en|es)|oferec(?:er|em|e)|vend(?:er|en|es|em|e)|comprar|compro|disponibles?|disponivel|disponiveis|disponibilidad(?:e)?|cual|cuales|qual|quais|que|precio|precos?|cuesta|custam?|costo|custo|coste|presupuesto|orcamento|menos\\s+de|barat[oa]s?|economic[oa]s?|duracion|duracao|validez|validade|viaje|viajar|viajo|viagem|adecuad[oa]|adequad[oa]|paquetes|pacotes|planos|tarifas|cuanto|cuantos|quanto|quantos|necesito|preciso|quiero|quero|busco|procuro|tienen|tienes|tem|temos|auflisten|empfehlen|empfiehl|empfehlung|anbieten|bietet|verkaufen|kaufen|kaufe|bestellen|bestelle|verfugbar|verfuegbar|verfugbarkeit|verfuegbarkeit|welche[rns]?|was|preis(?:e)?|kostet|kosten|unter|gunstiger|guenstiger|gunstigste|guenstigste|billiger|billigste|laufzeit|gultigkeit|gueltigkeit|reise|reisen|geeignet|passend|tarife|pakete|optionen|wieviel|wie\\s+viel|wie\\s+lange|brauche|benotige|benoetige|mochte|moechte|suche|habt\\s+ihr|haben\\s+sie|elenc(?:a|are)|consigli(?:a|ami|ate|are)|raccomand(?:a|i|are)|offr(?:i|e|ite|ire)|vend(?:i|e|ete|ere)|acquist(?:a|i|are)|compr(?:a|o|are)|disponibil[ei]|disponibilita|qual[ei]?|che|prezz[oi]|cost[ao]|costano|meno\\s+di|economic[oaie]|durata|validita|viaggio|viaggiare|adatt[oa]|piani|pacchetti|tariffe|quanti|quante|ho\\s+bisogno|mi\\s+serv(?:e|ono)|vorrei|voglio|cerco|avete)\\b",
             "how much|how long|tu van|danh sach|goi nao|nhung goi|cac goi|bao nhieu|bao lau|thoi han|ngan sach|duoi|phu hop",
-            "co ho tro|co ban|muon mua|gia\\b|推荐|推薦|哪些|提供|支持|支援|购买|購買|套餐|方案|价格|價格|价钱|價錢|費用|预算|預算|有效期|天數|上網|旅行|旅游|旅遊|추천|구매|판매|여행",
+            "co ho tro|co ban|muon mua|推荐|推薦|哪些|提供|支持|支援|购买|購買|套餐|方案|价格|價格|价钱|價錢|費用|预算|預算|有效期|天數|上網|旅行|旅游|旅遊|추천|구매|판매|여행",
             "출장|가격|비용|예산|요금제|목록|저렴|유효기간|지원|가능|찾고|찾아|알려|얼마|おすすめ|購入|買|販売|利用可能|使える|料金|価格|予算|旅行|出張|有効期間|一覧|探|見せ|教えて"
     );
 

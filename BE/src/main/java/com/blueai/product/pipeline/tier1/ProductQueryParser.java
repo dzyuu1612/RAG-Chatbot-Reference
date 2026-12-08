@@ -159,7 +159,7 @@ public final class ProductQueryParser {
     public Query parse(String question, List<LlmChatMessage> history, ProductConversationState saved) {
         String current = ProductCatalogService.normalize(question);
         boolean transaction = TRANSACTION.matcher(current).find() && !NON_TRANSACTION_POLICY.matcher(current).find();
-        boolean mixed = isSupportQuery(current) && (PRODUCT.matcher(current).find() || isLangProduct(question, current))
+        boolean mixed = isSupportQuery(current) && (ProductCueFilter.hasProductCue(question, current) || isLangProduct(question, current))
                 && MIXED_PURCHASE_ACTION.matcher(current).find();
         TripContext initialTrip = TripContext.load(saved);
         if (transaction) {
@@ -253,7 +253,7 @@ public final class ProductQueryParser {
         var dataInput = ProductDataRequirement.parse(SKU.matcher(turn).replaceAll(" "));
         boolean browse = ProductSalesFlow.browse(text);
         boolean langProduct = isLangProduct(turn, text);
-        boolean salesHint = browse || langProduct || (PRODUCT.matcher(text).find() && (SALES.matcher(text).find()
+        boolean salesHint = browse || langProduct || (ProductCueFilter.hasProductCue(turn, text) && (ProductCueFilter.hasSalesCue(turn, text)
                 || ProductSalesFlow.wantsAdvice(text) || ProductSalesFlow.availability(text)
                 || !durations.isEmpty() || month || dataInput.mentioned()
                 || preference != ProductSelection.Preference.NONE
@@ -288,7 +288,7 @@ public final class ProductQueryParser {
                 && (extractedBundle != null || extractedRegion != null || REGIONAL_OR_NAMED_BUNDLE.matcher(text).find() || NAMED_BUNDLE.matcher(turn).find());
         boolean langAvailability = ThaiSalesInput.availability(text) || HindiSalesInput.availability(turn)
                 || LaoSalesInput.availability(turn) || KhmerSalesInput.availability(turn) || ArabicSalesInput.availability(turn);
-        boolean sales = (langProduct || PRODUCT.matcher(text).find()) && (SALES.matcher(text).find() || ProductSalesFlow.wantsAdvice(text)
+        boolean sales = (langProduct || ProductCueFilter.hasProductCue(turn, text)) && (ProductCueFilter.hasSalesCue(turn, text) || ProductSalesFlow.wantsAdvice(text)
                 || ProductSalesFlow.availability(text) || langAvailability || langProduct && !destinations.isEmpty() || !durations.isEmpty() || month || dataInput.mentioned()
                 || preference != ProductSelection.Preference.NONE
                 || extractedBundle != null || extractedRegion != null);
@@ -302,7 +302,7 @@ public final class ProductQueryParser {
         boolean followup = trip.active && (misplacedNumber || confirmed || denied || candidate != null || regionalOrNamedBundle || next
                 || dateInput.mentioned() || !durations.isEmpty() || durationAmbiguous || month || !destinations.isEmpty()
                 || !countries.excluded().isEmpty() || budgetInput || dataInput.mentioned() || requirementsInput || comparing
-                || destinationChange || SALES.matcher(text).find() || FOLLOWUP_MORE_DETAILS.matcher(text).find()
+                || destinationChange || ProductCueFilter.hasSalesCue(turn, text) || FOLLOWUP_MORE_DETAILS.matcher(text).find()
                 || RussianSalesInput.showListAgain(text) || ThaiSalesInput.asksToListAgain(text)
                 || HindiSalesInput.asksToListAgain(turn) || LaoSalesInput.asksToListAgain(turn)
                 || KhmerSalesInput.asksToListAgain(turn) || ArabicSalesInput.asksToListAgain(turn)
@@ -322,7 +322,7 @@ public final class ProductQueryParser {
             state.lastTurnWasOrdinal = false;
             return;
         }
-        boolean barePurchaseOpening = ProductSalesFlow.wantsAdvice(text) && (langProduct || PRODUCT.matcher(text).find())
+        boolean barePurchaseOpening = ProductSalesFlow.wantsAdvice(text) && (langProduct || ProductCueFilter.hasProductCue(turn, text))
                 && !browse && !next && !comparing && ordinal == null && exactSku == null
                 && preference == ProductSelection.Preference.NONE && !orderSelected
                 && destinations.isEmpty() && countries.excluded().isEmpty() && candidate == null
