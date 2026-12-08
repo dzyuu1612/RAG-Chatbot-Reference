@@ -6,20 +6,107 @@ import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from langchain_community.vectorstores import FAISS
 from langchain_community.vectorstores.utils import DistanceStrategy
 from langchain_core.documents import Document
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from app.services.document_parser import ParsedSegment
 from app.services.embedding_usage import MeteredEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from app.core.config import INDEX_METADATA_FILENAME, _embedding_model, _index_dir
+from app.core.config import INDEX_METADATA_FILENAME, _embedding_model, _index_dir, _int_env
 from app.repositories.knowledge_base import load_documents
 
 LOGGER = logging.getLogger("blueai.rag.index")
+
+
+def _append_split_segment(
+    chunks: list[Document],
+    splitter: RecursiveCharacterTextSplitter,
+    segment_text: str,
+    metadata: dict[str, object],
+    context_prefix: str,
+) -> None:
+    sub_chunks = splitter.split_documents(
+        [Document(page_content=segment_text, metadata=dict(metadata))]
+    )
+    prefix_tag = f"[{context_prefix}]" if context_prefix else ""
+    for index, sub_chunk in enumerate(sub_chunks):
+        if (
+            index > 0
+            and prefix_tag
+            and not sub_chunk.page_content.startswith(prefix_tag)
+        ):
+            sub_chunk.page_content = f"{prefix_tag}\n{sub_chunk.page_content}"
+        chunks.append(sub_chunk)
+
+
+def _build_user_chunks(
+    document_id: str,
+    owner_id: str,
+    source_type: str,
+    filename: str,
+    text: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    segments: Sequence[ParsedSegment] | None = None,
+) -> list[Document]:
+    """Split a user document into vectorstore chunks, preserving structured rows."""
+    base_metadata: dict[str, object] = {
+        "document_id": document_id,
+        "owner_id": owner_id,
+        "filename": filename,
+        "source_type": source_type,
+        "approval_status": "READY",
+    }
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        add_start_index=True,
+        strip_whitespace=True,
+    )
+    if segments is None:
+        return splitter.split_documents(
+            [Document(page_content=text, metadata=dict(base_metadata))]
+        )
+
+    structured_row_max_chars = _int_env(
+        "RAG_STRUCTURED_ROW_MAX_CHARS", 2400, 500, 3500
+    )
+    chunks: list[Document] = []
+    for segment in segments:
+        if not segment.text.strip():
+            continue
+        segment_metadata = {**(segment.metadata or {}), **base_metadata}
+        if segment.preserve_whole:
+            row_limit = max(chunk_size, structured_row_max_chars)
+            if len(segment.text) <= row_limit:
+                chunks.append(
+                    Document(
+                        page_content=segment.text,
+                        metadata=dict(segment_metadata),
+                    )
+                )
+            else:
+                _append_split_segment(
+                    chunks,
+                    splitter,
+                    segment.text,
+                    segment_metadata,
+                    segment.context_prefix,
+                )
+        else:
+            _append_split_segment(
+                chunks,
+                splitter,
+                segment.text,
+                segment_metadata,
+                segment.context_prefix,
+            )
+    return chunks
 
 
 class FaissRepository:
@@ -120,25 +207,17 @@ class FaissRepository:
         chunk_size: int,
         chunk_overlap: int,
         heartbeat: Callable[[], None] | None = None,
+        segments: Sequence[ParsedSegment] | None = None,
     ) -> int:
-        chunks = RecursiveCharacterTextSplitter(
+        chunks = _build_user_chunks(
+            document_id=document_id,
+            owner_id=owner_id,
+            source_type=source_type,
+            filename=filename,
+            text=text,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
-            add_start_index=True,
-            strip_whitespace=True,
-        ).split_documents(
-            [
-                Document(
-                    page_content=text,
-                    metadata={
-                        "document_id": document_id,
-                        "owner_id": owner_id,
-                        "filename": filename,
-                        "source_type": source_type,
-                        "approval_status": "READY",
-                    },
-                )
-            ]
+            segments=segments,
         )
         if not chunks:
             raise RuntimeError("Document produced no text chunks.")

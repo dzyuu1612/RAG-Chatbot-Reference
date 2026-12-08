@@ -10,13 +10,14 @@ from datetime import datetime, timezone
 
 import httpx
 
-from app.services.document_parser import extract_text
+from app.services.document_parser import ParsedSegment, extract_segments, extract_text
 from app.services.embedding_usage import EmbeddingRateLimitError, _is_rate_limit_error
 
 LOGGER = logging.getLogger("blueai.rag.ingestion")
 
 Indexer = Callable[..., int]
 _HEARTBEAT_INTERVAL_SECONDS = 60.0
+_DEFAULT_EXTRACT_TEXT = extract_text
 
 
 class StaleDocumentClaimError(RuntimeError):
@@ -102,15 +103,30 @@ def _safe_failure_reason(error: Exception) -> str:
     return "Document processing failed."
 
 
-def _accepts_heartbeat(indexer: Callable[..., int]) -> bool:
+def _accepts_kwarg(indexer: Callable[..., int], name: str) -> bool:
     try:
         parameters = inspect.signature(indexer).parameters
     except (TypeError, ValueError):
         return False
-    return "heartbeat" in parameters or any(
+    return name in parameters or any(
         parameter.kind == inspect.Parameter.VAR_KEYWORD
         for parameter in parameters.values()
     )
+
+
+def _accepts_heartbeat(indexer: Callable[..., int]) -> bool:
+    return _accepts_kwarg(indexer, "heartbeat")
+
+
+def _extract_document_segments(
+    content: bytes, content_type: str, filename: str
+) -> list[ParsedSegment]:
+    if extract_text is not _DEFAULT_EXTRACT_TEXT:
+        text = extract_text(content, content_type, filename)
+        if not text.strip():
+            return []
+        return [ParsedSegment(text=text)]
+    return extract_segments(content, content_type, filename)
 
 
 def _build_heartbeat(
@@ -186,16 +202,21 @@ async def run_worker_once(
             )
             content_response.raise_for_status()
             # Parsers are blocking and must not stall health checks or other requests.
-            text = await asyncio.to_thread(
-                extract_text,
+            segments = await asyncio.to_thread(
+                _extract_document_segments,
                 content_response.content,
                 document["contentType"],
                 document["originalFilename"],
             )
+            text = "\n\n".join(segment.text for segment in segments)
             if not text.strip():
                 raise ValueError("Document contains no extractable text.")
             heartbeat = _build_heartbeat(base_url, document_id, attempt_headers)
-            indexer_kwargs = {"heartbeat": heartbeat} if _accepts_heartbeat(indexer) else {}
+            indexer_kwargs: dict[str, object] = {}
+            if _accepts_heartbeat(indexer):
+                indexer_kwargs["heartbeat"] = heartbeat
+            if _accepts_kwarg(indexer, "segments"):
+                indexer_kwargs["segments"] = segments
             chunk_count = await asyncio.to_thread(
                 indexer,
                 document_id,
