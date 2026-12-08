@@ -245,7 +245,8 @@ public final class RagChatReplyBuilder {
             List<LlmChatMessage> history,
             ReplyLanguagePolicy.State language,
             ProductConversationState state) {
-        ProductConversationState nextState = shouldClearProductStateOnKbTurn(question) ? null : state;
+        ProductConversationState nextState = (shouldClearProductStateOnKbTurn(question)
+                || TripPlannerQueryEnricher.shouldClearIncompleteProductState(question, state)) ? null : state;
         List<String> allowed = retriever.readyPublicDocumentIds(snapshot);
         if (!properties.isConversationalModeEnabled()) {
             if (allowed.isEmpty()) {
@@ -259,9 +260,10 @@ public final class RagChatReplyBuilder {
             }
             return composeWidgetKbReply(snapshot, question, history, language, nextState, sources);
         }
+        String kbQuery = TripPlannerQueryEnricher.enrichForKbRetrieval(question, history, true, false);
         List<RagSourceResponse> sources = allowed.isEmpty()
                 ? List.of()
-                : retriever.retrieveWidgetSources(snapshot.ownerId(), question, allowed, true);
+                : retriever.retrieveWidgetSources(snapshot.ownerId(), kbQuery, allowed, true);
         return composeWidgetKbReply(snapshot, question, history, language, nextState, sources);
     }
 

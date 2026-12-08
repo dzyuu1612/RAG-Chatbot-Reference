@@ -19,6 +19,7 @@ import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityInput;
 import com.blueai.studio.dto.BotStudioDtos.IntentInput;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
+import com.blueai.studio.dto.BotStudioDtos.PreviewHistoryMessage;
 import com.blueai.studio.dto.BotStudioDtos.PreviewRequest;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
 import com.blueai.studio.dto.BotStudioDtos.SaveConfigurationRequest;
@@ -59,7 +60,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -588,5 +592,126 @@ class ConversationalModeIntegrationTest {
         assertThat(p3.context().productState().displayedSkus()).contains("CH-5GB-7D", "CH-10GB-7D");
         assertThat(persistedChatProductState(conv.getId()).path("displayedSkus").toString()).contains("CH-5GB-7D");
         assertThat(persistedWidgetProductState(session.sessionId()).path("displayedSkus").toString()).contains("CH-5GB-7D");
+    }
+
+    @Test
+    void fourTurnTripPlannerToEsimPivotWorksAcrossAllThreeChannels() throws Exception {
+        seedThailandPlans();
+        var config = botWithoutCheckoutNode(List.of(kbDoc.getId()));
+        String addr = "127.40.6.1";
+        var session = runtime.createSession(config.bot().publicKey(), addr);
+        var conv = conversations.saveAndFlush(new Conversation(owner, "Trip Planner To eSIM Pivot"));
+
+        // Turn 1: Destination discovery -> PASS_TO_KB with Trip Planner guidance in prompt
+        expectEmptyKbRetrieval(3);
+        when(completion.completeJson(anyList(), anyInt())).thenReturn(
+                "{\"action\":\"KB_ONLY\",\"confidence\":0.95,\"needs_kb_context\":false}");
+        doAnswer(inv -> {
+            capturedCompletePrompts.add(List.copyOf(inv.getArgument(0)));
+            return "Để nghỉ dưỡng biển và xả stress trong 5 ngày, bạn có thể cân nhắc Thái Lan (Phuket), Việt Nam (Phú Quốc) hoặc Indonesia (Bali). Bạn thích không khí yên tĩnh hay sôi động hơn?";
+        }).when(completion).complete(anyList());
+
+        String q1 = "Mình thích nghỉ dưỡng biển, dạo này hơi stress muốn đi đâu đó 5 ngày cho khuây khỏa";
+        List<PreviewHistoryMessage> previewHistory = new ArrayList<>();
+        var c1 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q1));
+        var p1 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q1, null, null, previewHistory));
+        previewHistory.add(new PreviewHistoryMessage("user", q1));
+        previewHistory.add(new PreviewHistoryMessage("assistant", p1.message()));
+        var w1 = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), q1), addr);
+        for (String text : List.of(c1.assistantMessage().content(), p1.message(), w1.result().message())) {
+            assertThat(text).contains("Phuket").doesNotContain("TH-3GB-30D", "PRODUCT CATALOGUE");
+        }
+        assertThat(capturedCompletePrompts).hasSize(3).allSatisfy(msgs ->
+                assertThat(msgs.getFirst().content())
+                        .contains("Trip Planner & Travel Companion Behavior:", "Destination Discovery:"));
+        retrieval.verify();
+        retrieval.reset();
+
+        // Turn 2: Itinerary planning -> PASS_TO_KB enriches query with Thailand
+        capturedCompletePrompts.clear();
+        retrieval.expect(ExpectedCount.times(3), requestTo("http://conv-mode-rag.test/v1/retrieval/search"))
+                .andExpect(header("X-Worker-Api-Key", "test-worker-api-key-for-integration-tests"))
+                .andExpect(jsonPath("$.query").value(allOf(
+                        containsString("Thái Lan"),
+                        containsString("Thailand"),
+                        containsString("travel laws customs etiquette"))))
+                .andRespond(withSuccess("{\"matches\":[]}", MediaType.APPLICATION_JSON));
+        when(completion.complete(anyList())).thenReturn(
+                "Lịch trình Thái Lan 5 ngày gợi ý: Day 1 Bangkok, Day 2-4 Phuket nghỉ dưỡng biển, Day 5 mua sắm nhẹ và về.");
+
+        String q2 = "Mình chọn đi Thái Lan nhé, gợi ý giúp mình lịch trình 5 ngày";
+        var c2 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q2));
+        var p2 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q2, p1.context(), null, previewHistory));
+        previewHistory.add(new PreviewHistoryMessage("user", q2));
+        previewHistory.add(new PreviewHistoryMessage("assistant", p2.message()));
+        var w2 = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), q2), addr);
+        for (String text : List.of(c2.assistantMessage().content(), p2.message(), w2.result().message())) {
+            assertThat(text).contains("Day 1", "Phuket").doesNotContain("TH-3GB-30D");
+        }
+        retrieval.verify();
+        retrieval.reset();
+
+        // Turn 3: Pronoun follow-up "Ở đó..." -> TripPlannerQueryEnricher resolves Thailand from history & surfaces KB local laws
+        capturedCompletePrompts.clear();
+        retrieval.expect(ExpectedCount.times(3), requestTo("http://conv-mode-rag.test/v1/retrieval/search"))
+                .andExpect(header("X-Worker-Api-Key", "test-worker-api-key-for-integration-tests"))
+                .andExpect(jsonPath("$.query").value(allOf(
+                        containsString("Thái Lan"),
+                        containsString("Thailand"),
+                        containsString("travel laws customs etiquette"))))
+                .andRespond(withSuccess("""
+                        {"matches":[
+                          {"documentId":"%s","chunkId":"th-law-1","content":"Thailand Travel Laws: Vaping and e-cigarettes are strictly illegal. Complete the Thailand Digital Arrival Card (TDAC) before entry and dress modestly at temples.","score":0.97}
+                        ]}
+                        """.formatted(kbDoc.getId()), MediaType.APPLICATION_JSON));
+        doAnswer(inv -> {
+            capturedCompletePrompts.add(List.copyOf(inv.getArgument(0)));
+            return "Khi du lịch Thái Lan, bạn lưu ý cấm mang thuốc lá điện tử (vape), khai tờ khai nhập cảnh điện tử TDAC trước khi đến và mặc trang phục kín đáo khi vào chùa. Nếu cần mình có thể gợi ý eSIM phù hợp cho chuyến đi này.";
+        }).when(completion).complete(anyList());
+
+        String q3 = "Ở đó có luật hay kiêng kỵ gì cần lưu ý không?";
+        var c3 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q3));
+        var p3 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q3, p2.context(), null, previewHistory));
+        previewHistory.add(new PreviewHistoryMessage("user", q3));
+        previewHistory.add(new PreviewHistoryMessage("assistant", p3.message()));
+        var w3 = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), q3), addr);
+        for (String text : List.of(c3.assistantMessage().content(), p3.message(), w3.result().message())) {
+            assertThat(text).contains("TDAC", "thuốc lá điện tử");
+        }
+        assertThat(capturedCompletePrompts).hasSize(3).allSatisfy(msgs ->
+                assertThat(msgs.getFirst().content())
+                        .contains("Trip Planner & Travel Companion Behavior:", "Local Laws & Culture Weaving:")
+                        .contains("Thailand Travel Laws:", "TDAC", "strictly illegal"));
+        retrieval.verify();
+        retrieval.reset();
+
+        // Turn 4: Natural eSIM pivot -> switches cleanly to PRODUCT_CATALOG_CONSULTATION_LOCK across all 3 channels
+        clearInvocations(completion);
+        capturedCompletePrompts.clear();
+        doAnswer(inv -> {
+            capturedCompletePrompts.add(List.copyOf(inv.getArgument(0)));
+            return "Cho chuyến đi Thái Lan 5 ngày, bạn có thể chọn TH-3GB-30D (3 GB, 120,000 VND) hoặc TH-20GB-30D (20 GB, 390,000 VND). Cảnh báo SANDBOX: dữ liệu thử nghiệm.";
+        }).when(completion).complete(anyList());
+
+        String q4 = "tư vấn gói eSIM Thái Lan 5 ngày";
+        var c4 = chat.ask(owner.getId(), conv.getId(), new AskQuestionRequest(q4));
+        var p4 = studio.preview(owner.getId(), config.bot().id(), new PreviewRequest(q4, p3.context(), null, previewHistory));
+        var w4 = runtime.message(session.sessionId(), session.accessToken(),
+                new RuntimeMessageRequest(UUID.randomUUID().toString(), q4), addr);
+
+        verify(completion, never()).completeJson(anyList(), anyInt());
+        verify(completion, times(3)).complete(anyList());
+        for (String text : List.of(c4.assistantMessage().content(), p4.message(), w4.result().message())) {
+            assertThat(text).contains("TH-3GB-30D", "120,000 VND", "TH-20GB-30D", "390,000 VND", "SANDBOX");
+        }
+        assertThat(capturedCompletePrompts).hasSize(3).allSatisfy(msgs ->
+                assertThat(msgs.getFirst().content())
+                        .contains("PRODUCT_CATALOG_CONSULTATION_LOCK", "TH-3GB-30D", "TH-20GB-30D"));
+        assertThat(persistedChatProductState(conv.getId()).path("displayedSkus").toString()).contains("TH-3GB-30D");
+        assertThat(p4.context().productState().displayedSkus()).contains("TH-3GB-30D");
+        assertThat(persistedWidgetProductState(session.sessionId()).path("displayedSkus").toString()).contains("TH-3GB-30D");
     }
 }
