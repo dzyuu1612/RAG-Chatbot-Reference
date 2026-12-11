@@ -19,7 +19,10 @@ public class AiTaskRequestSizeFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().startsWith(request.getContextPath() + "/api/v1/ai/tasks");
+        String uri = request.getRequestURI();
+        String ctx = request.getContextPath();
+        return !uri.startsWith(ctx + "/api/v1/ai/tasks")
+                && !uri.equals(ctx + "/api/v1/published/chat");
     }
 
     @Override
