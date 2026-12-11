@@ -54,6 +54,10 @@ final class BotStudioSnapshotMapper {
     }
 
     BotSnapshot snapshot(Bot bot) {
+        return snapshot(bot, null);
+    }
+
+    BotSnapshot snapshot(Bot bot, com.blueai.hubcore.model.HubCoreReleasePolicy hubCorePolicy) {
         BotConfigurationResponse configuration = configuration(bot);
         return new BotSnapshot(
                 3,
@@ -71,7 +75,8 @@ final class BotStudioSnapshotMapper {
                 configuration.entities(),
                 configuration.dialogNodes(),
                 bot.isDialogEnabled(),
-                publicDocumentIds(bot));
+                publicDocumentIds(bot),
+                hubCorePolicy);
     }
 
     BotConfigurationResponse configuration(Bot bot) {

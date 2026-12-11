@@ -422,8 +422,13 @@ public final class BotStudioDtos {
 
     public record RuntimeMessageRequest(
             @NotBlank @Size(max = 80) String requestId,
-            @NotBlank @Size(max = 2000) String message
+            @NotBlank @Size(max = 2000) String message,
+            @Size(max = 512) String sourceUrl,
+            @Size(max = 50) Map<String, Object> customerContext
     ) {
+        public RuntimeMessageRequest(String requestId, String message) {
+            this(requestId, message, null, null);
+        }
     }
 
     public record RuntimeMessageResponse(

@@ -1,0 +1,543 @@
+package com.blueai.hubcore.service;
+
+import com.blueai.auth.exception.ApiException;
+import com.blueai.hubcore.config.HubCoreProperties;
+import com.blueai.hubcore.model.BotHubCoreConfig;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * SSRF-hardened HTTP GET client for fetching HubCore context payloads.
+ */
+@Service
+public class HubCoreClientService {
+
+    public static final int MIN_TIMEOUT_MS = 500;
+    public static final int MAX_TIMEOUT_MS = 15_000;
+    public static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
+
+    private static final Set<String> BLOCKED_HOSTNAMES = Set.of(
+            "metadata.google.internal",
+            "metadata",
+            "instance-data",
+            "0.0.0.0"
+    );
+
+    public record HubCoreFetchResult(
+            boolean reachable,
+            int statusCode,
+            long latencyMs,
+            JsonNode jsonBody,
+            String diagnosticMessage
+    ) {
+    }
+
+    private final HubCoreProperties properties;
+    private final ObjectMapper objectMapper;
+    private final Environment environment;
+
+    public HubCoreClientService(HubCoreProperties properties, ObjectMapper objectMapper) {
+        this(properties, objectMapper, null);
+    }
+
+    @Autowired
+    public HubCoreClientService(
+            HubCoreProperties properties,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) Environment environment
+    ) {
+        this.properties = properties == null ? new HubCoreProperties() : properties;
+        this.objectMapper = objectMapper;
+        this.environment = environment;
+    }
+
+    public String normalizeAuthHeaderName(String rawHeaderName) {
+        if (rawHeaderName == null || rawHeaderName.isBlank()) {
+            return BotHubCoreConfig.DEFAULT_AUTH_HEADER;
+        }
+        String trimmed = rawHeaderName.trim();
+        if ("X-Api-Key".equalsIgnoreCase(trimmed)) {
+            return "X-Api-Key";
+        }
+        if ("Authorization".equalsIgnoreCase(trimmed)) {
+            return "Authorization";
+        }
+        if ("apiKey".equalsIgnoreCase(trimmed)) {
+            return "apiKey";
+        }
+        throw new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "HUBCORE_AUTH_HEADER_INVALID",
+                "Header xác thực HubCore chỉ hỗ trợ X-Api-Key, Authorization hoặc apiKey."
+        );
+    }
+
+    public String normalizeEndpointPath(String rawEndpointPath) {
+        if (rawEndpointPath == null || rawEndpointPath.isBlank()) {
+            return BotHubCoreConfig.DEFAULT_ENDPOINT_PATH;
+        }
+        String trimmed = rawEndpointPath.trim();
+        if (trimmed.length() > 255
+                || !trimmed.startsWith("/")
+                || trimmed.startsWith("//")
+                || trimmed.contains("..")
+                || trimmed.contains("://")
+                || trimmed.contains("\\")
+                || trimmed.contains("?")
+                || trimmed.contains("#")
+                || trimmed.codePoints().anyMatch(cp -> Character.isISOControl(cp) || Character.isWhitespace(cp))) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_ENDPOINT_INVALID",
+                    "Endpoint lấy dữ liệu HubCore phải bắt đầu bằng '/' và không chứa ký tự điều hướng không an toàn."
+            );
+        }
+        return trimmed;
+    }
+
+    public int clampTimeoutMs(Integer timeoutMs) {
+        if (timeoutMs == null || timeoutMs <= 0) {
+            return BotHubCoreConfig.DEFAULT_TIMEOUT_MS;
+        }
+        return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, timeoutMs));
+    }
+
+    /**
+     * Validates URL syntax, scheme, authority, and literal/local host SSRF rules when saving configuration.
+     */
+    public URI validateConfigUrl(String rawUrl) {
+        URI baseUri = parseAndValidateBaseUri(rawUrl);
+        String host = stripIpv6Brackets(baseUri.getHost());
+        if (looksLikeIpLiteralOrLocalHost(host)) {
+            validateResolvedHost(host);
+        }
+        return baseUri;
+    }
+
+    /**
+     * Builds the outbound HubCore GET URI and enforces full DNS/IP SSRF validation on all resolved addresses.
+     */
+    public URI buildAndValidateTargetUri(
+            String rawBaseUrl,
+            String rawEndpointPath,
+            String query,
+            List<String> allowedScopes
+    ) {
+        URI baseUri = parseAndValidateBaseUri(rawBaseUrl);
+        String endpointPath = normalizeEndpointPath(rawEndpointPath);
+        validateResolvedHost(stripIpv6Brackets(baseUri.getHost()));
+
+        String normalizedBase = baseUri.toString().replaceAll("/+$", "");
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(normalizedBase)
+                .path(endpointPath);
+        if (query != null && !query.isBlank()) {
+            builder.queryParam("q", query.trim());
+        }
+        if (allowedScopes != null && !allowedScopes.isEmpty()) {
+            List<String> cleanScopes = allowedScopes.stream()
+                    .filter(Objects::nonNull)
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList();
+            if (!cleanScopes.isEmpty()) {
+                builder.queryParam("scopes", String.join(",", cleanScopes));
+            }
+        }
+        URI targetUri = builder.build().encode().toUri();
+        if (!Objects.equals(baseUri.getScheme(), targetUri.getScheme())
+                || !Objects.equals(baseUri.getHost(), targetUri.getHost())
+                || baseUri.getPort() != targetUri.getPort()
+                || targetUri.getRawUserInfo() != null) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_URL_INVALID",
+                    "URL truy vấn HubCore không hợp lệ."
+            );
+        }
+        return targetUri;
+    }
+
+    public HubCoreFetchResult fetch(
+            String rawBaseUrl,
+            String rawEndpointPath,
+            String rawAuthHeaderName,
+            String rawApiKey,
+            String query,
+            List<String> allowedScopes,
+            Integer timeoutMs
+    ) {
+        String authHeader = normalizeAuthHeaderName(rawAuthHeaderName);
+        int effectiveTimeoutMs = clampTimeoutMs(timeoutMs);
+        URI targetUri = buildAndValidateTargetUri(rawBaseUrl, rawEndpointPath, query, allowedScopes);
+
+        RestClient client = createRestClient(effectiveTimeoutMs);
+        long startNanos = System.nanoTime();
+        try {
+            RestClient.RequestHeadersSpec<?> spec = client.get()
+                    .uri(targetUri)
+                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE);
+            applyAuthHeader(spec, authHeader, rawApiKey);
+
+            return spec.exchange((request, response) -> {
+                long latencyMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+                int statusCode = response.getStatusCode().value();
+                if (statusCode >= 300 && statusCode < 400) {
+                    return new HubCoreFetchResult(
+                            false,
+                            statusCode,
+                            latencyMs,
+                            null,
+                            "HubCore trả về chuyển hướng HTTP " + statusCode + " (đã chặn để bảo vệ SSRF)."
+                    );
+                }
+                if (statusCode < 200 || statusCode >= 300) {
+                    return new HubCoreFetchResult(
+                            false,
+                            statusCode,
+                            latencyMs,
+                            null,
+                            "HubCore trả về mã phản hồi HTTP " + statusCode + "."
+                    );
+                }
+                byte[] bodyBytes;
+                try {
+                    bodyBytes = readBoundedBytes(response.getBody(), MAX_RESPONSE_BYTES);
+                } catch (ResponseTooLargeException tooLarge) {
+                    return new HubCoreFetchResult(
+                            false,
+                            413,
+                            latencyMs,
+                            null,
+                            "Phản hồi từ HubCore vượt quá giới hạn an toàn 2MB."
+                    );
+                }
+                if (bodyBytes.length == 0) {
+                    return new HubCoreFetchResult(
+                            false,
+                            statusCode,
+                            latencyMs,
+                            null,
+                            "HubCore trả về phản hồi rỗng."
+                    );
+                }
+                JsonNode parsed = objectMapper.readTree(new String(bodyBytes, StandardCharsets.UTF_8));
+                return new HubCoreFetchResult(
+                        true,
+                        statusCode,
+                        latencyMs,
+                        parsed,
+                        "Kết nối HubCore thành công."
+                );
+            });
+        } catch (ApiException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            long latencyMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+            return new HubCoreFetchResult(
+                    false,
+                    0,
+                    latencyMs,
+                    null,
+                    "Không thể kết nối hoặc đọc JSON hợp lệ từ HubCore trong thời gian cho phép."
+            );
+        }
+    }
+
+    protected RestClient createRestClient(int timeoutMs) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod) throws IOException {
+                super.prepareConnection(connection, httpMethod);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        Duration timeout = Duration.ofMillis(timeoutMs);
+        factory.setConnectTimeout(timeout);
+        factory.setReadTimeout(timeout);
+        return RestClient.builder()
+                .requestFactory(factory)
+                .build();
+    }
+
+    protected InetAddress[] resolveHostAddresses(String host) throws UnknownHostException {
+        return InetAddress.getAllByName(host);
+    }
+
+    public boolean isLoopbackAllowed() {
+        if (!properties.isAllowLoopbackInDev() || isProductionProfile()) {
+            return false;
+        }
+        return true;
+    }
+
+    public boolean isAllowedInternalHost(String rawHost) {
+        if (isProductionProfile() || rawHost == null || rawHost.isBlank()) {
+            return false;
+        }
+        String normalized = stripIpv6Brackets(rawHost.trim()).toLowerCase(Locale.ROOT);
+        if (BLOCKED_HOSTNAMES.contains(normalized) || looksLikeIpLiteralOrLocalHost(normalized)) {
+            return false;
+        }
+        List<String> allowed = properties.getAllowedInternalHosts();
+        return allowed != null && allowed.stream()
+                .filter(Objects::nonNull)
+                .map(s -> s.trim().toLowerCase(Locale.ROOT))
+                .anyMatch(normalized::equals);
+    }
+
+    private boolean isProductionProfile() {
+        if (environment == null) {
+            return false;
+        }
+        for (String profile : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(profile) || "production".equalsIgnoreCase(profile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void applyAuthHeader(RestClient.RequestHeadersSpec<?> spec, String authHeader, String rawApiKey) {
+        if (rawApiKey == null || rawApiKey.isBlank()) {
+            return;
+        }
+        String trimmedKey = rawApiKey.trim();
+        if (trimmedKey.codePoints().anyMatch(Character::isISOControl)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_API_KEY_INVALID",
+                    "API key HubCore không được chứa ký tự điều khiển."
+            );
+        }
+        switch (authHeader) {
+            case "Authorization" -> {
+                String bearer = trimmedKey.regionMatches(true, 0, "Bearer ", 0, 7)
+                        ? "Bearer " + trimmedKey.substring(7).trim()
+                        : "Bearer " + trimmedKey;
+                spec.header(HttpHeaders.AUTHORIZATION, bearer);
+            }
+            case "apiKey" -> spec.header("apiKey", trimmedKey);
+            default -> spec.header("X-Api-Key", trimmedKey);
+        }
+    }
+
+    private URI parseAndValidateBaseUri(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank() || rawUrl.trim().length() > 512) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_URL_INVALID",
+                    "HubCore Base URL không được để trống và tối đa 512 ký tự."
+            );
+        }
+        URI uri;
+        try {
+            uri = URI.create(rawUrl.trim());
+        } catch (IllegalArgumentException exception) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_URL_INVALID",
+                    "HubCore Base URL không đúng định dạng URI hợp lệ."
+            );
+        }
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        String rawHost = uri.getHost();
+        if (rawHost == null || rawHost.isBlank()
+                || uri.getRawUserInfo() != null
+                || uri.getRawQuery() != null
+                || uri.getRawFragment() != null) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_URL_INVALID",
+                    "HubCore Base URL không được chứa thông tin đăng nhập nhúng, query hoặc fragment."
+            );
+        }
+        String host = stripIpv6Brackets(rawHost).toLowerCase(Locale.ROOT);
+        boolean allowedInternal = isAllowedInternalHost(host);
+        if (BLOCKED_HOSTNAMES.contains(host)
+                || (!allowedInternal && (host.endsWith(".internal") || host.endsWith(".local")))) {
+            throw ssrfBlocked("Địa chỉ nội bộ hoặc metadata cloud bị từ chối vì lý do bảo mật (SSRF).");
+        }
+        if (("https".equals(scheme) || "http".equals(scheme)) && looksLikeIpLiteralOrLocalHost(host)) {
+            validateResolvedHost(host);
+        }
+        if ("https".equals(scheme)) {
+            return uri;
+        }
+        if ("http".equals(scheme) && ((isLoopbackAllowed() && isLoopbackHostName(host)) || allowedInternal)) {
+            return uri;
+        }
+        throw new ApiException(
+                HttpStatus.BAD_REQUEST,
+                "HUBCORE_URL_INVALID",
+                "HubCore Base URL bắt buộc dùng giao thức HTTPS (hoặc http://localhost / http://127.0.0.1 trong môi trường phát triển)."
+        );
+    }
+
+    private void validateResolvedHost(String host) {
+        InetAddress[] addresses;
+        try {
+            addresses = resolveHostAddresses(host);
+        } catch (UnknownHostException exception) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_HOST_UNRESOLVABLE",
+                    "Không thể phân giải tên miền máy chủ HubCore."
+            );
+        }
+        if (addresses == null || addresses.length == 0) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "HUBCORE_HOST_UNRESOLVABLE",
+                    "Không thể phân giải địa chỉ IP của máy chủ HubCore."
+            );
+        }
+        boolean allowInternalHost = isAllowedInternalHost(host);
+        for (InetAddress address : addresses) {
+            validateAddressAllowed(address, allowInternalHost);
+        }
+    }
+
+    public void validateAddressAllowed(InetAddress address) {
+        validateAddressAllowed(address, false);
+    }
+
+    public void validateAddressAllowed(InetAddress address, boolean allowInternalSiteLocal) {
+        if (address == null) {
+            throw ssrfBlocked("Địa chỉ IP máy chủ HubCore không hợp lệ.");
+        }
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 16 && isIpv4MappedIpv6(bytes)) {
+            try {
+                address = InetAddress.getByAddress(Arrays.copyOfRange(bytes, 12, 16));
+                bytes = address.getAddress();
+            } catch (UnknownHostException ignored) {
+                throw ssrfBlocked("Địa chỉ IPv6 ánh xạ nội bộ không được phép.");
+            }
+        }
+
+        if (address.isAnyLocalAddress() || address.isMulticastAddress() || address.isLinkLocalAddress()) {
+            throw ssrfBlocked("Địa chỉ link-local/metadata hoặc multicast bị chặn (SSRF).");
+        }
+        if (address.isLoopbackAddress()) {
+            if (!isLoopbackAllowed() && !allowInternalSiteLocal) {
+                throw ssrfBlocked("Địa chỉ loopback không được phép trong môi trường sản xuất (SSRF).");
+            }
+            return;
+        }
+        if (address.isSiteLocalAddress()) {
+            if (!allowInternalSiteLocal) {
+                throw ssrfBlocked("Địa chỉ mạng nội bộ (RFC1918) bị chặn để ngăn ngừa SSRF.");
+            }
+            return;
+        }
+
+        if (bytes.length == 4) {
+            int b0 = bytes[0] & 0xFF;
+            int b1 = bytes[1] & 0xFF;
+            // 0.0.0.0/8, 100.64.0.0/10 (CGNAT), 169.254.0.0/16 (cloud metadata), 224.0.0.0/4+
+            if (b0 == 0
+                    || (b0 == 100 && (b1 >= 64 && b1 <= 127))
+                    || (b0 == 169 && b1 == 254)
+                    || b0 >= 224) {
+                throw ssrfBlocked("Dải IP nội bộ/metadata cloud bị chặn để ngăn ngừa SSRF.");
+            }
+            if (!allowInternalSiteLocal
+                    && (b0 == 10
+                    || (b0 == 172 && (b1 >= 16 && b1 <= 31))
+                    || (b0 == 192 && b1 == 168))) {
+                throw ssrfBlocked("Dải IP nội bộ/metadata cloud bị chặn để ngăn ngừa SSRF.");
+            }
+            if (b0 == 127 && !isLoopbackAllowed() && !allowInternalSiteLocal) {
+                throw ssrfBlocked("Địa chỉ loopback 127.0.0.0/8 không được phép trong môi trường sản xuất.");
+            }
+        } else if (bytes.length == 16) {
+            int first = bytes[0] & 0xFF;
+            int second = bytes[1] & 0xFF;
+            if (first == 0xFE && (second & 0xC0) == 0x80) {
+                throw ssrfBlocked("Địa chỉ IPv6 Link-Local bị chặn để ngăn ngừa SSRF.");
+            }
+            if (!allowInternalSiteLocal && (first & 0xFE) == 0xFC) {
+                throw ssrfBlocked("Địa chỉ IPv6 nội bộ (ULA/Link-Local) bị chặn để ngăn ngừa SSRF.");
+            }
+        }
+    }
+
+    private static boolean isIpv4MappedIpv6(byte[] bytes) {
+        for (int i = 0; i < 10; i++) {
+            if (bytes[i] != 0) {
+                return false;
+            }
+        }
+        return (bytes[10] & 0xFF) == 0xFF && (bytes[11] & 0xFF) == 0xFF;
+    }
+
+    private static boolean isLoopbackHostName(String host) {
+        return "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host);
+    }
+
+    private static boolean looksLikeIpLiteralOrLocalHost(String host) {
+        if (isLoopbackHostName(host) || host.contains(":")) {
+            return true;
+        }
+        return host.matches("\\d+\\.\\d+\\.\\d+\\.\\d+") || host.matches("\\d+");
+    }
+
+    private static String stripIpv6Brackets(String host) {
+        if (host != null && host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            return host.substring(1, host.length() - 1);
+        }
+        return host;
+    }
+
+    private static byte[] readBoundedBytes(InputStream stream, int maxBytes) throws IOException {
+        if (stream == null) {
+            return new byte[0];
+        }
+        try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new ResponseTooLargeException();
+                }
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static ApiException ssrfBlocked(String message) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "HUBCORE_SSRF_BLOCKED", message);
+    }
+
+    private static final class ResponseTooLargeException extends IOException {
+    }
+}
