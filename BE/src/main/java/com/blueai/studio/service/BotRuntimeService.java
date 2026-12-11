@@ -1,6 +1,7 @@
 package com.blueai.studio.service;
 
 import com.blueai.auth.exception.ApiException;
+import com.blueai.hubcore.service.HubCoreRuntimeContextService;
 import com.blueai.product.pipeline.tier1.ProductAdvisor;
 import com.blueai.product.pipeline.tier3.ProductCatalogToolAgent;
 import com.blueai.product.model.ProductConversationState;
@@ -59,6 +60,12 @@ public class BotRuntimeService {
     private final RagChatService ragChatService;
     private final BilingualReplyService bilingualReplies;
     private final BotRuntimeTransactionBoundary txBoundary;
+    private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+
+    @Autowired(required = false)
+    public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
+        this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
 
     public BotRuntimeService(
             BotRepository botRepository,
@@ -391,29 +398,49 @@ public class BotRuntimeService {
             handled = false;
         }
         if (!handled && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled())) {
+            HubCoreRuntimeContextService.HubCoreGrounding hubCoreGrounding =
+                    hubCoreRuntimeContextService == null
+                            ? HubCoreRuntimeContextService.HubCoreGrounding.disabled()
+                            : hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, trimmedMessage);
+            BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
+                    ? snapshot
+                    : hubCoreRuntimeContextService.enrichSnapshot(snapshot, hubCoreGrounding);
             // Keep originalProductState into Tier-3 / KB routing so multi-turn checkout
             // and lock/SKU follow-ups succeed; RagChatReplyBuilder clears it on cancel/off-topic.
             ProductCatalogToolAgent.Resolution tier3 = ragChatService.resolveTier3CatalogForWidgetTurn(
-                    snapshot, trimmedMessage, state.history(), originalProductState);
+                    effectiveSnapshot, trimmedMessage, state.history(), originalProductState);
             if (tier3 != null && tier3.outcome() == ProductCatalogToolAgent.Outcome.ORDER_SELECTION) {
-                return handleWidgetOrderSelection(snapshot, state, trimmedMessage, language, tier3.grounding());
+                return handleWidgetOrderSelection(effectiveSnapshot, state, trimmedMessage, language, tier3.grounding());
             }
             WidgetCoreReply turn;
             if (tier3 == null) {
                 turn = deferredTier1Comparison != null
                         ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                         : ragChatService.answerForWidgetTurn(
-                                snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
             } else {
                 turn = switch (tier3.outcome()) {
                     case DETERMINISTIC -> ragChatService.widgetProductReply(tier3.grounding(), language);
                     case CATALOG_CONSULTATION -> ragChatService.answerWidgetProductConsultation(
-                            snapshot, trimmedMessage, state.history(), language, tier3);
+                            effectiveSnapshot, trimmedMessage, state.history(), language, tier3);
                     case PASS_TO_KB, ORDER_SELECTION -> deferredTier1Comparison != null
                             ? ragChatService.widgetProductReply(deferredTier1Comparison, language)
                             : ragChatService.answerWidgetKbOnly(
-                                    snapshot, trimmedMessage, state.history(), language, originalProductState);
+                                    effectiveSnapshot, trimmedMessage, state.history(), language, originalProductState);
                 };
+            }
+            if (hubCoreRuntimeContextService != null
+                    && hubCoreGrounding.hasRecords()
+                    && (turn == null || turn.reply() == null || turn.reply().fallback())) {
+                GroundedReplyComposer.Reply hubCoreReply =
+                        hubCoreRuntimeContextService.composeGroundedHubCoreReply(
+                                snapshot, trimmedMessage, state.history(), language, hubCoreGrounding);
+                if (hubCoreReply != null) {
+                    turn = new WidgetCoreReply(
+                            hubCoreReply,
+                            turn == null ? originalProductState : turn.productState()
+                    );
+                }
             }
             return buildCoreRuntimeResponse(turn, language, result.context(), originalProductState);
         }

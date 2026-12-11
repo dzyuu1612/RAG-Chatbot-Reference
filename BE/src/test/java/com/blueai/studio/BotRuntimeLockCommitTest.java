@@ -5,10 +5,15 @@ import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.repository.RefreshTokenRepository;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.hubcore.service.HubCoreRuntimeContextService;
 import com.blueai.quota.AiUsageActor;
 import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
+import com.blueai.rag.chat.service.GroundedReplyComposer;
+import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagChatService;
 import com.blueai.rag.chat.service.RagRestClientFactory;
+import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.rag.document.model.RagDocument;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import com.blueai.studio.config.WidgetProtectionProperties;
@@ -31,6 +36,7 @@ import com.blueai.studio.repository.BotRepository;
 import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
 import com.blueai.studio.service.BotRuntimeService;
+import com.blueai.studio.service.BotSnapshot;
 import com.blueai.studio.service.BotStudioService;
 import com.blueai.studio.service.DialogRuntimeService;
 import com.blueai.studio.service.WidgetConversationContextStore;
@@ -131,8 +137,12 @@ class BotRuntimeLockCommitTest {
         jdbcTemplate.update("DELETE FROM studio_bot_api_sessions");
         jdbcTemplate.update("DELETE FROM studio_bot_api_keys");
         jdbcTemplate.update("DELETE FROM studio_bot_api_settings");
+        jdbcTemplate.update("DELETE FROM bot_hubcore_configs");
         jdbcTemplate.update("DELETE FROM ai_integration_bot_sessions");
         jdbcTemplate.update("DELETE FROM ai_integration_bot_grants");
+        jdbcTemplate.update("DELETE FROM customer_interactions");
+        jdbcTemplate.update("DELETE FROM customers");
+        jdbcTemplate.update("DELETE FROM customer_ingestion_keys");
         turnRepository.deleteAllInBatch();
         sessionRepository.deleteAllInBatch();
         releaseRepository.deleteAllInBatch();
@@ -385,6 +395,106 @@ class BotRuntimeLockCommitTest {
         BotSession saved = sessionRepository.findById(session.sessionId()).orElseThrow();
         assertThat(saved.getTurnCount()).isEqualTo(1);
         assertThat(saved.getStateJson()).contains("req-kb-zero-tx-1").contains("Chính sách bảo hành bao lâu?").contains("up");
+    }
+
+    @Test
+    void outboundHubCoreAndAiIoExecutesWithZeroActiveDbTransactionsAndZeroLeasedHikariConnections() {
+        User owner = userRepository.saveAndFlush(new User(
+                "tx-free-" + UUID.randomUUID() + "@example.test",
+                "unused-password-hash",
+                "Tx Free Owner",
+                UserRole.ADMIN
+        ));
+        BotConfigurationResponse created = studioService.create(
+                owner.getId(),
+                new CreateBotRequest("Tx Free Core Bot " + UUID.randomUUID(), "Demo", "vi-VN",
+                        "Asia/Ho_Chi_Minh", true, null)
+        );
+        studioService.save(owner.getId(), created.bot().id(), new SaveConfigurationRequest(
+                created.bot().draftRevision(),
+                created.bot().name(),
+                "Demo",
+                "vi-VN",
+                "Asia/Ho_Chi_Minh",
+                true,
+                null,
+                created.intents(),
+                created.entities(),
+                created.dialogNodes(),
+                null,
+                false,
+                List.of()
+        ));
+        studioService.publish(owner.getId(), created.bot().id());
+
+        AtomicBoolean txActiveDuringResolve = new AtomicBoolean(true);
+        AtomicBoolean txActiveDuringCompose = new AtomicBoolean(true);
+        AtomicInteger activePoolDuringResolve = new AtomicInteger(-1);
+        AtomicInteger activePoolDuringCompose = new AtomicInteger(-1);
+        AtomicReference<String> observedActor = new AtomicReference<>();
+
+        HubCoreRuntimeContextService probeHubCore = new HubCoreRuntimeContextService(null, null, null, objectMapper) {
+            @Override
+            public HubCoreGrounding resolveRuntimeContext(BotSnapshot snapshot, String userQuery) {
+                txActiveDuringResolve.set(TransactionSynchronizationManager.isActualTransactionActive());
+                activePoolDuringResolve.set(hikariDataSource.getHikariPoolMXBean().getActiveConnections());
+                observedActor.set(AiUsageActor.current());
+                return new HubCoreGrounding(
+                        true,
+                        true,
+                        List.of(Map.of("sku", "HC-PROBE-1", "price", 199000)),
+                        List.of(),
+                        "[{\"sku\":\"HC-PROBE-1\",\"price\":199000}]"
+                );
+            }
+
+            @Override
+            public GroundedReplyComposer.Reply composeGroundedHubCoreReply(
+                    BotSnapshot snapshot,
+                    String question,
+                    List<LlmChatMessage> history,
+                    ReplyLanguagePolicy.State language,
+                    HubCoreGrounding grounding
+            ) {
+                txActiveDuringCompose.set(TransactionSynchronizationManager.isActualTransactionActive());
+                activePoolDuringCompose.set(hikariDataSource.getHikariPoolMXBean().getActiveConnections());
+                return new GroundedReplyComposer.Reply("Phản hồi HubCore ngoài transaction.", AnswerStatus.ANSWERED, false);
+            }
+        };
+
+        BotRuntimeService runtimeService = new BotRuntimeService(
+                botRepository,
+                releaseRepository,
+                sessionRepository,
+                turnRepository,
+                dialogRuntimeService,
+                rateLimiter,
+                contextStore,
+                requestCoordinator,
+                protectionProperties,
+                protectionMetrics,
+                objectMapper,
+                ragChatService,
+                bilingualReplies,
+                platformTransactionManager
+        );
+        runtimeService.setHubCoreRuntimeContextService(probeHubCore);
+
+        CreateWidgetSessionResponse session = runtimeService.createSession(created.bot().publicKey(), "127.0.0.77");
+        RuntimeMessageResponse reply = runtimeService.message(
+                session.sessionId(),
+                session.accessToken(),
+                new RuntimeMessageRequest("req-tx-free-1", "Giá gói HC-PROBE-1 là bao nhiêu?"),
+                "127.0.0.77"
+        );
+
+        assertThat(reply.result().message()).isEqualTo("Phản hồi HubCore ngoài transaction.");
+        assertThat(txActiveDuringResolve.get()).isFalse();
+        assertThat(txActiveDuringCompose.get()).isFalse();
+        assertThat(activePoolDuringResolve.get()).isZero();
+        assertThat(activePoolDuringCompose.get()).isZero();
+        assertThat(observedActor.get()).isEqualTo(owner.getId());
+        assertThat(sessionRepository.findById(session.sessionId()).orElseThrow().getTurnCount()).isEqualTo(1);
     }
 
     private CreateWidgetSessionResponse createPublishedDialogSession() {

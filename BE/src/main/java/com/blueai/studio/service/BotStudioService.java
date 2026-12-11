@@ -6,6 +6,10 @@ import com.blueai.auth.model.User;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.hubcore.service.HubCoreRuntimeContextService;
+import com.blueai.hubcore.service.HubCoreStudioService;
+import com.blueai.quota.AiUsageActor;
+import com.blueai.rag.chat.dto.RagSourceResponse;
 import com.blueai.rag.chat.locale.BilingualReplyService;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.service.RagChatService;
@@ -21,6 +25,7 @@ import com.blueai.studio.dto.BotStudioDtos.BotSessionTurnResponse;
 import com.blueai.studio.dto.BotStudioDtos.BotSummaryResponse;
 import com.blueai.studio.dto.BotStudioDtos.CreateBotRequest;
 import com.blueai.studio.dto.BotStudioDtos.CustomizationInput;
+import com.blueai.studio.dto.BotStudioDtos.DialogTrace;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
 import com.blueai.studio.dto.BotStudioDtos.PreviewRequest;
 import com.blueai.studio.dto.BotStudioDtos.PublishResponse;
@@ -47,7 +52,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -68,6 +75,30 @@ public class BotStudioService {
     private final BotStudioConfigurationManager configurationManager;
     private final BotSessionRepository sessionRepository;
     private final BotTurnRepository turnRepository;
+    private HubCoreStudioService hubCoreStudioService;
+    private HubCoreRuntimeContextService hubCoreRuntimeContextService;
+    private TransactionTemplate readTransactionTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager == null) {
+            this.readTransactionTemplate = null;
+        } else {
+            TransactionTemplate template = new TransactionTemplate(transactionManager);
+            template.setReadOnly(true);
+            this.readTransactionTemplate = template;
+        }
+    }
+
+    @Autowired(required = false)
+    public void setHubCoreStudioService(HubCoreStudioService hubCoreStudioService) {
+        this.hubCoreStudioService = hubCoreStudioService;
+    }
+
+    @Autowired(required = false)
+    public void setHubCoreRuntimeContextService(HubCoreRuntimeContextService hubCoreRuntimeContextService) {
+        this.hubCoreRuntimeContextService = hubCoreRuntimeContextService;
+    }
 
     public BotStudioService(
             UserRepository userRepository,
@@ -341,9 +372,10 @@ public class BotStudioService {
         return configuration(bot);
     }
 
-    @Transactional(readOnly = true)
     public RuntimeResponse preview(String ownerId, String botId, PreviewRequest request) {
-        Bot bot = requireOwnedBot(ownerId, botId);
+        BotSnapshot snapshot = readTransactionTemplate == null
+                ? snapshot(requireOwnedBot(ownerId, botId))
+                : readTransactionTemplate.execute(status -> snapshot(requireOwnedBot(ownerId, botId)));
         var language = ReplyLanguagePolicy.resolve(
                 request.message(),
                 request.context() == null ? null : request.context().languageState(),
@@ -352,7 +384,6 @@ public class BotStudioService {
                         .toList());
         BilingualReplyService.bindLanguage(language);
         ragChatService.checkUserQuota(ownerId);
-        BotSnapshot snapshot = snapshot(bot);
         if (request.context() == null
                 && (request.conversationId() == null || request.conversationId().isBlank())
                 && !request.history().isEmpty()) {
@@ -362,8 +393,50 @@ public class BotStudioService {
                     request.conversationId(),
                     request.history());
         }
-        // The first turn must use the same language, evidence and Core-off policy as later turns.
-        return ragChatService.previewWithSnapshot(ownerId, snapshot, request);
+        PreviewRequest effectiveRequest = request;
+        AiUsageActor.Scope scope = AiUsageActor.current() == null
+                ? AiUsageActor.forOwner(ownerId, "COMPLETION")
+                : () -> { };
+        try (scope) {
+            var grounding = (hubCoreRuntimeContextService != null && snapshot.isHubCoreEnabled()
+                    && !Boolean.FALSE.equals(snapshot.blueAiCoreEnabled()))
+                    ? hubCoreRuntimeContextService.resolveRuntimeContext(snapshot, effectiveRequest.message())
+                    : HubCoreRuntimeContextService.HubCoreGrounding.disabled();
+            BotSnapshot effectiveSnapshot = hubCoreRuntimeContextService == null
+                    ? snapshot
+                    : hubCoreRuntimeContextService.enrichSnapshot(snapshot, grounding);
+            // The first turn must use the same language, evidence and Core-off policy as later turns.
+            RuntimeResponse response = ragChatService.previewWithSnapshot(ownerId, effectiveSnapshot, effectiveRequest);
+            if (hubCoreRuntimeContextService != null && grounding.hasRecords() && !response.dialogHandled()
+                    && (response.context() == null || response.context().pendingEntity() == null) && response.fallback()) {
+                RuntimeResponse hubCoreFallback = composeHubCorePreviewFallback(
+                        snapshot, effectiveRequest, language, grounding, response);
+                if (hubCoreFallback != null) {
+                    return hubCoreFallback;
+                }
+            }
+            return response;
+        }
+    }
+
+    private RuntimeResponse composeHubCorePreviewFallback(BotSnapshot snapshot, PreviewRequest request,
+            ReplyLanguagePolicy.State language, HubCoreRuntimeContextService.HubCoreGrounding grounding,
+            RuntimeResponse baseResponse) {
+        var history = request.history().stream().map(item -> new LlmChatMessage(item.role(), item.content())).toList();
+        var hubCoreReply = hubCoreRuntimeContextService.composeGroundedHubCoreReply(
+                snapshot, request.message(), history, language, grounding);
+        if (hubCoreReply == null) {
+            return null;
+        }
+        var hubCoreSource = new RagSourceResponse("hubcore-" + snapshot.botId(), "HubCore Governed Context",
+                "hubcore-live-1", 1.0, grounding.promptContextJson(), "HUBCORE_CONTEXT", "READY");
+        var visited = baseResponse.trace() == null ? List.<String>of() : baseResponse.trace().visitedNodes();
+        return new RuntimeResponse(hubCoreReply.text(), baseResponse.matchedIntent(), baseResponse.recognizedEntities(),
+                "BlueAI Core", baseResponse.context(), hubCoreReply.fallback())
+                .withTrace(new DialogTrace("HUBCORE",
+                        "Đã trả lời từ dữ liệu HubCore sau khi lọc theo chính sách Data Governance.", visited, Map.of(), null))
+                .withEvidence(List.of(hubCoreSource), baseResponse.contextSources())
+                .withAnswerStatus(hubCoreReply.status());
     }
 
     @Transactional
@@ -417,7 +490,10 @@ public class BotStudioService {
     }
 
     BotSnapshot snapshot(Bot bot) {
-        return snapshotMapper.snapshot(bot);
+        var hubCorePolicy = hubCoreStudioService == null
+                ? null
+                : hubCoreStudioService.resolveDraftPolicy(bot.getId());
+        return snapshotMapper.snapshot(bot, hubCorePolicy);
     }
 
     BotConfigurationResponse configuration(Bot bot) {
