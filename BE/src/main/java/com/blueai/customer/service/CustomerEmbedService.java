@@ -1,0 +1,209 @@
+package com.blueai.customer.service;
+
+import com.blueai.auth.exception.ApiException;
+import com.blueai.customer.model.CustomerIngestionKey;
+import com.blueai.customer.model.CustomerSourceChannel;
+import com.blueai.customer.service.CustomerAttributeExtractorService.ExtractedCustomerAttributes;
+import com.blueai.customer.service.CustomerService.CaptureCommand;
+import com.blueai.customer.service.CustomerService.UpsertResult;
+import com.blueai.studio.service.WidgetRateLimiter;
+import com.blueai.customer.dto.CustomerEmbedCollectRequest;
+import com.blueai.customer.dto.CustomerEmbedCollectResponse;
+import com.blueai.customer.dto.CustomerEmbedConfigView;
+import com.blueai.customer.dto.CustomerView;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class CustomerEmbedService {
+
+    private static final List<String> COLLECT_FIELDS = List.of(
+            "fullName", "email", "phone", "company", "country", "message"
+    );
+    private static final Duration RATE_LIMIT_WINDOW = Duration.ofMinutes(1);
+
+    private final CustomerKeyService keyService;
+    private final CustomerOriginValidator originValidator;
+    private final CustomerService customerService;
+    private final CustomerAttributeExtractorService extractorService;
+    private final CustomerJsonCodec jsonCodec;
+    private final WidgetRateLimiter rateLimiter;
+    private final int maxCollectPerKeyPerMinute;
+
+    public CustomerEmbedService(
+            CustomerKeyService keyService,
+            CustomerOriginValidator originValidator,
+            CustomerService customerService,
+            CustomerAttributeExtractorService extractorService,
+            CustomerJsonCodec jsonCodec,
+            WidgetRateLimiter rateLimiter,
+            @Value("${app.customer.rate-limit.embed-collect-per-key:120}") int maxCollectPerKeyPerMinute
+    ) {
+        this.keyService = keyService;
+        this.originValidator = originValidator;
+        this.customerService = customerService;
+        this.extractorService = extractorService;
+        this.jsonCodec = jsonCodec;
+        this.rateLimiter = rateLimiter;
+        this.maxCollectPerKeyPerMinute = maxCollectPerKeyPerMinute;
+    }
+
+    @Transactional(readOnly = true)
+    public CustomerEmbedConfigView getConfig(String embedPublicKey, String originHeader) {
+        CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
+        List<String> modes = key.isAllowEmbedRead()
+                ? List.of("capture", "profile")
+                : List.of("capture");
+        return new CustomerEmbedConfigView(
+                key.getEmbedPublicKey(),
+                key.getName(),
+                key.isActive(),
+                key.isAllowEmbedRead(),
+                modes,
+                COLLECT_FIELDS
+        );
+    }
+
+    @Transactional
+    public CustomerEmbedCollectResponse collect(
+            String embedPublicKey,
+            String originHeader,
+            String refererHeader,
+            CustomerEmbedCollectRequest request
+    ) {
+        CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
+        rateLimiter.check(
+                "cust-embed-collect-key:" + key.getId(),
+                maxCollectPerKeyPerMinute,
+                RATE_LIMIT_WINDOW,
+                "Too many customer lead submissions for this embed key. Please try again later.",
+                "CUSTOMER_RATE_LIMITED"
+        );
+        if (request == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_EMBED_PAYLOAD", "Embed collect payload is required.");
+        }
+        jsonCodec.validateCustomAttributesSize(request.customAttributes());
+
+        String textForExtraction = firstNonBlank(request.message(), request.interestsSummary());
+        ExtractedCustomerAttributes extracted = extractorService.extract(textForExtraction, request.customAttributes());
+
+        String externalId = firstNonBlank(request.externalId(), extracted.externalId());
+        String fullName = firstNonBlank(request.fullName(), extracted.fullName());
+        String email = firstNonBlank(
+                hasText(request.email()) ? extractorService.normalizeEmail(request.email()) : null,
+                extracted.email()
+        );
+        if (hasText(request.email()) && email == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CUSTOMER_EMAIL", "Invalid email format.");
+        }
+        String phone = firstNonBlank(
+                hasText(request.phone()) ? extractorService.normalizePhone(request.phone()) : null,
+                extracted.phone()
+        );
+        if (hasText(request.phone()) && phone == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_CUSTOMER_PHONE", "Invalid phone number format.");
+        }
+        String company = firstNonBlank(request.company(), extracted.company());
+        String country = firstNonBlank(request.country(), extracted.country());
+        String interests = firstNonBlank(request.interestsSummary(), extracted.interestsSummary());
+        String sourceUrl = firstNonBlank(request.sourceUrl(), firstNonBlank(refererHeader, originHeader));
+
+        if (!hasText(externalId)
+                && !hasText(fullName)
+                && !hasText(email)
+                && !hasText(phone)
+                && !hasText(company)
+                && !hasText(request.message())
+                && !hasText(interests)) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_EMBED_PAYLOAD",
+                    "At least one contact, identity, or inquiry field is required."
+            );
+        }
+
+        Map<String, Object> mergedAttrs = new LinkedHashMap<>(extracted.customAttributes());
+        if (request.customAttributes() != null) {
+            mergedAttrs.putAll(request.customAttributes());
+        }
+
+        Map<String, String> extractedFields = new LinkedHashMap<>(extracted.extractedFields());
+        putIfPresent(extractedFields, "externalId", externalId);
+        putIfPresent(extractedFields, "fullName", fullName);
+        putIfPresent(extractedFields, "email", email);
+        putIfPresent(extractedFields, "phone", phone);
+        putIfPresent(extractedFields, "company", company);
+        putIfPresent(extractedFields, "country", country);
+
+        String interactionMessage = firstNonBlank(request.message(), interests);
+        UpsertResult result = customerService.upsertCustomer(new CaptureCommand(
+                key.getOwnerId(),
+                externalId,
+                fullName,
+                email,
+                phone,
+                company,
+                country,
+                null,
+                CustomerSourceChannel.CUSTOMER_EMBED,
+                null,
+                null,
+                sourceUrl,
+                interests,
+                request.tags(),
+                mergedAttrs,
+                request.notes(),
+                interactionMessage,
+                null,
+                extractedFields,
+                hasText(interactionMessage)
+        ));
+
+        key.markUsed(Instant.now());
+        return new CustomerEmbedCollectResponse(
+                true,
+                result.customer().getId(),
+                result.customer().getId(),
+                result.customer().getLeadStatus(),
+                result.customer().getSourceChannel(),
+                "Customer information captured successfully."
+        );
+    }
+
+    @Transactional
+    public CustomerView getProfile(
+            String embedPublicKey,
+            String externalId,
+            String rawViewerToken,
+            String originHeader
+    ) {
+        CustomerIngestionKey key = keyService.requireActiveEmbedKey(embedPublicKey);
+        originValidator.verifyEmbedOriginAllowed(key.getAllowedOrigins(), originHeader);
+        keyService.verifyEmbedViewerToken(key, externalId, rawViewerToken);
+        return customerService.getByExternalId(key.getOwnerId(), externalId);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        return hasText(primary) ? primary.trim() : (hasText(fallback) ? fallback.trim() : null);
+    }
+
+    private static void putIfPresent(Map<String, String> target, String key, String value) {
+        if (hasText(value)) {
+            target.put(key, value);
+        }
+    }
+}
