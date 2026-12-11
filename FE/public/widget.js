@@ -9,11 +9,31 @@
     return;
   }
 
-  const apiBase = (script.dataset.apiBase || new URL(script.src, window.location.href).origin).replace(/\/$/, '');
-  const primaryColor = script.dataset.primaryColor || '#1e4fd8';
+  const apiBase = (script.dataset.apiBase || new URL(script.src || window.location.href, window.location.href).origin).replace(/\/$/, '');
+  const rawColor = (script.dataset.primaryColor || '#1e4fd8').trim();
+  const primaryColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : '#1e4fd8';
   const explicitTitle = script.dataset.title && script.dataset.title.trim() ? script.dataset.title.trim() : null;
   const position = (script.dataset.position || 'right').trim().toLowerCase() === 'left' ? 'left' : 'right';
   const storageKey = `blueai_widget_v1_${botKey}`;
+  const sanitizeText = (value, maxLen = 160) => (typeof value === 'string' ? value.trim().slice(0, maxLen) : '');
+  const initialCustomerAttrs = {
+    externalId: sanitizeText(script.dataset.customerExternalId, 120),
+    fullName: sanitizeText(script.dataset.customerName, 120),
+    email: sanitizeText(script.dataset.customerEmail, 160),
+    phone: sanitizeText(script.dataset.customerPhone, 40),
+    company: sanitizeText(script.dataset.customerCompany, 160),
+    country: sanitizeText(script.dataset.customerCountry, 80),
+  };
+  const resolveSourceUrl = () => {
+    try {
+      const currentUrl = new URL(window.location.href);
+      currentUrl.username = '';
+      currentUrl.password = '';
+      return currentUrl.toString().slice(0, 2000);
+    } catch {
+      return typeof window.location?.href === 'string' ? window.location.href.slice(0, 2000) : '';
+    }
+  };
 
   const normalizeLocale = (raw) => {
     if (!raw || typeof raw !== 'string') return null;
@@ -60,6 +80,14 @@
       notHelpful: 'Chưa hữu ích',
       typing: 'Đang soạn trả lời…',
       initFailed: 'Không thể khởi tạo phiên chat.',
+      contactBtn: 'Liên hệ',
+      contactAria: 'Thông tin liên hệ',
+      contactDrawerAria: 'Thông tin liên hệ của bạn',
+      contactName: 'Họ và tên',
+      contactEmail: 'Email liên hệ',
+      contactPhone: 'Số điện thoại',
+      contactCompany: 'Công ty / Tổ chức',
+      contactCompanyAria: 'Công ty',
       starters: [
         'Gói eSIM Việt Nam 7 ngày nào phù hợp nhất?',
         'Kiểm tra máy hỗ trợ eSIM bằng *#06#',
@@ -85,6 +113,14 @@
       notHelpful: 'Not helpful',
       typing: 'Typing…',
       initFailed: 'Unable to start chat session.',
+      contactBtn: 'Contact',
+      contactAria: 'Contact information',
+      contactDrawerAria: 'Your contact information',
+      contactName: 'Full name',
+      contactEmail: 'Contact email',
+      contactPhone: 'Phone number',
+      contactCompany: 'Company / Organization',
+      contactCompanyAria: 'Company',
       starters: [
         'Best 7-day Vietnam eSIM plans?',
         'Check eSIM compatibility with *#06#',
@@ -110,6 +146,14 @@
       notHelpful: 'Pas utile',
       typing: 'Saisie en cours…',
       initFailed: 'Impossible de démarrer la session.',
+      contactBtn: 'Contact',
+      contactAria: 'Coordonnées',
+      contactDrawerAria: 'Vos coordonnées',
+      contactName: 'Nom complet',
+      contactEmail: 'E-mail de contact',
+      contactPhone: 'Numéro de téléphone',
+      contactCompany: 'Entreprise / Organisation',
+      contactCompanyAria: 'Entreprise',
       starters: [
         'Quel forfait eSIM Vietnam pour 7 jours ?',
         'Vérifier la compatibilité eSIM (*#06#)',
@@ -135,6 +179,14 @@
       notHelpful: '役に立たなかった',
       typing: '入力中…',
       initFailed: 'チャットを開始できませんでした。',
+      contactBtn: '連絡先',
+      contactAria: '連絡先情報',
+      contactDrawerAria: 'お客様の連絡先情報',
+      contactName: 'お名前',
+      contactEmail: 'メールアドレス',
+      contactPhone: '電話番号',
+      contactCompany: '会社名・組織名',
+      contactCompanyAria: '会社名',
       starters: [
         'ベトナム7日間のおすすめeSIMプランは？',
         '*#06# でeSIM対応端末を確認する方法',
@@ -160,6 +212,14 @@
       notHelpful: '도움이 안 됨',
       typing: '입력 중…',
       initFailed: '채팅 세션을 시작할 수 없습니다.',
+      contactBtn: '연락처',
+      contactAria: '연락처 정보',
+      contactDrawerAria: '고객 연락처 정보',
+      contactName: '성명',
+      contactEmail: '이메일',
+      contactPhone: '전화번호',
+      contactCompany: '회사 / 기관',
+      contactCompanyAria: '회사',
       starters: [
         '베트남 7일 추천 eSIM 요금제는 무엇인가요?',
         '*#06# 으로 eSIM 지원 기기 확인하기',
@@ -185,6 +245,14 @@
       notHelpful: 'Не полезно',
       typing: 'Печатает…',
       initFailed: 'Не удалось начать чат.',
+      contactBtn: 'Контакты',
+      contactAria: 'Контактная информация',
+      contactDrawerAria: 'Ваша контактная информация',
+      contactName: 'Полное имя',
+      contactEmail: 'Эл. почта',
+      contactPhone: 'Телефон',
+      contactCompany: 'Компания / Организация',
+      contactCompanyAria: 'Компания',
       starters: [
         'Какой тариф eSIM для Вьетнама на 7 дней выбрать?',
         'Проверить поддержку eSIM через *#06#',
@@ -210,6 +278,14 @@
       notHelpful: '沒有幫助',
       typing: '正在輸入…',
       initFailed: '無法啟動對話工作階段。',
+      contactBtn: '聯絡資訊',
+      contactAria: '聯絡資訊',
+      contactDrawerAria: '您的聯絡資訊',
+      contactName: '姓名',
+      contactEmail: '聯絡電子郵件',
+      contactPhone: '電話號碼',
+      contactCompany: '公司 / 機構',
+      contactCompanyAria: '公司',
       starters: [
         '推薦哪款越南 7 天 eSIM 方案？',
         '如何用 *#06# 檢查手機是否支援 eSIM',
@@ -235,6 +311,14 @@
       notHelpful: '无帮助',
       typing: '正在输入…',
       initFailed: '无法启动对话会话。',
+      contactBtn: '联系信息',
+      contactAria: '联系信息',
+      contactDrawerAria: '您的联系信息',
+      contactName: '姓名',
+      contactEmail: '联系邮箱',
+      contactPhone: '电话号码',
+      contactCompany: '公司 / 机构',
+      contactCompanyAria: '公司',
       starters: [
         '推荐哪款越南 7 天 eSIM 套餐？',
         '如何用 *#06# 检查手机是否支持 eSIM',
@@ -260,6 +344,14 @@
       notHelpful: 'No útil',
       typing: 'Escribiendo…',
       initFailed: 'No se pudo iniciar la sesión de chat.',
+      contactBtn: 'Contacto',
+      contactAria: 'Información de contacto',
+      contactDrawerAria: 'Tu información de contacto',
+      contactName: 'Nombre completo',
+      contactEmail: 'Correo electrónico',
+      contactPhone: 'Teléfono',
+      contactCompany: 'Empresa / Organización',
+      contactCompanyAria: 'Empresa',
       starters: [
         '¿Qué plan eSIM para Vietnam de 7 días recomiendas?',
         'Comprobar compatibilidad eSIM con *#06#',
@@ -285,6 +377,14 @@
       notHelpful: 'Não útil',
       typing: 'A escrever…',
       initFailed: 'Não foi possível iniciar a sessão de chat.',
+      contactBtn: 'Contacto',
+      contactAria: 'Informações de contacto',
+      contactDrawerAria: 'As suas informações de contacto',
+      contactName: 'Nome completo',
+      contactEmail: 'E-mail de contacto',
+      contactPhone: 'Número de telefone',
+      contactCompany: 'Empresa / Organização',
+      contactCompanyAria: 'Empresa',
       starters: [
         'Qual o melhor plano eSIM para o Vietname de 7 dias?',
         'Verificar compatibilidade eSIM com *#06#',
@@ -310,6 +410,14 @@
       notHelpful: 'Nicht hilfreich',
       typing: 'Schreibt…',
       initFailed: 'Chat-Sitzung konnte nicht gestartet werden.',
+      contactBtn: 'Kontakt',
+      contactAria: 'Kontaktinformationen',
+      contactDrawerAria: 'Ihre Kontaktinformationen',
+      contactName: 'Vollständiger Name',
+      contactEmail: 'Kontakt-E-Mail',
+      contactPhone: 'Telefonnummer',
+      contactCompany: 'Unternehmen / Organisation',
+      contactCompanyAria: 'Unternehmen',
       starters: [
         'Welcher 7-Tage-eSIM-Tarif für Vietnam passt am besten?',
         'eSIM-Kompatibilität mit *#06# prüfen',
@@ -335,6 +443,14 @@
       notHelpful: 'Non utile',
       typing: 'Sta scrivendo…',
       initFailed: 'Impossibile avviare la sessione di chat.',
+      contactBtn: 'Contatti',
+      contactAria: 'Informazioni di contatto',
+      contactDrawerAria: 'Le tue informazioni di contatto',
+      contactName: 'Nome e cognome',
+      contactEmail: 'Email di contatto',
+      contactPhone: 'Numero di telefono',
+      contactCompany: 'Azienda / Organizzazione',
+      contactCompanyAria: 'Azienda',
       starters: [
         'Quale piano eSIM per il Vietnam da 7 giorni consigli?',
         'Verificare la compatibilità eSIM con *#06#',
@@ -360,6 +476,14 @@
       notHelpful: 'ไม่มีประโยชน์',
       typing: 'กำลังพิมพ์…',
       initFailed: 'ไม่สามารถเริ่มเซสชันแชตได้',
+      contactBtn: 'ติดต่อ',
+      contactAria: 'ข้อมูลติดต่อ',
+      contactDrawerAria: 'ข้อมูลติดต่อของคุณ',
+      contactName: 'ชื่อ-นามสกุล',
+      contactEmail: 'อีเมลติดต่อ',
+      contactPhone: 'เบอร์โทรศัพท์',
+      contactCompany: 'บริษัท / องค์กร',
+      contactCompanyAria: 'บริษัท',
       starters: [
         'แนะนำแพ็กเกจ eSIM เวียดนาม 7 วันหน่อยครับ',
         'ตรวจสอบเครื่องรองรับ eSIM ด้วย *#06#',
@@ -385,6 +509,14 @@
       notHelpful: 'अनुपयोगी',
       typing: 'टाइप हो रहा है…',
       initFailed: 'चैट सत्र शुरू नहीं हो सका।',
+      contactBtn: 'संपर्क',
+      contactAria: 'संपर्क जानकारी',
+      contactDrawerAria: 'आपकी संपर्क जानकारी',
+      contactName: 'पूरा नाम',
+      contactEmail: 'संपर्क ईमेल',
+      contactPhone: 'फ़ोन नंबर',
+      contactCompany: 'कंपनी / संस्था',
+      contactCompanyAria: 'कंपनी',
       starters: [
         'वियतनाम के लिए 7 दिनों का सबसे अच्छा eSIM प्लान कौन सा है?',
         '*#06# से eSIM संगतता कैसे जांचें?',
@@ -410,6 +542,14 @@
       notHelpful: 'ບໍ່ເປັນປະໂຫຍດ',
       typing: 'ກຳລັງພິມ…',
       initFailed: 'ບໍ່ສາມາດເລີ່ມເຊສຊັນແຊັດໄດ້.',
+      contactBtn: 'ຕິດຕໍ່',
+      contactAria: 'ຂໍ້ມູນຕິດຕໍ່',
+      contactDrawerAria: 'ຂໍ້ມູນຕິດຕໍ່ຂອງທ່ານ',
+      contactName: 'ຊື່ ແລະ ນາມສະກຸນ',
+      contactEmail: 'ອີເມວຕິດຕໍ່',
+      contactPhone: 'ເບີໂທລະສັບ',
+      contactCompany: 'ບໍລິສັດ / ອົງກອນ',
+      contactCompanyAria: 'ບໍລິສັດ',
       starters: [
         'ແນະນຳແພັກເກັດ eSIM ຫວຽດນາມ 7 ມື້ແດ່',
         'ກວດສອບອຸປະກອນຮອງຮັບ eSIM ດ້ວຍ *#06#',
@@ -435,6 +575,14 @@
       notHelpful: 'មិនមានប្រយោជន៍',
       typing: 'កំពុងវាយ…',
       initFailed: 'មិនអាចចាប់ផ្តើមការសន្ទនាបានទេ។',
+      contactBtn: 'ទំនាក់ទំនង',
+      contactAria: 'ព័ត៌មានទំនាក់ទំនង',
+      contactDrawerAria: 'ព័ត៌មានទំនាក់ទំនងរបស់អ្នក',
+      contactName: 'ឈ្មោះពេញ',
+      contactEmail: 'អ៊ីមែលទំនាក់ទំនង',
+      contactPhone: 'លេខទូរស័ព្ទ',
+      contactCompany: 'ក្រុមហ៊ុន / អង្គភាព',
+      contactCompanyAria: 'ក្រុមហ៊ុន',
       starters: [
         'តើគម្រោង eSIM វៀតណាម 7 ថ្ងៃណាល្អជាងគេ?',
         'ពិនិត្យមើលឧបករណ៍គាំទ្រ eSIM តាម *#06#',
@@ -460,6 +608,14 @@
       notHelpful: 'غير مفيد',
       typing: 'جارٍ الكتابة…',
       initFailed: 'تعذّر بدء جلسة الدردشة.',
+      contactBtn: 'تواصل',
+      contactAria: 'معلومات التواصل',
+      contactDrawerAria: 'معلومات التواصل الخاصة بك',
+      contactName: 'الاسم الكامل',
+      contactEmail: 'البريد الإلكتروني',
+      contactPhone: 'رقم الهاتف',
+      contactCompany: 'الشركة / المؤسسة',
+      contactCompanyAria: 'الشركة',
       starters: [
         'ما أفضل باقة eSIM لفيتنام لمدة 7 أيام؟',
         'التحقق من توافق الجهاز مع eSIM عبر *#06#',
@@ -489,7 +645,7 @@
   style.textContent = `
     :host { direction: ltr; --blueai-primary: ${primaryColor}; color: #0f172a; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Devanagari", "Nirmala UI", "Noto Sans Lao", "Leelawadee UI", "Noto Sans Khmer", "Khmer OS System", "Noto Sans Arabic", "Geeza Pro", Tahoma, sans-serif; }
     * { box-sizing: border-box; }
-    button, textarea { font: inherit; }
+    button, input, textarea { font: inherit; }
     .launcher { position: fixed; right: 22px; left: auto; bottom: 22px; z-index: 2147483000; width: 58px; height: 58px; border: 0; border-radius: 20px; color: white; background: var(--blueai-primary); box-shadow: 0 18px 45px rgba(15, 23, 42, .28); cursor: pointer; display: grid; place-items: center; transition: transform .2s ease; }
     .launcher.pos-left { left: 22px; right: auto; }
     .launcher:hover { transform: translateY(-2px); }
@@ -498,18 +654,21 @@
     .panel.pos-left { left: 22px; right: auto; }
     .panel.open { display: flex; animation: blueai-in .18s ease-out; }
     @keyframes blueai-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
-    .header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; color: white; background: linear-gradient(135deg, var(--blueai-primary), #0891b2); }
+    .header { order: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; color: white; background: linear-gradient(135deg, var(--blueai-primary), #0891b2); }
     .identity { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
     .avatar { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 14px; background: rgba(255,255,255,.18); display: grid; place-items: center; font-weight: 900; }
     .identity-text { min-width: 0; }
     .name { margin: 0; font-size: 14px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .status { margin: 2px 0 0; font-size: 11px; opacity: .86; }
-    .header-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-    .new-chat { border: 1px solid rgba(255,255,255,.28); border-radius: 10px; background: rgba(255,255,255,.14); color: white; padding: 5px 9px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .header-actions { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; }
+    .contact-toggle { border: 1px solid rgba(255,255,255,.28); border-radius: 10px; background: rgba(255,255,255,.14); color: white; height: 28px; padding: 0 8px; cursor: pointer; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+    .contact-toggle:hover { background: rgba(255,255,255,.24); }
+    .contact-toggle svg { width: 13px; height: 13px; }
+    .new-chat { border: 1px solid rgba(255,255,255,.28); border-radius: 10px; background: rgba(255,255,255,.14); color: white; height: 28px; padding: 0 8px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
     .new-chat:hover { background: rgba(255,255,255,.24); }
     .close { border: 0; border-radius: 10px; background: transparent; color: white; width: 32px; height: 32px; cursor: pointer; font-size: 22px; line-height: 1; display: grid; place-items: center; }
     .close:hover { background: rgba(255,255,255,.14); }
-    .messages { flex: 1; overflow: auto; padding: 18px 14px; background: #f8fafc; }
+    .messages { order: 2; flex: 1; overflow: auto; padding: 18px 14px; background: #f8fafc; }
     .row { display: flex; margin: 0 0 12px; }
     .row.user { justify-content: flex-end; }
     .row.assistant, .row.typing-row { flex-direction: column; align-items: flex-start; }
@@ -537,13 +696,17 @@
     .starters { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
     .starter-chip { border: 1px solid #cbd5e1; border-radius: 14px; background: white; color: #1e293b; padding: 6px 11px; font-size: 12px; line-height: 1.4; cursor: pointer; text-align: start; unicode-bidi: plaintext; transition: border-color .15s, background .15s; }
     .starter-chip:hover { border-color: var(--blueai-primary); background: #eff6ff; }
-    .composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; background: white; }
+    .contact-drawer { order: 4; display: none; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 12px; border-top: 1px solid #e2e8f0; background: #f1f5f9; }
+    .contact-drawer.open { display: grid; }
+    .contact-field { width: 100%; min-width: 0; border: 1px solid #cbd5e1; border-radius: 10px; padding: 7px 9px; font-size: 12px; color: #0f172a; background: white; outline: none; unicode-bidi: plaintext; text-align: start; }
+    .contact-field:focus { border-color: var(--blueai-primary); }
+    .composer { order: 5; display: flex; align-items: flex-end; gap: 8px; padding: 12px; border-top: 1px solid #e2e8f0; background: white; }
     .input { flex: 1; min-width: 0; border: 1px solid #cbd5e1; border-radius: 14px; padding: 9px 12px; color: #0f172a; background: white; outline: none; resize: none; overflow-y: hidden; scrollbar-width: thin; min-height: 41px; max-height: 112px; line-height: 1.45; unicode-bidi: plaintext; text-align: start; }
     .input:focus { border-color: var(--blueai-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blueai-primary) 16%, transparent); }
     .send { width: 41px; height: 41px; flex: 0 0 auto; border: 0; border-radius: 13px; color: white; background: var(--blueai-primary); cursor: pointer; display: grid; place-items: center; }
     .send:disabled { opacity: .45; cursor: wait; }
     .send svg { width: 18px; height: 18px; }
-    .notice { padding: 8px 12px; background: #fff7ed; color: #9a3412; border-top: 1px solid #fed7aa; font-size: 11px; display: none; unicode-bidi: plaintext; text-align: start; }
+    .notice { order: 3; padding: 8px 12px; background: #fff7ed; color: #9a3412; border-top: 1px solid #fed7aa; font-size: 11px; display: none; unicode-bidi: plaintext; text-align: start; }
     .notice.visible { display: block; }
     @media (max-width: 520px) {
       .panel { right: 12px; left: 12px; width: auto; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); height: calc(100vh - 96px - env(safe-area-inset-bottom, 0px)); height: calc(100dvh - 96px - env(safe-area-inset-bottom, 0px)); }
@@ -597,6 +760,13 @@
   identity.append(avatar, identityText);
   const headerActions = document.createElement('div');
   headerActions.className = 'header-actions';
+  const contactToggle = document.createElement('button');
+  contactToggle.type = 'button';
+  contactToggle.className = 'contact-toggle';
+  contactToggle.setAttribute('aria-expanded', 'false');
+  contactToggle.appendChild(icon('M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'));
+  const contactToggleLabel = document.createElement('span');
+  contactToggle.appendChild(contactToggleLabel);
   const newChatBtn = document.createElement('button');
   newChatBtn.type = 'button';
   newChatBtn.className = 'new-chat';
@@ -604,7 +774,7 @@
   close.type = 'button';
   close.className = 'close';
   close.textContent = '×';
-  headerActions.append(newChatBtn, close);
+  headerActions.append(contactToggle, newChatBtn, close);
   header.append(identity, headerActions);
   panel.appendChild(header);
 
@@ -634,6 +804,85 @@
   send.appendChild(icon('m22 2-7 20-4-9-9-4Z M22 2 11 13'));
   form.append(input, send);
   panel.appendChild(form);
+
+  const contactDrawer = document.createElement('div');
+  contactDrawer.className = 'contact-drawer';
+  let contactFields = null;
+  const createContactField = (fieldKey, placeholder, label, initialValue, type = 'text', maxLen = 160) => {
+    const field = document.createElement('input');
+    field.type = type;
+    field.className = 'contact-field';
+    field.dataset.contactField = fieldKey;
+    field.setAttribute('dir', 'auto');
+    field.maxLength = maxLen;
+    field.placeholder = placeholder;
+    field.setAttribute('aria-label', label);
+    field.value = initialValue;
+    return field;
+  };
+  const syncContactFieldLabels = () => {
+    if (!contactFields) return;
+    contactFields.fullName.placeholder = t('contactName');
+    contactFields.fullName.setAttribute('aria-label', t('contactName'));
+    contactFields.email.placeholder = t('contactEmail');
+    contactFields.email.setAttribute('aria-label', t('contactEmail'));
+    contactFields.phone.placeholder = t('contactPhone');
+    contactFields.phone.setAttribute('aria-label', t('contactPhone'));
+    contactFields.company.placeholder = t('contactCompany');
+    contactFields.company.setAttribute('aria-label', t('contactCompanyAria'));
+  };
+  const ensureContactFields = () => {
+    if (contactFields) return contactFields;
+    contactFields = {
+      fullName: createContactField('fullName', t('contactName'), t('contactName'), initialCustomerAttrs.fullName, 'text', 120),
+      email: createContactField('email', t('contactEmail'), t('contactEmail'), initialCustomerAttrs.email, 'email', 160),
+      phone: createContactField('phone', t('contactPhone'), t('contactPhone'), initialCustomerAttrs.phone, 'tel', 40),
+      company: createContactField('company', t('contactCompany'), t('contactCompanyAria'), initialCustomerAttrs.company, 'text', 160),
+    };
+    contactDrawer.append(contactFields.fullName, contactFields.email, contactFields.phone, contactFields.company);
+    return contactFields;
+  };
+  if (script.dataset.collectContact === 'true') {
+    ensureContactFields();
+    contactDrawer.classList.add('open');
+    contactToggle.setAttribute('aria-expanded', 'true');
+  }
+  contactToggle.addEventListener('click', () => {
+    ensureContactFields();
+    const isOpen = contactDrawer.classList.toggle('open');
+    contactToggle.setAttribute('aria-expanded', String(isOpen));
+  });
+  panel.appendChild(contactDrawer);
+
+  const buildCustomerContext = () => {
+    const externalId = initialCustomerAttrs.externalId;
+    const fullName = sanitizeText(contactFields ? contactFields.fullName.value : '', 120) || initialCustomerAttrs.fullName;
+    const email = sanitizeText(contactFields ? contactFields.email.value : '', 160) || initialCustomerAttrs.email;
+    const phone = sanitizeText(contactFields ? contactFields.phone.value : '', 40) || initialCustomerAttrs.phone;
+    const company = sanitizeText(contactFields ? contactFields.company.value : '', 160) || initialCustomerAttrs.company;
+    const country = initialCustomerAttrs.country;
+
+    const context = {};
+    if (externalId) context.externalId = externalId;
+    if (fullName) {
+      context.fullName = fullName;
+      context.name = fullName;
+    }
+    if (email) context.email = email;
+    if (phone) context.phone = phone;
+    if (company) context.company = company;
+    if (country) context.country = country;
+    return Object.keys(context).length > 0 ? context : undefined;
+  };
+
+  const buildWidgetMetadata = () => {
+    const metadata = {};
+    const sourceUrl = resolveSourceUrl();
+    if (sourceUrl) metadata.sourceUrl = sourceUrl;
+    const customerContext = buildCustomerContext();
+    if (customerContext) metadata.customerContext = customerContext;
+    return metadata;
+  };
 
   const COMPOSITION_END_GUARD_MS = 50;
   let initialized = false;
@@ -738,6 +987,10 @@
     input.placeholder = t('placeholder');
     input.setAttribute('aria-label', t('inputLabel'));
     send.setAttribute('aria-label', t('send'));
+    contactToggleLabel.textContent = t('contactBtn');
+    contactToggle.setAttribute('aria-label', t('contactAria'));
+    contactDrawer.setAttribute('aria-label', t('contactDrawerAria'));
+    syncContactFieldLabels();
     newChatBtn.textContent = t('newChat');
     newChatBtn.setAttribute('aria-label', t('newChat'));
     close.setAttribute('aria-label', t('close'));
@@ -1270,9 +1523,14 @@
   const openSession = async (announceWelcome = true) => {
     setStatus('connecting');
     notice.classList.remove('visible');
+    const sessionMetadata = buildWidgetMetadata();
     const response = await fetch(
       `${apiBase}/api/v1/widget/${encodeURIComponent(botKey)}/sessions?lang=${encodeURIComponent(activeLang)}`,
-      { method: 'POST' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sessionMetadata),
+      },
     );
     const sessionLanguage = response.headers.get('Content-Language');
     if (response.status === 429) {
@@ -1374,10 +1632,11 @@
   // return its idempotent result instead of spending another LLM call.
   const sendRuntimeMessage = async (requestId, message) => {
     const url = `${apiBase}/api/v1/runtime/sessions/${encodeURIComponent(sessionId)}/messages`;
+    const metadata = buildWidgetMetadata();
     const options = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Widget-Token': accessToken },
-      body: JSON.stringify({ requestId, message }),
+      body: JSON.stringify({ requestId, message, ...metadata }),
     };
     try {
       return await fetch(url, options);
