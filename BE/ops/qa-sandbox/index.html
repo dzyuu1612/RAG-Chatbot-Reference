@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BlueAI Partner Sandbox & Bàn Kiểm Thử QA (Cross-Origin Workbench)</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --border: #dbe4f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --primary: #1e4fd8;
+      --primary-hover: #183fb0;
+      --teal: #0891b2;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --ok-text: #047857;
+      --err-bg: #fff1f2;
+      --err-border: #fecdd3;
+      --err-text: #be123c;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .topbar {
+      background: linear-gradient(135deg, #0b132b, #1e4fd8);
+      color: #ffffff;
+      padding: 20px 24px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .topbar-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .topbar h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .topbar p {
+      margin: 4px 0 0;
+      font-size: 13px;
+      opacity: 0.9;
+    }
+    .badge-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      text-decoration: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .container {
+      max-width: 1280px;
+      margin: 22px auto 80px;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(540px, 1fr));
+      gap: 20px;
+    }
+    @media (max-width: 640px) {
+      .container { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.05);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .panel.full {
+      grid-column: 1 / -1;
+    }
+    .panel-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid #eef2f7;
+      padding-bottom: 12px;
+    }
+    .panel-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+    }
+    .panel-sub {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .step-tag {
+      flex-shrink: 0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      background: #eff6ff;
+      color: var(--primary);
+      border: 1px solid #bfdbfe;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    @media (max-width: 640px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 4px;
+    }
+    input, textarea, select {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 11px;
+      font: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: #ffffff;
+    }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(30, 79, 216, 0.14);
+    }
+    textarea.code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      min-height: 115px;
+      background: #0f172a;
+      color: #e2e8f0;
+      border-color: #1e293b;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .btn-primary { background: var(--primary); color: #ffffff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-teal { background: var(--teal); color: #ffffff; }
+    .btn-secondary { background: #e2e8f0; color: #0f172a; }
+    .btn-danger { background: #ffe4e6; color: #be123c; border: 1px solid #fecdd3; }
+    .alert {
+      padding: 10px 12px;
+      border-radius: 11px;
+      font-size: 12.5px;
+      display: none;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .alert.show { display: block; }
+    .alert.ok { background: var(--ok-bg); border: 1px solid var(--ok-border); color: var(--ok-text); }
+    .alert.err { background: var(--err-bg); border: 1px solid var(--err-border); color: var(--err-text); }
+    .alert.warn { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); }
+    .mount-stage {
+      min-height: 90px;
+      border: 1px dashed #94a3b8;
+      border-radius: 14px;
+      padding: 14px;
+      background: #f8fafc;
+    }
+    .kv-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+    }
+    .kv-card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .kv-card span {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .kv-card code {
+      display: block;
+      margin-top: 3px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0f172a;
+      word-break: break-all;
+    }
+    pre.snippet {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0f172a;
+      color: #cbd5e1;
+      font-size: 11.5px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .checkbox-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .checkbox-inline input { width: auto; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <h1>BlueAI Partner Website &amp; Bàn Kiểm Thử QA (Origin Độc Lập)</h1>
+        <p>Giả lập website đối tác bên ngoài kết nối sang cổng BlueAI Edge Nginx + Backend CRM đối tác + Máy chủ Mock HubCore.</p>
+      </div>
+      <div class="badge-group">
+        <a class="badge" id="portal-link" href="__QA_PUBLIC_PORTAL_URL__" target="_blank" rel="noopener">Mở BlueAI Portal (__QA_PUBLIC_PORTAL_URL__)</a>
+        <span class="badge">Origin Đối tác: <strong id="current-origin">__QA_SANDBOX_PUBLIC_URL__</strong></span>
+        <span class="badge">Mock HubCore: <strong>__QA_INTERNAL_HUBCORE_URL__</strong></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Reference Strip: Mock HubCore Governance -->
+    <section class="panel full">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Thông số Kết nối Máy chủ Mock HubCore (Dùng trong BlueAI Studio &rarr; HubCore)</h2>
+          <p class="panel-sub">Máy chủ <code>qa-sandbox</code> đóng vai trò HubCore nội bộ trả về danh mục gói cước eSIM, chính sách hoàn tiền &amp; hạng VIP kèm các trường nhạy cảm để QA kiểm thử cơ chế lọc dữ liệu (Data Governance).</p>
+        </div>
+        <span class="step-tag">HubCore Mock</span>
+      </div>
+      <div class="kv-strip">
+        <div class="kv-card">
+          <span>HubCore Base URL (Nội bộ Docker)</span>
+          <code>__QA_INTERNAL_HUBCORE_URL__</code>
+        </div>
+        <div class="kv-card">
+          <span>Endpoint Path Hỗ trợ</span>
+          <code>/api/v1/context &nbsp;|&nbsp; /esim/packages</code>
+        </div>
+        <div class="kv-card">
+          <span>Header &amp; API Key Mặc định</span>
+          <code>X-Api-Key: hc_qa_secret_key_2026</code>
+        </div>
+        <div class="kv-card">
+          <span>Trường Nhạy cảm Cần Test Chặn (blockedFields)</span>
+          <code>costPrice, internalMargin, supplierSecret, apiKey</code>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 1: Live Widget.js -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">1. Nhúng Trực tiếp Widget Chat (<code>widget.js</code>)</h2>
+          <p class="panel-sub">Kiểm thử nhúng chéo miền từ <code>__QA_SANDBOX_PUBLIC_URL__</code> sang <code>__QA_PUBLIC_PORTAL_URL__</code> kèm ngữ cảnh khách hàng &amp; kiểm tra chống CSS Injection.</p>
+        </div>
+        <span class="step-tag">Cross-Origin Widget</span>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label for="w-bot-key">Bot Public Key (<code>data-bot-key</code>) *</label>
+          <input id="w-bot-key" type="text" placeholder="Ví dụ: bot_pub_xxxxxxxxxxxx" />
+        </div>
+        <div>
+          <label for="w-api-base">BlueAI Portal URL (<code>data-api-base</code>)</label>
+          <input id="w-api-base" type="text" value="__QA_PUBLIC_PORTAL_URL__" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label for="w-title">Tiêu đề Hộp thoại (<code>data-title</code>)</label>
+          <input id="w-title" type="text" value="Trợ lý Tư vấn BlueSim QA" />
+        </div>
+        <div>
+          <label for="w-color">Màu chủ đạo (<code>data-primary-color</code>)</label>
+          <input id="w-color" type="text" value="#1e4fd8" />
+        </div>
+      </div>
+      <div class="grid-3">
+        <div>
+          <label for="w-cust-id">Customer External ID</label>
+          <input id="w-cust-id" type="text" placeholder="cust_vip_001" />
+        </div>
+        <div>
+          <label for="w-cust-name">Họ tên Khách hàng</label>
+          <input id="w-cust-name" type="text" placeholder="Trần Minh Quân" />
+        </div>
+        <div>
+          <label for="w-cust-email">Email Khách hàng</label>
+          <input id="w-cust-email" type="text" placeholder="quan.tran@partner.vn" />
+        </div>
+      </div>
+      <div class="grid-3">
+        <div>
+          <label for="w-cust-phone">Số điện thoại</label>
+          <input id="w-cust-phone" type="text" placeholder="+84909112233" />
+        </div>
+        <div>
+          <label for="w-cust-company">Công ty</label>
+          <input id="w-cust-company" type="text" placeholder="Công ty Du lịch Á Châu" />
+        </div>
+        <div>
+          <label for="w-cust-country">Quốc gia</label>
+          <input id="w-cust-country" type="text" placeholder="VN" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="btn-mount-widget">Nhúng &amp; Mở Widget Chat</button>
+        <button type="button" class="btn-secondary" id="btn-test-bad-color">Thử Màu CSS Injection</button>
+        <button type="button" class="btn-danger" id="btn-unmount-widget">Gỡ Widget</button>
+      </div>
+      <div id="widget-alert" class="alert"></div>
+      <pre class="snippet" id="widget-snippet">// Nhập Bot Public Key và bấm "Nhúng & Mở Widget Chat" để xem mã nhúng thực tế.</pre>
+    </section>
+
+    <!-- Panel 2: Customer Embed Capture Mode -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">2. Nhúng Form Thu Thập Lead (<code>data-mode="capture"</code>)</h2>
+          <p class="panel-sub">Sử dụng khóa công khai <code>embedPublicKey</code> (không chứa khóa bí mật <code>bai_cust_*</code>). Hãy thêm <code>__QA_SANDBOX_PUBLIC_URL__</code> vào <code>allowedOrigins</code> khi tạo khóa.</p>
+        </div>
+        <span class="step-tag">Lead Capture</span>
+      </div>
+      <div class="grid-2">
+        <div>
+          <label for="c-embed-key">Embed Public Key (<code>data-embed-key</code>) *</label>
+          <input id="c-embed-key" type="text" placeholder="Ví dụ: emb_pub_xxxxxxxxxxxx" />
+        </div>
+        <div>
+          <label for="c-title">Tiêu đề Form (<code>data-title</code>)</label>
+          <input id="c-title" type="text" value="Đăng ký Nhận Báo giá eSIM Doanh nghiệp" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="btn-mount-capture">Nhúng Form Capture Tại Chỗ</button>
+        <button type="button" class="btn-secondary" id="btn-clear-capture">Xóa Khung Capture</button>
+      </div>
+      <div id="capture-alert" class="alert"></div>
+      <div class="mount-stage" id="capture-mount-slot">
+        <em style="font-size:12.5px;color:#64748b;">Khung hiển thị trực tiếp <code>customer-embed.js (mode="capture")</code> sẽ xuất hiện tại đây.</em>
+      </div>
+    </section>
+
+    <!-- Panel 4 (placed before or alongside Profile so tester can push CRM customer first!) -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">3. Giả lập CRM / Webhook Đẩy Khách hàng (Single &amp; Batch)</h2>
+          <p class="panel-sub">Backend <code>qa-sandbox</code> giữ khóa <code>X-Customer-Api-Key</code> ở phía máy chủ và gọi thẳng <code>POST /api/v1/external/customers</code> &amp; <code>/batch</code>.</p>
+        </div>
+        <span class="step-tag">CRM Webhook</span>
+      </div>
+      <div>
+        <label for="partner-api-key">Khóa Bí mật Server-to-Server (<code>X-Customer-Api-Key: bai_cust_...</code>) *</label>
+        <input id="partner-api-key" type="password" autocomplete="off" placeholder="Dán bai_cust_... vừa tạo từ màn hình Khách hàng BlueAI" />
+        <div style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="remember-key-ram" checked />
+            Lưu tạm khóa trong RAM container <code>qa-sandbox</code> (không ghi đĩa, không chèn vào HTML)
+          </label>
+          <button type="button" class="btn-secondary" id="btn-toggle-key" style="padding:5px 10px;font-size:11.5px;">Hiện/Ẩn khóa</button>
+        </div>
+      </div>
+      <div>
+        <label for="crm-single-json">Payload Khách hàng Đơn lẻ (Single Ingest JSON)</label>
+        <textarea id="crm-single-json" class="code"></textarea>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="btn-crm-single">Đẩy 1 Khách hàng VIP (Single Webhook)</button>
+        <button type="button" class="btn-teal" id="btn-crm-batch">Đẩy Lô 3 Khách hàng B2B (Batch Webhook)</button>
+      </div>
+      <div id="crm-alert" class="alert"></div>
+    </section>
+
+    <!-- Panel 3: Secure Profile Mode with vtok1.* -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">4. Thẻ Hồ sơ Bảo mật 360° (<code>data-mode="profile"</code> + <code>vtok1.*</code>)</h2>
+          <p class="panel-sub">Kiểm chứng cơ chế P0: Backend đối tác gọi API ký <code>viewerToken</code> ngắn hạn (5 phút, khóa theo đúng <code>externalId</code>) thay vì lộ <code>bai_cust_*</code> ra trình duyệt.</p>
+        </div>
+        <span class="step-tag">HMAC Viewer Token</span>
+      </div>
+      <div class="grid-3">
+        <div>
+          <label for="p-external-id">Mã Khách hàng (<code>externalId</code>) *</label>
+          <input id="p-external-id" type="text" value="cust_vip_001" />
+        </div>
+        <div>
+          <label for="p-embed-key">Embed Public Key (Tự điền khi Mint)</label>
+          <input id="p-embed-key" type="text" placeholder="emb_pub_..." />
+        </div>
+        <div>
+          <label for="p-ttl">Thời hạn Token (giây, 60..900)</label>
+          <input id="p-ttl" type="number" min="60" max="900" value="300" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn-primary" id="btn-mint-and-mount">Server Mint Viewer Token &amp; Nhúng Hồ Sơ</button>
+        <button type="button" class="btn-danger" id="btn-test-raw-key-reject">Kiểm thử Âm tính: Gửi Raw bai_cust_* (Phải bị chặn)</button>
+      </div>
+      <div id="profile-alert" class="alert"></div>
+      <pre class="snippet" id="profile-snippet">// Bấm "Server Mint Viewer Token & Nhúng Hồ Sơ" để cấp token vtok1.* từ backend đối tác.</pre>
+      <div class="mount-stage" id="profile-mount-slot">
+        <em style="font-size:12.5px;color:#64748b;">Thẻ Hồ sơ Khách hàng 360° sử dụng <code>data-viewer-token="vtok1...."</code> sẽ hiển thị tại đây.</em>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const DEFAULT_PORTAL = '__QA_PUBLIC_PORTAL_URL__';
+      document.getElementById('current-origin').textContent = window.location.origin;
+
+      const defaultSingleCustomer = {
+        externalId: 'cust_vip_001',
+        fullName: 'Nguyễn Minh Châu',
+        email: 'chau.nguyen@viettravel-corp.vn',
+        phone: '+84901234567',
+        company: 'VietTravel Enterprise Corp',
+        country: 'VN',
+        leadStatus: 'QUALIFIED',
+        interestsSummary: 'Cần 45 gói eSIM Nhật Bản 5G 15 ngày cho đoàn công tác tháng tới.',
+        tags: ['vip-b2b', 'esim-japan', 'qa-verified'],
+        customAttributes: {
+          vipTier: 'PLATINUM',
+          monthlyBudgetVnd: 25000000,
+          accountOwner: 'QA Sandbox CRM'
+        }
+      };
+
+      const defaultBatchCustomers = [
+        defaultSingleCustomer,
+        {
+          externalId: 'cust_b2b_002',
+          fullName: 'Lê Hoàng Nam',
+          email: 'nam.le@fintech-global.vn',
+          phone: '+84912345678',
+          company: 'FinTech Global VN',
+          country: 'VN',
+          leadStatus: 'NEW',
+          interestsSummary: 'Tìm hiểu gói eSIM Châu Âu 33 nước cho ban giám đốc.',
+          tags: ['esim-eu', 'b2b-lead'],
+          customAttributes: { vipTier: 'GOLD', teamSize: 12 }
+        },
+        {
+          externalId: 'cust_b2b_003',
+          fullName: 'Phạm Thu Hà',
+          email: 'ha.pham@logistics-pacific.vn',
+          phone: '+84987654321',
+          company: 'Pacific Logistics',
+          country: 'SG',
+          leadStatus: 'CONTACTED',
+          interestsSummary: 'Tích hợp API cấp mã eSIM tự động cho nhân sự vận hành quốc tế.',
+          tags: ['api-partner', 'apac'],
+          customAttributes: { vipTier: 'SILVER', region: 'APAC' }
+        }
+      ];
+
+      const singleTextarea = document.getElementById('crm-single-json');
+      singleTextarea.value = JSON.stringify(defaultSingleCustomer, null, 2);
+
+      const showAlert = (id, kind, text) => {
+        const el = document.getElementById(id);
+        el.className = `alert show ${kind}`;
+        el.textContent = text;
+      };
+
+      const getApiBase = () => {
+        const raw = document.getElementById('w-api-base').value.trim() || DEFAULT_PORTAL;
+        return raw.replace(/\/+$/, '');
+      };
+
+      // Toggle password visibility
+      document.getElementById('btn-toggle-key').addEventListener('click', () => {
+        const input = document.getElementById('partner-api-key');
+        input.type = input.type === 'password' ? 'text' : 'password';
+      });
+
+      // 1. Live Widget Mounting
+      const unmountWidget = () => {
+        document.querySelectorAll('[data-blueai-widget]').forEach((node) => node.remove());
+        document.querySelectorAll('script[data-qa-widget-loader="true"]').forEach((node) => node.remove());
+      };
+
+      document.getElementById('btn-unmount-widget').addEventListener('click', () => {
+        unmountWidget();
+        showAlert('widget-alert', 'warn', 'Đã gỡ bỏ Widget khỏi trang đối tác.');
+      });
+
+      document.getElementById('btn-test-bad-color').addEventListener('click', () => {
+        document.getElementById('w-color').value = 'red; background:url(javascript:alert(1))';
+        showAlert('widget-alert', 'warn', 'Đã điền chuỗi màu độc hại vào ô màu chủ đạo. Hãy bấm "Nhúng & Mở Widget Chat" để xác nhận widget.js tự động khôi phục về màu an toàn #1e4fd8!');
+      });
+
+      document.getElementById('btn-mount-widget').addEventListener('click', () => {
+        const botKey = document.getElementById('w-bot-key').value.trim();
+        if (!botKey) {
+          showAlert('widget-alert', 'err', 'Vui lòng nhập Bot Public Key (lấy từ BlueAI Studio sau khi Publish Bot).');
+          return;
+        }
+        unmountWidget();
+        const apiBase = getApiBase();
+        const title = document.getElementById('w-title').value.trim();
+        const color = document.getElementById('w-color').value.trim();
+        const extId = document.getElementById('w-cust-id').value.trim();
+        const custName = document.getElementById('w-cust-name').value.trim();
+        const custEmail = document.getElementById('w-cust-email').value.trim();
+        const custPhone = document.getElementById('w-cust-phone').value.trim();
+        const custCompany = document.getElementById('w-cust-company').value.trim();
+        const custCountry = document.getElementById('w-cust-country').value.trim();
+
+        const s = document.createElement('script');
+        s.src = `${apiBase}/widget.js`;
+        s.dataset.qaWidgetLoader = 'true';
+        s.dataset.botKey = botKey;
+        s.dataset.apiBase = apiBase;
+        if (title) s.dataset.title = title;
+        if (color) s.dataset.primaryColor = color;
+        if (extId) s.dataset.customerExternalId = extId;
+        if (custName) s.dataset.customerName = custName;
+        if (custEmail) s.dataset.customerEmail = custEmail;
+        if (custPhone) s.dataset.customerPhone = custPhone;
+        if (custCompany) s.dataset.customerCompany = custCompany;
+        if (custCountry) s.dataset.customerCountry = custCountry;
+
+        s.onload = () => {
+          showAlert('widget-alert', 'ok', `Đã tải widget.js thành công từ ${apiBase}/widget.js! Nút chat nổi đã xuất hiện ở góc phải dưới màn hình.`);
+          const host = document.querySelector('[data-blueai-widget]');
+          const launcher = host && host.shadowRoot && host.shadowRoot.querySelector('.launcher');
+          if (launcher) launcher.click();
+        };
+        s.onerror = () => {
+          showAlert('widget-alert', 'err', `Không thể tải ${apiBase}/widget.js. Hãy kiểm tra cổng QA Portal (8088) đang chạy.`);
+        };
+
+        const attrsPreview = [
+          `src="${apiBase}/widget.js"`,
+          `data-bot-key="${botKey}"`,
+          `data-api-base="${apiBase}"`,
+          title ? `data-title="${title}"` : '',
+          color ? `data-primary-color="${color}"` : '',
+          extId ? `data-customer-external-id="${extId}"` : '',
+          custName ? `data-customer-name="${custName}"` : '',
+          custEmail ? `data-customer-email="${custEmail}"` : ''
+        ].filter(Boolean).join('\n  ');
+        document.getElementById('widget-snippet').textContent = `<script\n  ${attrsPreview}\n><\/script>`;
+
+        document.body.appendChild(s);
+      });
+
+      // 2. Capture Embed Mode
+      const clearCaptureSlot = () => {
+        const slot = document.getElementById('capture-mount-slot');
+        slot.textContent = '';
+        document.querySelectorAll('script[data-qa-capture-loader="true"]').forEach((n) => n.remove());
+      };
+
+      document.getElementById('btn-clear-capture').addEventListener('click', () => {
+        clearCaptureSlot();
+        document.getElementById('capture-mount-slot').textContent = 'Đã xóa khung Capture.';
+      });
+
+      document.getElementById('btn-mount-capture').addEventListener('click', () => {
+        const embedKey = document.getElementById('c-embed-key').value.trim();
+        if (!embedKey) {
+          showAlert('capture-alert', 'err', 'Vui lòng nhập Embed Public Key (emb_pub_...) từ màn hình Khách hàng -> Tích hợp & API.');
+          return;
+        }
+        clearCaptureSlot();
+        const apiBase = getApiBase();
+        const title = document.getElementById('c-title').value.trim();
+        const s = document.createElement('script');
+        s.src = `${apiBase}/customer-embed.js`;
+        s.dataset.qaCaptureLoader = 'true';
+        s.dataset.embedKey = embedKey;
+        s.dataset.apiBase = apiBase;
+        s.dataset.mode = 'capture';
+        s.dataset.target = '#capture-mount-slot';
+        if (title) s.dataset.title = title;
+
+        s.onload = () => {
+          document.getElementById('p-embed-key').value = document.getElementById('p-embed-key').value || embedKey;
+          showAlert('capture-alert', 'ok', 'Đã nhúng Form Thu Thập Lead (capture) thành công! Hãy điền thông tin và bấm "Gửi thông tin".');
+        };
+        s.onerror = () => {
+          showAlert('capture-alert', 'err', `Không thể tải ${apiBase}/customer-embed.js.`);
+        };
+        document.body.appendChild(s);
+      });
+
+      // 3. CRM Webhook Push (Single & Batch)
+      const postJson = async (url, payload) => {
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        return { status: resp.status, ok: resp.ok, data };
+      };
+
+      document.getElementById('btn-crm-single').addEventListener('click', async () => {
+        const customerApiKey = document.getElementById('partner-api-key').value.trim();
+        const rememberInSandboxMemory = document.getElementById('remember-key-ram').checked;
+        let customer;
+        try {
+          customer = JSON.parse(singleTextarea.value);
+        } catch (err) {
+          showAlert('crm-alert', 'err', `JSON không hợp lệ: ${err.message}`);
+          return;
+        }
+        showAlert('crm-alert', 'warn', 'Đang đẩy dữ liệu khách hàng qua Partner Backend -> BlueAI API...');
+        const res = await postJson('/api/partner/crm/push-single', {
+          customerApiKey,
+          rememberInSandboxMemory,
+          customer
+        });
+        if (res.ok && res.data && res.data.ok) {
+          const saved = res.data.data || {};
+          if (saved.externalId) {
+            document.getElementById('p-external-id').value = saved.externalId;
+          }
+          showAlert(
+            'crm-alert',
+            'ok',
+            `[HTTP ${res.status}] Đẩy khách hàng thành công!\nexternalId: ${saved.externalId || customer.externalId}\nHọ tên: ${saved.fullName || ''}\nNguồn: ${saved.sourceChannel || 'EXTERNAL_API'}`
+          );
+        } else {
+          showAlert('crm-alert', 'err', `[HTTP ${res.status}] Lỗi đẩy khách hàng:\n${JSON.stringify(res.data, null, 2)}`);
+        }
+      });
+
+      document.getElementById('btn-crm-batch').addEventListener('click', async () => {
+        const customerApiKey = document.getElementById('partner-api-key').value.trim();
+        const rememberInSandboxMemory = document.getElementById('remember-key-ram').checked;
+        showAlert('crm-alert', 'warn', 'Đang đẩy lô 3 khách hàng doanh nghiệp (/api/v1/external/customers/batch)...');
+        const res = await postJson('/api/partner/crm/push-batch', {
+          customerApiKey,
+          rememberInSandboxMemory,
+          items: defaultBatchCustomers
+        });
+        if (res.ok && res.data && res.data.ok) {
+          showAlert(
+            'crm-alert',
+            'ok',
+            `[HTTP ${res.status}] Đồng bộ Batch Webhook thành công!\nKết quả: ${JSON.stringify(res.data.data, null, 2)}`
+          );
+        } else {
+          showAlert('crm-alert', 'err', `[HTTP ${res.status}] Lỗi đẩy Batch:\n${JSON.stringify(res.data, null, 2)}`);
+        }
+      });
+
+      // 4. Secure Profile Mode (vtok1.*) & Negative Test
+      document.getElementById('btn-mint-and-mount').addEventListener('click', async () => {
+        const customerApiKey = document.getElementById('partner-api-key').value.trim();
+        const rememberInSandboxMemory = document.getElementById('remember-key-ram').checked;
+        const externalId = document.getElementById('p-external-id').value.trim();
+        const ttlSeconds = Number(document.getElementById('p-ttl').value) || 300;
+        const apiBase = getApiBase();
+
+        if (!externalId) {
+          showAlert('profile-alert', 'err', 'Vui lòng nhập externalId (ví dụ: cust_vip_001).');
+          return;
+        }
+
+        showAlert('profile-alert', 'warn', 'Server qa-sandbox đang gọi POST /api/v1/external/customers/{externalId}/viewer-token để cấp token ngắn hạn...');
+        const res = await postJson('/api/partner/viewer-token', {
+          customerApiKey,
+          rememberInSandboxMemory,
+          externalId,
+          ttlSeconds
+        });
+
+        if (!res.ok || !res.data || !res.data.ok) {
+          showAlert('profile-alert', 'err', `[HTTP ${res.status}] Không thể cấp Viewer Token:\n${JSON.stringify(res.data, null, 2)}`);
+          return;
+        }
+
+        const minted = res.data.data || {};
+        const viewerToken = minted.viewerToken || '';
+        const embedPublicKey = minted.embedPublicKey || document.getElementById('p-embed-key').value.trim() || document.getElementById('c-embed-key').value.trim();
+        if (embedPublicKey) {
+          document.getElementById('p-embed-key').value = embedPublicKey;
+          if (!document.getElementById('c-embed-key').value.trim()) {
+            document.getElementById('c-embed-key').value = embedPublicKey;
+          }
+        }
+
+        if (!viewerToken || !embedPublicKey) {
+          showAlert('profile-alert', 'err', 'Phản hồi thiếu viewerToken hoặc embedPublicKey.');
+          return;
+        }
+
+        document.getElementById('profile-snippet').textContent =
+`<script
+  src="${apiBase}/customer-embed.js"
+  data-embed-key="${embedPublicKey}"
+  data-api-base="${apiBase}"
+  data-mode="profile"
+  data-external-id="${externalId}"
+  data-viewer-token="${viewerToken}"
+><\/script>`;
+
+        const slot = document.getElementById('profile-mount-slot');
+        slot.textContent = '';
+        document.querySelectorAll('script[data-qa-profile-loader="true"]').forEach((n) => n.remove());
+
+        const s = document.createElement('script');
+        s.src = `${apiBase}/customer-embed.js`;
+        s.dataset.qaProfileLoader = 'true';
+        s.dataset.embedKey = embedPublicKey;
+        s.dataset.apiBase = apiBase;
+        s.dataset.mode = 'profile';
+        s.dataset.externalId = externalId;
+        s.dataset.viewerToken = viewerToken;
+        s.dataset.target = '#profile-mount-slot';
+        document.body.appendChild(s);
+
+        showAlert(
+          'profile-alert',
+          'ok',
+          `Đã cấp HMAC Viewer Token thành công!\n• Định dạng: ${viewerToken.slice(0, 22)}...\n• Ràng buộc chặt với externalId="${externalId}"\n• Hết hạn lúc: ${minted.expiresAt || 'sau 5 phút'}`
+        );
+      });
+
+      document.getElementById('btn-test-raw-key-reject').addEventListener('click', async () => {
+        const rawKey = document.getElementById('partner-api-key').value.trim() || 'bai_cust_forged_master_key_attempt';
+        const embedKey = document.getElementById('p-embed-key').value.trim() || document.getElementById('c-embed-key').value.trim();
+        const externalId = document.getElementById('p-external-id').value.trim() || 'cust_vip_001';
+        const apiBase = getApiBase();
+
+        if (!embedKey) {
+          showAlert('profile-alert', 'err', 'Vui lòng nhập Embed Public Key (hoặc bấm Mint Viewer Token trước) để kiểm thử âm tính.');
+          return;
+        }
+
+        try {
+          const resp = await fetch(
+            `${apiBase}/api/v1/embed/customers/${encodeURIComponent(embedKey)}/profile?externalId=${encodeURIComponent(externalId)}`,
+            {
+              method: 'GET',
+              headers: {
+                'Accept': 'application/json',
+                'X-Embed-Viewer-Token': rawKey
+              }
+            }
+          );
+          const body = await resp.text();
+          if (resp.status === 401 || resp.status === 403) {
+            showAlert(
+              'profile-alert',
+              'ok',
+              `ĐẠT KỲ VỌNG BẢO MẬT (PASS): Endpoint /profile đã TỪ CHỐI khóa gốc bai_cust_* với mã HTTP ${resp.status}!\nPhản hồi: ${body}`
+            );
+          } else {
+            showAlert(
+              'profile-alert',
+              'err',
+              `CẢNH BÁO: Kỳ vọng HTTP 401/403 nhưng nhận được HTTP ${resp.status}:\n${body}`
+            );
+          }
+        } catch (err) {
+          showAlert('profile-alert', 'err', `Lỗi kết nối tới ${apiBase}: ${err.message}`);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
