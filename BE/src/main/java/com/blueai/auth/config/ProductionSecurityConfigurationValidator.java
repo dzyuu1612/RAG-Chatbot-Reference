@@ -4,6 +4,7 @@ import com.blueai.studio.config.WidgetProtectionProperties;
 import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 import java.net.InetAddress;
@@ -11,17 +12,18 @@ import java.net.URI;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 
 /**
- * Fails startup under an explicit {@code prod} or {@code production} profile
+ * Fails startup outside {@code local}, {@code dev}, and {@code test} profiles
  * when a deployment would silently fall back to development credentials or
  * unsafe public-widget settings. It reports property names only and never
  * prints secret values.
  */
 @Component
-@Profile({"prod", "production"})
+@Profile("!local & !dev & !test")
 public class ProductionSecurityConfigurationValidator implements SmartInitializingSingleton {
 
     private static final String DEVELOPMENT_JWT_SECRET =
@@ -68,7 +70,7 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (isDevelopmentOrTooShort(widgetProperties.getClientKeySalt(), DEVELOPMENT_WIDGET_SALT)) {
             issues.add("APP_WIDGET_CLIENT_KEY_SALT must be a new random value of at least 32 characters");
         }
-        if (isBlank(jwtProperties.getSecret()) || DEVELOPMENT_JWT_SECRET.equals(jwtProperties.getSecret())) {
+        if (!isValidProductionJwtSecret(jwtProperties.getSecret())) {
             issues.add("APP_JWT_SECRET must not use the development default");
         }
         if (isDevelopmentOrTooShort(environment.getProperty("app.worker.api-key"), DEVELOPMENT_WORKER_API_KEY)) {
@@ -77,12 +79,26 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
         if (isDevelopmentDatabasePassword(environment.getProperty("spring.datasource.password"))) {
             issues.add("DB_PASSWORD must not be blank or use a development default");
         }
-
-        if (!hasOnlySecureExplicitOrigins(corsProperties.getAllowedOrigins())) {
-            issues.add("APP_CORS_ALLOWED_ORIGINS must contain one or more explicit HTTPS origins without localhost or wildcard");
+        if (!environment.getProperty("app.ai-quota.enabled", Boolean.class, false)) {
+            issues.add("APP_AI_QUOTA_ENABLED must be true");
         }
-        if (!hasOnlySecureExplicitOrigins(corsProperties.getWidgetAllowedOrigins())) {
-            issues.add("APP_WIDGET_ALLOWED_ORIGINS must contain one or more explicit HTTPS origins without wildcard");
+
+        boolean isQaProfile = environment.acceptsProfiles(Profiles.of("qa"))
+                && !environment.acceptsProfiles(Profiles.of("prod", "production"));
+        if (isQaProfile) {
+            if (!hasOnlyQaExplicitOrigins(corsProperties.getAllowedOrigins())) {
+                issues.add("APP_CORS_ALLOWED_ORIGINS must contain one or more explicit HTTP or HTTPS origins without wildcard");
+            }
+            if (!hasOnlyQaExplicitOrigins(corsProperties.getWidgetAllowedOrigins())) {
+                issues.add("APP_WIDGET_ALLOWED_ORIGINS must contain one or more explicit HTTP or HTTPS origins without wildcard");
+            }
+        } else {
+            if (!hasOnlySecureExplicitOrigins(corsProperties.getAllowedOrigins())) {
+                issues.add("APP_CORS_ALLOWED_ORIGINS must contain one or more explicit HTTPS origins without localhost or wildcard");
+            }
+            if (!hasOnlySecureExplicitOrigins(corsProperties.getWidgetAllowedOrigins())) {
+                issues.add("APP_WIDGET_ALLOWED_ORIGINS must contain one or more explicit HTTPS origins without wildcard");
+            }
         }
 
         if (environment.getProperty("app.auth.public-registration-enabled", Boolean.class, false)) {
@@ -149,6 +165,41 @@ public class ProductionSecurityConfigurationValidator implements SmartInitializi
 
     private boolean hasOnlySecureExplicitOrigins(List<String> origins) {
         return origins != null && !origins.isEmpty() && origins.stream().allMatch(this::isSecureExplicitOrigin);
+    }
+
+    private boolean hasOnlyQaExplicitOrigins(List<String> origins) {
+        return origins != null && !origins.isEmpty() && origins.stream().allMatch(this::isQaExplicitOrigin);
+    }
+
+    private boolean isQaExplicitOrigin(String value) {
+        if (isBlank(value) || value.contains("*")) {
+            return false;
+        }
+        try {
+            URI origin = URI.create(value.trim());
+            String scheme = origin.getScheme();
+            String host = origin.getHost();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && host != null
+                    && !host.isBlank()
+                    && origin.getUserInfo() == null
+                    && (origin.getRawPath() == null || origin.getRawPath().isEmpty())
+                    && origin.getRawQuery() == null
+                    && origin.getRawFragment() == null;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
+    private boolean isValidProductionJwtSecret(String secret) {
+        if (isBlank(secret) || DEVELOPMENT_JWT_SECRET.equals(secret)) {
+            return false;
+        }
+        try {
+            return Base64.getDecoder().decode(secret.trim()).length >= 32;
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
     }
 
     private boolean isSecureExplicitOrigin(String value) {

@@ -2,13 +2,16 @@ package com.blueai.auth.config;
 
 import com.blueai.studio.config.WidgetProtectionProperties;
 import org.junit.jupiter.api.Test;
-import org.springframework.mock.env.MockEnvironment;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Profiles;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.PropertiesLoaderUtils;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.Base64;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -30,6 +33,7 @@ class ProductionSecurityConfigurationValidatorTest {
                 .hasMessageContaining("APP_JWT_SECRET")
                 .hasMessageContaining("APP_WORKER_API_KEY")
                 .hasMessageContaining("DB_PASSWORD")
+                .hasMessageContaining("APP_AI_QUOTA_ENABLED")
                 .hasMessageContaining("APP_CORS_ALLOWED_ORIGINS")
                 .hasMessageContaining("APP_WIDGET_ALLOWED_ORIGINS")
                 .hasMessageContaining("APP_PUBLIC_REGISTRATION_ENABLED")
@@ -41,6 +45,7 @@ class ProductionSecurityConfigurationValidatorTest {
         MockEnvironment environment = new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
+                .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")
                 .withProperty("app.rag.allow-shared-demo-knowledge", "false")
                 .withProperty("app.bootstrap-admin.email", "ops@example.test")
@@ -66,6 +71,86 @@ class ProductionSecurityConfigurationValidatorTest {
         assertThatCode(() -> validator(
                 safeWidgetProperties(), safeCorsProperties(), safeJwtProperties(), environment
         ).validate()).doesNotThrowAnyException();
+    }
+
+    @Test
+    void validatorIsFailClosedForUnprofiledQaStagingAndProdWhileExcludingLocalDevTest() {
+        Profile profile = ProductionSecurityConfigurationValidator.class.getAnnotation(Profile.class);
+        assertThat(profile).isNotNull();
+        Profiles compiled = Profiles.of(profile.value());
+
+        for (String enforcedProfile : List.of("prod", "production", "staging", "qa")) {
+            MockEnvironment env = new MockEnvironment();
+            env.setActiveProfiles(enforcedProfile);
+            assertThat(env.acceptsProfiles(compiled))
+                    .as("validator must run under profile '%s'", enforcedProfile)
+                    .isTrue();
+        }
+        MockEnvironment unprofiled = new MockEnvironment();
+        assertThat(unprofiled.acceptsProfiles(compiled))
+                .as("validator must run under unnamed default profile")
+                .isTrue();
+
+        for (String devProfile : List.of("local", "dev", "test")) {
+            MockEnvironment env = new MockEnvironment();
+            env.setActiveProfiles(devProfile);
+            assertThat(env.acceptsProfiles(compiled))
+                    .as("validator must skip profile '%s'", devProfile)
+                    .isFalse();
+        }
+    }
+
+    @Test
+    void qaProfileAllowsExplicitHttpOriginsWhileEnforcingSecretsQuotaAndForbiddingWildcards() {
+        MockEnvironment qaEnv = safeEnvironment();
+        qaEnv.setActiveProfiles("qa");
+
+        CorsProperties qaCors = new CorsProperties();
+        qaCors.setAllowedOrigins(List.of("http://localhost:8088", "http://192.168.1.25:8088"));
+        qaCors.setWidgetAllowedOrigins(List.of("http://localhost:8088", "http://qa-sandbox:9090"));
+
+        assertThatCode(() -> validator(safeWidgetProperties(), qaCors, safeJwtProperties(), qaEnv).validate())
+                .doesNotThrowAnyException();
+
+        // Wildcard origins remain forbidden in QA
+        CorsProperties wildcardWidgetCors = new CorsProperties();
+        wildcardWidgetCors.setAllowedOrigins(List.of("http://localhost:8088"));
+        wildcardWidgetCors.setWidgetAllowedOrigins(List.of("*"));
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), wildcardWidgetCors, safeJwtProperties(), qaEnv).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_WIDGET_ALLOWED_ORIGINS");
+
+        // Quota must remain enabled in QA
+        MockEnvironment qaWithoutQuota = safeEnvironment().withProperty("app.ai-quota.enabled", "false");
+        qaWithoutQuota.setActiveProfiles("qa");
+        assertThatThrownBy(() -> validator(safeWidgetProperties(), qaCors, safeJwtProperties(), qaWithoutQuota).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_AI_QUOTA_ENABLED must be true");
+
+        // Non-QA profiles (unnamed, staging, prod) still reject HTTP / localhost origins
+        for (String strictProfile : List.of("", "staging", "prod")) {
+            MockEnvironment strictEnv = safeEnvironment();
+            if (!strictProfile.isEmpty()) {
+                strictEnv.setActiveProfiles(strictProfile);
+            }
+            assertThatThrownBy(() -> validator(safeWidgetProperties(), qaCors, safeJwtProperties(), strictEnv).validate())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("APP_CORS_ALLOWED_ORIGINS")
+                    .hasMessageContaining("APP_WIDGET_ALLOWED_ORIGINS");
+        }
+    }
+
+    @Test
+    void mainApplicationPropertiesRemovesDefaultSecretsAndLocalWorkerEnvImport() throws Exception {
+        var mainDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application.properties"));
+        MockEnvironment resolver = new MockEnvironment();
+        assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.jwt.secret"))).isEmpty();
+        assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.email"))).isEmpty();
+        assertThat(resolver.resolvePlaceholders(mainDefaults.getProperty("app.bootstrap-admin.password"))).isEmpty();
+        assertThat(mainDefaults.getProperty("spring.config.import")).isNull();
+
+        var localDefaults = PropertiesLoaderUtils.loadProperties(new ClassPathResource("application-local.properties"));
+        assertThat(localDefaults.getProperty("spring.config.import")).contains(".env.worker.properties");
     }
 
     @Test
@@ -143,6 +228,7 @@ class ProductionSecurityConfigurationValidatorTest {
         return new MockEnvironment()
                 .withProperty("app.worker.api-key", "worker-" + "x".repeat(48))
                 .withProperty("spring.datasource.password", "database-" + "x".repeat(48))
+                .withProperty("app.ai-quota.enabled", "true")
                 .withProperty("app.auth.public-registration-enabled", "false")
                 .withProperty("app.rag.allow-shared-demo-knowledge", "false")
                 .withProperty("app.bootstrap-admin.email", "")
