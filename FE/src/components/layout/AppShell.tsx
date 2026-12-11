@@ -12,6 +12,7 @@ const KnowledgeDashboard = lazy(() => import('../dashboards/KnowledgeDashboard')
 const AdminDashboard = lazy(() => import('../dashboards/AdminDashboard').then(module => ({ default: module.AdminDashboard })));
 const GeminiUsagePage = lazy(() => import('../dashboards/GeminiUsagePage').then(module => ({ default: module.GeminiUsagePage })));
 const ChatbotStudio = lazy(() => import('../studio/ChatbotStudio').then(module => ({ default: module.ChatbotStudio })));
+const CustomersWorkspaceView = lazy(() => import('../customers/CustomersWorkspaceView').then(module => ({ default: module.CustomersWorkspaceView })));
 const EvidenceDrawer = lazy(() => import('../chat/EvidenceDrawer').then(module => ({ default: module.EvidenceDrawer })));
 
 const WorkspaceFallback: React.FC = () => (
@@ -32,6 +33,8 @@ export const AppShell: React.FC = () => {
     switch (activeRole) {
       case 'employee':
         return <ChatWorkspace />;
+      case 'customers':
+        return <CustomersWorkspaceView />;
       case 'knowledge_owner':
         return isAdmin ? <KnowledgeDashboard /> : <ChatWorkspace />;
       case 'admin':
