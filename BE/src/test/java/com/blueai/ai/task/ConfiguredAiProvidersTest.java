@@ -272,6 +272,60 @@ class ConfiguredAiProvidersTest {
         }
     }
 
+    @Test
+    void completionAndSearchReserveAndSettleOwnerAiTokenQuotaAndRejectWhenExhausted() throws Exception {
+        var source = new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                "jdbc:h2:mem:cfg-provider-quota-" + java.util.UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("db/migration/V15__ai_token_quota.sql"),
+                new org.springframework.core.io.ClassPathResource("db/migration/V21__p0_quota_index_and_hardening.sql")
+        ).execute(source);
+        var quotaProps = new com.blueai.quota.AiQuotaProperties();
+        quotaProps.setEnabled(true);
+        quotaProps.setFiveHourTokens(2_200);
+        quotaProps.setWeeklyTokens(10_000);
+        quotaProps.setMaxOutputTokens(512);
+        com.zaxxer.hikari.HikariConfig hc = new com.zaxxer.hikari.HikariConfig();
+        hc.setJdbcUrl(source.getUrl());
+        hc.setUsername("sa");
+        hc.setPassword("");
+        try (var hikari = new com.zaxxer.hikari.HikariDataSource(hc);
+             StubUpstream upstream = new StubUpstream()) {
+            var dataAccess = new com.blueai.quota.AiUsageDataAccess(hikari, 2);
+            var quotaService = new com.blueai.quota.AiTokenQuotaService(dataAccess, quotaProps);
+
+            upstream.search(exchange -> respond(exchange, 200, """
+                    {"matches":[{"documentId":"doc-1","chunkId":"chunk-1","content":"Fact","filename":"f.pdf"}],
+                     "embeddingTokens":15,"embeddingCountMethod":"COUNT_TOKENS"}
+                    """));
+            upstream.chat(exchange -> respond(exchange, 200, """
+                    {"model":"gemini-test","choices":[{"message":{"content":"Done"}}],
+                     "usage":{"prompt_tokens":40,"completion_tokens":10,"total_tokens":50}}
+                    """));
+
+            ConfiguredAiProviders provider = provider(upstream, true, true);
+            provider.setTokenQuota(quotaService);
+
+            try (var ignored = com.blueai.quota.AiUsageActor.forOwner("owner-quota-1", "COMPLETION")) {
+                assertEquals(1, provider.search("owner-quota-1", "hi", List.of("doc-1"), deadline(Duration.ofSeconds(3))).size());
+                assertEquals("Done", provider.complete("sys", "hi", List.of(), deadline(Duration.ofSeconds(3))));
+            }
+            var snap = quotaService.snapshot("owner-quota-1");
+            assertEquals(65L, snap.fiveHour().used());
+            assertEquals(0L, snap.fiveHour().reserved());
+
+            // Exhaust remaining 5-hour budget (used=65 + cap≈1563 > 1600, while cap <= 1600) -> 429 AI_TOKEN_QUOTA_EXHAUSTED
+            quotaProps.setFiveHourTokens(1_600);
+            try (var ignored = com.blueai.quota.AiUsageActor.forOwner("owner-quota-1", "COMPLETION")) {
+                AiTaskException exhausted = assertThrows(AiTaskException.class,
+                        () -> provider.complete("sys", "another question", List.of(), deadline(Duration.ofSeconds(3))));
+                assertEquals("AI_TOKEN_QUOTA_EXHAUSTED", exhausted.code);
+                assertEquals(429, exhausted.status.value());
+            }
+            dataAccess.destroy();
+        }
+    }
+
     private static void assertDeadlineExceeded(ThrowingCall call) {
         assertDeadlineExceeded(call, 1_500);
     }

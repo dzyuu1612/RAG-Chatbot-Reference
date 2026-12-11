@@ -45,7 +45,10 @@ public class BrowserAuthController {
         this.authService = authService;
         this.corsProperties = corsProperties;
         this.jwtProperties = jwtProperties;
-        this.secureCookie = environment.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean prodProfile = environment.acceptsProfiles(Profiles.of("prod", "production"));
+        boolean defaultSecure = !environment.acceptsProfiles(Profiles.of("local", "dev", "test"));
+        this.secureCookie = prodProfile
+                || environment.getProperty("app.auth.cookie-secure", Boolean.class, defaultSecure);
     }
 
     @PostMapping("/login")

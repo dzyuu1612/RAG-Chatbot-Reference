@@ -173,4 +173,10 @@ public interface RagDocumentRepository extends JpaRepository<RagDocument, String
 
     @Query("select count(document) from RagDocument document where document.status in :statuses and document.deletedAt is null")
     long countByStatusIn(@Param("statuses") List<DocumentStatus> statuses);
+
+    @Query("select count(document) from RagDocument document where document.owner.id = :ownerId")
+    long countUnpurgedByOwnerId(@Param("ownerId") String ownerId);
+
+    @Query("select coalesce(sum(document.sizeBytes), 0L) from RagDocument document where document.owner.id = :ownerId")
+    long sumUnpurgedSizeBytesByOwnerId(@Param("ownerId") String ownerId);
 }

@@ -15,6 +15,7 @@ import com.blueai.rag.document.model.RagDocument;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Page;
@@ -40,10 +41,8 @@ import java.util.UUID;
 public class DocumentService {
 
     private static final Logger LOG = LoggerFactory.getLogger(DocumentService.class);
-    private static final int DEFAULT_CHUNK_SIZE = 1_000;
-    private static final int DEFAULT_CHUNK_OVERLAP = 150;
-    private static final int MIN_CHUNK_SIZE = 200;
-    private static final int MAX_CHUNK_SIZE = 4_000;
+    private static final int DEFAULT_MAX_DOCUMENTS_PER_USER = 100;
+    private static final long DEFAULT_MAX_STORAGE_BYTES_PER_USER = 200L * 1024 * 1024;
     private static final Map<String, String> SUPPORTED_CONTENT_TYPES = Map.of(
             ".pdf", "application/pdf",
             ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -59,7 +58,32 @@ public class DocumentService {
     private final Duration processingTimeout;
     private final int maxProcessingAttempts;
     private final Duration retryBaseDelay;
+    private final int maxDocumentsPerUser;
+    private final long maxStorageBytesPerUser;
 
+    public DocumentService(
+            UserRepository userRepository,
+            RagDocumentRepository documentRepository,
+            String storageDirectory,
+            long maxSizeBytes,
+            Duration processingTimeout,
+            int maxProcessingAttempts,
+            Duration retryBaseDelay
+    ) {
+        this(
+                userRepository,
+                documentRepository,
+                storageDirectory,
+                maxSizeBytes,
+                processingTimeout,
+                maxProcessingAttempts,
+                retryBaseDelay,
+                DEFAULT_MAX_DOCUMENTS_PER_USER,
+                DEFAULT_MAX_STORAGE_BYTES_PER_USER
+        );
+    }
+
+    @Autowired
     public DocumentService(
             UserRepository userRepository,
             RagDocumentRepository documentRepository,
@@ -67,7 +91,9 @@ public class DocumentService {
             @Value("${app.documents.max-size-bytes}") long maxSizeBytes,
             @Value("${app.documents.processing-timeout:10m}") Duration processingTimeout,
             @Value("${app.documents.processing-max-attempts:3}") int maxProcessingAttempts,
-            @Value("${app.documents.processing-retry-base-delay:30s}") Duration retryBaseDelay
+            @Value("${app.documents.processing-retry-base-delay:30s}") Duration retryBaseDelay,
+            @Value("${app.documents.max-documents-per-user:100}") int maxDocumentsPerUser,
+            @Value("${app.documents.max-storage-bytes-per-user:209715200}") long maxStorageBytesPerUser
     ) {
         this.userRepository = userRepository;
         this.documentRepository = documentRepository;
@@ -76,6 +102,8 @@ public class DocumentService {
         this.processingTimeout = processingTimeout;
         this.maxProcessingAttempts = Math.max(1, maxProcessingAttempts);
         this.retryBaseDelay = retryBaseDelay.isNegative() ? Duration.ZERO : retryBaseDelay;
+        this.maxDocumentsPerUser = Math.max(1, maxDocumentsPerUser);
+        this.maxStorageBytesPerUser = Math.max(1L, maxStorageBytesPerUser);
     }
 
     @Transactional
@@ -87,6 +115,7 @@ public class DocumentService {
         }
 
         UploadDetails details = validateFile(file, chunkSize, chunkOverlap);
+        enforceOwnerQuota(owner.getId(), file.getSize());
         String documentId = UUID.randomUUID().toString();
         String storageKey = owner.getId() + "/" + documentId + details.extension();
         Path destination = resolveStoragePath(storageKey);
@@ -408,23 +437,40 @@ public class DocumentService {
             );
         }
 
-        int chunkSize = requestedChunkSize == null ? DEFAULT_CHUNK_SIZE : requestedChunkSize;
-        int chunkOverlap = requestedChunkOverlap == null ? DEFAULT_CHUNK_OVERLAP : requestedChunkOverlap;
-        if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
+        DocumentContentValidator.ChunkSettings chunkSettings =
+                DocumentContentValidator.validateChunkSettings(requestedChunkSize, requestedChunkOverlap);
+        return new UploadDetails(
+                filename,
+                extension,
+                contentType,
+                chunkSettings.chunkSize(),
+                chunkSettings.chunkOverlap()
+        );
+    }
+
+    private void enforceOwnerQuota(String ownerId, long incomingBytes) {
+        long currentCount = documentRepository.countUnpurgedByOwnerId(ownerId);
+        if (currentCount >= maxDocumentsPerUser) {
             throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "INVALID_CHUNK_SIZE",
-                    "chunkSize must be between 200 and 4000 characters."
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "DOCUMENT_QUOTA_EXCEEDED",
+                    "Per-user document count limit (" + maxDocumentsPerUser + ") exceeded."
             );
         }
-        if (chunkOverlap < 0 || chunkOverlap >= chunkSize) {
+        long currentBytes = documentRepository.sumUnpurgedSizeBytesByOwnerId(ownerId);
+        boolean exceedsBytes;
+        try {
+            exceedsBytes = Math.addExact(currentBytes, incomingBytes) > maxStorageBytesPerUser;
+        } catch (ArithmeticException overflow) {
+            exceedsBytes = true;
+        }
+        if (exceedsBytes) {
             throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "INVALID_CHUNK_OVERLAP",
-                    "chunkOverlap must be at least 0 and smaller than chunkSize."
+                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    "DOCUMENT_STORAGE_QUOTA_EXCEEDED",
+                    "Per-user document storage quota exceeded."
             );
         }
-        return new UploadDetails(filename, extension, contentType, chunkSize, chunkOverlap);
     }
 
     private String extractFilename(String rawFilename) {

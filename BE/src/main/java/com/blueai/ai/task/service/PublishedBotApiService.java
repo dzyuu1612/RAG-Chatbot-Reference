@@ -9,7 +9,9 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.quota.AiUsageActor;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.model.Bot;
 import com.blueai.studio.model.BotRelease;
 import com.blueai.studio.repository.BotRepository;
@@ -99,12 +101,14 @@ public class PublishedBotApiService {
     }
 
     public Map<String, Object> chat(PublishedApiPrincipal principal, JsonNode body) {
-        requireKeys(body, Set.of("userId", "message", "conversationId", "messageId", "channel"));
+        requireKeys(body, Set.of("userId", "message", "conversationId", "messageId", "channel", "sourceUrl", "customerContext"));
         String userId = identifier(body, "userId", null, 128);
         String text = requiredText(body, "message", 2000);
         String conversationId = identifier(body, "conversationId", userId, 128);
         String messageId = identifier(body, "messageId", UUID.randomUUID().toString(), 128);
         String channel = identifier(body, "channel", "api", 40);
+        String sourceUrl = optionalText(body, "sourceUrl", 512);
+        Map<String, Object> customerContext = optionalObject(body, "customerContext");
         String contextHash = hash(json(List.of(principal.keyId(), userId, conversationId, channel)));
         Map<String, String> binding = tx.execute(status -> {
             requireLiveKey(principal);
@@ -126,8 +130,11 @@ public class PublishedBotApiService {
             return Map.of("id", created.sessionId(), "token", encrypted);
         });
         String id = binding.get("id");
-        var reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
-                new RuntimeMessageRequest(hash(messageId), text));
+        final RuntimeMessageResponse reply;
+        try (var ignored = AiUsageActor.forOwner(principal.ownerId(), "COMPLETION")) {
+            reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
+                    new RuntimeMessageRequest(hash(messageId), text, sourceUrl, customerContext));
+        }
         tx.executeWithoutResult(status -> requireLiveKey(principal));
         return Map.of("answer", reply.result().message(), "fallback", reply.result().fallback(),
                 "userId", userId, "conversationId", conversationId, "messageId", messageId,
@@ -169,6 +176,21 @@ public class PublishedBotApiService {
         if (!value.equals(value.strip()) || value.codePoints().anyMatch(Character::isISOControl))
             throw bad("INVALID_EXTERNAL_IDENTIFIER", "Identifiers must not contain surrounding whitespace or control characters.");
         return value;
+    }
+    private String optionalText(JsonNode body, String field, int max) {
+        JsonNode node = body == null ? null : body.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) return null;
+        if (!node.isTextual() || node.asText().length() > max)
+            throw bad("INVALID_REQUEST", "Field " + field + " must be text of at most " + max + " characters.");
+        String trimmed = node.asText().trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+    private Map<String, Object> optionalObject(JsonNode body, String field) {
+        JsonNode node = body == null ? null : body.get(field);
+        if (node == null || node.isNull() || node.isMissingNode()) return null;
+        if (!node.isObject() || node.size() > 50)
+            throw bad("INVALID_REQUEST", "Field " + field + " must be a bounded JSON object.");
+        return mapper.convertValue(node, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
     }
     private ApiException unavailable() { return new ApiException(HttpStatus.UNAUTHORIZED,"INVALID_API_KEY","API key không còn khả dụng."); }
     private String hash(String value) { return HexFormat.of().formatHex(CredentialHasher.sha256(value)); }
