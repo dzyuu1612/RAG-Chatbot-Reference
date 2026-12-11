@@ -6,7 +6,20 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
-load_dotenv(PROJECT_DIR / ".env", override=True)
+
+
+def _is_production_env() -> bool:
+    return os.getenv("APP_ENV", "").strip().lower() in ("prod", "production")
+
+
+def _load_dotenv_if_allowed(dotenv_path: Path | None = None) -> bool:
+    if _is_production_env():
+        return False
+    target = dotenv_path if dotenv_path is not None else PROJECT_DIR / ".env"
+    return load_dotenv(target, override=False)
+
+
+_load_dotenv_if_allowed()
 
 DEFAULT_CHAT_MODEL = "gemini-3-flash-preview"
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
