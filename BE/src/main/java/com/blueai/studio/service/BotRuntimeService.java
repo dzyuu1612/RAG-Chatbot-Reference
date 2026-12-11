@@ -30,7 +30,6 @@ import com.blueai.studio.repository.BotRepository;
 import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.persistence.EntityManagerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -137,11 +136,6 @@ public class BotRuntimeService {
                 objectMapper,
                 transactionManager
         );
-    }
-
-    @Autowired(required = false)
-    public void setEntityManagerFactory(EntityManagerFactory entityManagerFactory) {
-        txBoundary.setEntityManagerFactory(entityManagerFactory);
     }
 
     @Transactional
@@ -317,10 +311,7 @@ public class BotRuntimeService {
             try (AiUsageActor.Scope ignored = (phase1.ownerId() == null || phase1.ownerId().isBlank())
                     ? () -> { }
                     : AiUsageActor.forOwner(phase1.ownerId())) {
-                result = txBoundary.withKbReadSessionIfNeeded(
-                        phase1.snapshot(),
-                        () -> computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage)
-                );
+                result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage);
             }
 
             RuntimeMessageResponse computedResponse = new RuntimeMessageResponse(

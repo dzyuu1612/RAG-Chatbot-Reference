@@ -97,6 +97,7 @@ public interface RagDocumentRepository extends JpaRepository<RagDocument, String
 
     @Query("""
             select document from RagDocument document
+            join fetch document.owner
             where document.id = :documentId
               and document.owner.id = :ownerId
               and document.deletedAt is null
@@ -120,6 +121,7 @@ public interface RagDocumentRepository extends JpaRepository<RagDocument, String
 
     @Query("""
             select document from RagDocument document
+            join fetch document.owner
             where document.id = :documentId
               and document.owner.role = :role
               and document.status = :status

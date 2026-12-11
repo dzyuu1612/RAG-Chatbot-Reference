@@ -13,18 +13,10 @@ import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
-import org.hibernate.SessionFactory;
-import org.hibernate.resource.jdbc.spi.PhysicalConnectionHandlingMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
-import org.springframework.orm.jpa.EntityManagerFactoryUtils;
-import org.springframework.orm.jpa.EntityManagerHolder;
-import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
@@ -49,7 +41,6 @@ public class BotRuntimeTransactionBoundary {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
-    private EntityManagerFactory entityManagerFactory;
 
     @Autowired
     public BotRuntimeTransactionBoundary(
@@ -72,14 +63,6 @@ public class BotRuntimeTransactionBoundary {
         readTx.setReadOnly(true);
         this.readTransactionTemplate = readTx;
         this.writeTransactionTemplate = new TransactionTemplate(transactionManager);
-        if (transactionManager instanceof JpaTransactionManager jpaTx) {
-            this.entityManagerFactory = jpaTx.getEntityManagerFactory();
-        }
-    }
-
-    @Autowired(required = false)
-    public void setEntityManagerFactory(EntityManagerFactory entityManagerFactory) {
-        this.entityManagerFactory = entityManagerFactory;
     }
 
     PreLockCheck loadPreLockContext(String sessionId, String accessToken, String requestId, String digest) {
@@ -169,21 +152,6 @@ public class BotRuntimeTransactionBoundary {
             sessionRepository.saveAndFlush(managedSession);
             return new RuntimeFeedbackResponse(managedSession.getId(), requestId, normalizedRating);
         });
-    }
-
-    <T> T withKbReadSessionIfNeeded(BotSnapshot snapshot, Supplier<T> action) {
-        if (snapshot == null || snapshot.publicDocumentIds().isEmpty()
-                || entityManagerFactory == null || TransactionSynchronizationManager.hasResource(entityManagerFactory)) {
-            return action.get();
-        }
-        EntityManager em = entityManagerFactory.unwrap(SessionFactory.class).withOptions()
-                .connectionHandlingMode(PhysicalConnectionHandlingMode.DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT)
-                .openSession();
-        TransactionSynchronizationManager.bindResource(entityManagerFactory, new EntityManagerHolder(em));
-        try { return action.get(); } finally {
-            TransactionSynchronizationManager.unbindResourceIfPossible(entityManagerFactory);
-            EntityManagerFactoryUtils.closeEntityManager(em);
-        }
     }
 
     BotRelease requireRelease(Bot bot, String releaseId) {
