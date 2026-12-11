@@ -47,6 +47,14 @@ class ArchitectureGuardTest {
             "controller", "dto", "guard", "locale", "service"
     );
 
+    private static final Set<String> APPROVED_FEATURE_SUBPACKAGES = Set.of(
+            "config", "controller", "dto", "model", "repository", "service"
+    );
+
+    private static final Set<String> FORBIDDEN_FLAT_MVC_ROOT_PACKAGES = Set.of(
+            "controller", "service", "model", "repository", "view"
+    );
+
     private static final Set<String> PRODUCT_LOW_LEVEL_PREFIXES = Set.of(
             "product/config/", "product/repository/", "product/sync/", "product/catalog/"
     );
@@ -100,6 +108,30 @@ class ArchitectureGuardTest {
         assertThat(listDirectSubdirs(ragChatDir.resolve("locale")))
                 .as("com.blueai.rag.chat.locale may only contain the languages subpackage")
                 .allMatch(name -> "languages".equals(name));
+    }
+
+    @Test
+    void hubcoreAndCustomerPackagesHaveNoRootFilesAndUseApprovedSubpackages() throws IOException {
+        Path javaRoot = mainJavaRoot();
+
+        assertThat(listDirectSubdirs(javaRoot))
+                .as("Root com.blueai must never contain flat horizontal MVC packages")
+                .noneMatch(FORBIDDEN_FLAT_MVC_ROOT_PACKAGES::contains);
+
+        for (String featurePackage : List.of("hubcore", "customer")) {
+            Path featureDir = javaRoot.resolve(featurePackage);
+            assertThat(featureDir)
+                    .as("Expected feature module package com.blueai.%s to exist", featurePackage)
+                    .isDirectory();
+
+            assertThat(listDirectJavaFiles(featureDir))
+                    .as("com.blueai.%s must not place .java files at root (see BE/ARCHITECTURE.md)", featurePackage)
+                    .isEmpty();
+
+            assertThat(listDirectSubdirs(featureDir))
+                    .as("com.blueai.%s subpackages must stay within approved structure (see BE/ARCHITECTURE.md)", featurePackage)
+                    .allMatch(APPROVED_FEATURE_SUBPACKAGES::contains);
+        }
     }
 
     @Test
@@ -208,10 +240,26 @@ class ArchitectureGuardTest {
                 && importLine.startsWith("import com.blueai.product.pipeline.tier3.")) {
             violations.add(rel + ": tier1/tier2 must not depend on tier3 -> " + importLine);
         }
+        if (rel.startsWith("hubcore/") || rel.startsWith("customer/")) {
+            if (importLine.startsWith("import com.blueai.product.")
+                    || importLine.startsWith("import com.blueai.rag.chat.controller.")
+                    || PRODUCT_FORBIDDEN_RAG_ORCHESTRATORS.contains(importLine)) {
+                violations.add(rel + ": " + moduleName(rel) + " must not import " + importLine);
+            }
+            if (CONTROLLER_IMPORT_PATTERN.matcher(importLine).matches()
+                    && !importLine.startsWith("import com.blueai." + moduleName(rel) + ".controller.")) {
+                violations.add(rel + ": " + moduleName(rel) + " must not import cross-module controller -> " + importLine);
+            }
+        }
         if (!rel.contains("/controller/") && !rel.contains("/exception/")
                 && CONTROLLER_IMPORT_PATTERN.matcher(importLine).matches()) {
             violations.add(rel + ": non-controller package must not import controller -> " + importLine);
         }
+    }
+
+    private static String moduleName(String rel) {
+        int slash = rel.indexOf('/');
+        return slash > 0 ? rel.substring(0, slash) : rel;
     }
 
     private static Path resolveBeRoot() {

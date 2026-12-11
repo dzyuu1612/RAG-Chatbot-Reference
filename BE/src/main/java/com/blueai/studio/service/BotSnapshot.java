@@ -5,9 +5,12 @@ import com.blueai.studio.dto.BotStudioDtos.DialogNodeInput;
 import com.blueai.studio.dto.BotStudioDtos.EntityInput;
 import com.blueai.studio.dto.BotStudioDtos.IntentInput;
 import com.blueai.studio.dto.BotStudioDtos.CustomizationInput;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 import java.util.List;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record BotSnapshot(
         int schemaVersion,
         String botId,
@@ -58,6 +61,7 @@ public record BotSnapshot(
     }
     public boolean isDialogEnabled() { return !Boolean.FALSE.equals(dialogEnabled); }
     public List<String> publicDocumentIds() { return widgetDocumentIds == null ? List.of() : List.copyOf(widgetDocumentIds); }
+    @JsonIgnore
     public boolean isHubCoreEnabled() { return hubCorePolicy != null && hubCorePolicy.enabled(); }
 
     public BotSnapshot withCustomInstructions(String updatedCustomInstructions) {

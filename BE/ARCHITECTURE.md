@@ -12,6 +12,8 @@ Backend không tổ chức kiểu *horizontal MVC toàn cục* (một thư mục
 | :--- | :--- |
 | `auth` | Đăng nhập, JWT, phân quyền, quản lý user, cấu hình bảo mật & exception toàn cục (`GlobalExceptionHandler`). |
 | `studio` | Bot Studio & Public Widget/CEP Runtime (`BotRuntimeController`, `BotRuntimeService`, `WidgetRuntimeSupport`, `DialogRuntimeService`, rate-limiter, metrics). |
+| `hubcore` | Kết nối HubCore theo từng bot, mã hóa API key (`HubCoreCipherService`), lọc dữ liệu Data Governance (`HubCoreDataFilterService`), và cung cấp ngữ cảnh runtime cho Studio/Widget/Published API (`HubCoreStudioService`, `HubCoreRuntimeContextService`). |
+| `customer` | Customer Data Hub 360 (`CustomerService`), thu thập khách hàng tự động từ runtime (`CustomerRuntimeCaptureFilter`, `CustomerChatCaptureService`), nhúng website bằng HMAC viewer token (`CustomerEmbedViewerTokenService`, `CustomerEmbedController`) và External Ingestion API. |
 | `product` | Đồng bộ catalog từ HubCore (`sync/`), chuẩn hóa dữ liệu gói cước (`catalog/`, `model/`) và pipeline tư vấn sản phẩm 3 tầng (`pipeline/tier1..3/`). |
 | `rag` | Hỏi đáp RAG (`rag.chat`), quản lý tài liệu (`rag.document`), hội thoại (`rag.conversation`), ngữ cảnh (`rag.context`) và bộ nhớ (`rag.memory`). |
 | `ai.task` | Hàng đợi tác vụ AI bất đồng bộ (`AiTask*`, worker/provider/scheduler). |
@@ -93,6 +95,26 @@ com.blueai.rag.chat/
 
 > **Lưu ý ResourceBundle:** Các file ngôn ngữ tại `BE/src/main/resources/com/blueai/product/labels*.properties`, `BE/src/main/resources/com/blueai/rag/chat/messages*.properties` và `ui_terms*.properties` giữ nguyên đường dẫn `com.blueai.product.labels`, `com.blueai.rag.chat.messages`, `com.blueai.rag.chat.ui_terms` để không làm gãy bất kỳ bộ nạp bundle nào.
 
+### 3.3. `com.blueai.hubcore` & `com.blueai.customer`
+
+Cả hai module `com.blueai.hubcore` và `com.blueai.customer` đều tuân thủ nghiêm ngặt cấu trúc **Modular Monolith** (0 file `.java` ở root package; chỉ dùng 6 subpackage chuẩn):
+
+```text
+com.blueai.hubcore/                     com.blueai.customer/
+├── config/       # HubCoreProperties   ├── config/       # SecurityConfiguration, CustomerApiKeyAuthFilter, CustomerRuntimeCaptureFilter
+├── controller/   # BotHubCoreController├── controller/   # CustomerController, CustomerEmbedController, CustomerExternalIngestionController, CustomerIngestionKeyController
+├── dto/          # *ConfigView, *Request/Response
+├── model/        # BotHubCoreConfig, HubCoreReleasePolicy | Customer, CustomerInteraction, CustomerIngestionKey, ...
+├── repository/   # BotHubCoreConfigRepository             | CustomerRepository, CustomerInteractionRepository, CustomerIngestionKeyRepository
+└── service/      # HubCoreStudioService, HubCoreRuntimeContextService, HubCoreClientService, HubCoreDataFilterService, HubCoreCipherService
+                  # CustomerService, CustomerChatCaptureService, CustomerAttributeExtractorService, CustomerEmbedService, CustomerEmbedViewerTokenService, ...
+```
+
+**Ranh giới import bắt buộc (`ArchitectureGuardTest`):**
+- Không đặt file `.java` ở root `com.blueai.hubcore` hoặc `com.blueai.customer`, và không tạo flat MVC package ở root (`com.blueai.{controller,service,model,repository,view}`).
+- Không import `*.controller.*` giữa các module khác nhau hoặc từ non-controller/non-exception package.
+- `hubcore/**` và `customer/**` không được import `com.blueai.product.*`, `com.blueai.rag.chat.controller.*`, hoặc các orchestrator cấp cao của `rag.chat` (`RagChatService`, `RagChatTurnPipeline`, `RagChatReplyBuilder`, `RagChatDialogCoordinator`).
+
 ---
 
 ## 4. Bảng tra cứu nhanh (*"Sửa tính năng X thì mở file nào?"*)
@@ -100,6 +122,8 @@ com.blueai.rag.chat/
 | Muốn đọc / sửa tính năng gì? | Mở file / thư mục này |
 | :--- | :--- |
 | **API Widget & luồng tích hợp CEP** | `studio/controller/BotRuntimeController.java`, `studio/service/BotRuntimeService.java`, `studio/service/WidgetRuntimeSupport.java` |
+| **Cấu hình HubCore & Data Governance runtime** | `hubcore/controller/BotHubCoreController.java`, `hubcore/service/HubCoreStudioService.java`, `hubcore/service/HubCoreRuntimeContextService.java`, `hubcore/service/HubCoreDataFilterService.java` |
+| **Customer Data Hub, thu thập chat & HMAC embed** | `customer/controller/CustomerController.java`, `customer/controller/CustomerEmbedController.java`, `customer/config/CustomerRuntimeCaptureFilter.java`, `customer/service/CustomerChatCaptureService.java`, `customer/service/CustomerEmbedViewerTokenService.java` |
 | **Đồng bộ gói eSIM từ HubCore** | `product/sync/BluecomProductClient.java`, `product/sync/ProductCatalogRefresher.java` |
 | **Phân tích câu hỏi khách (quốc gia, số ngày, ngân sách, số lượng)** | `product/pipeline/tier1/ProductQueryParser.java`, `product/pipeline/tier1/ProductIntentPatterns.java`, `product/pipeline/tier1/ProductCountryMatcher.java` |
 | **Luồng tư vấn sản phẩm 3 tầng (Tier 1 → 2 → 3)** | `product/pipeline/ProductConsultationPipeline.java` (gọi `tier1/ProductAdvisor`, `tier2/ProductHybridCoordinator`, `tier3/ProductCatalogToolAgent`) |
