@@ -24,6 +24,7 @@ public class AiTokenQuotaService {
     private final JdbcTemplate jdbc;
     private final AiQuotaProperties properties;
     private final TransactionTemplate transaction;
+    private final TransactionTemplate readTransaction;
     private final Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -37,6 +38,9 @@ public class AiTokenQuotaService {
         this.clock = clock;
         this.transaction = new TransactionTemplate(manager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.readTransaction = new TransactionTemplate(manager);
+        this.readTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.readTransaction.setReadOnly(true);
     }
 
     public boolean enabled() { return properties.isEnabled(); }
@@ -108,22 +112,40 @@ public class AiTokenQuotaService {
         jdbc.update("UPDATE ai_project_windows SET requests=requests+1,input_tokens=input_tokens+? WHERE model=? AND window_kind=? AND window_start=?", input, model, kind, ts(start));
     }
 
+    public Reservation reserveWorkerEmbedding(long inputBound) {
+        try (var ignored = AiUsageActor.systemOnly()) {
+            return reserve("EMBEDDING", inputBound, 0);
+        }
+    }
+
+    public void confirmWorkerEmbedding(Reservation reservation, long promptTokens, String measurement) {
+        if (!enabled() && reservation == null) return;
+        if (reservation == null || reservation.id == null || reservation.id.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_QUOTA_RESERVATION", "Worker quota reservation id is required.");
+        }
+        if (promptTokens < 0) {
+            throw new IllegalArgumentException("Negative token count");
+        }
+        String status = "COUNT_TOKENS".equals(measurement) ? "COUNTED" : "CONFIRMED";
+        settle(reservation.id, promptTokens, 0L, promptTokens, status, true);
+    }
+
     public void confirm(Reservation reservation, long prompt, long completion, long total) {
         if (reservation == null) return;
         if (prompt < 0 || completion < 0 || total < prompt || total < completion)
             throw new IllegalArgumentException("Invalid provider token usage");
-        settle(reservation.id, prompt, completion, total, "CONFIRMED");
+        settle(reservation.id, prompt, completion, total, "CONFIRMED", false);
     }
 
     public void confirmCountedInput(Reservation reservation, long tokens) {
         if (reservation == null) return;
         if (tokens < 0) throw new IllegalArgumentException("Negative token count");
-        settle(reservation.id, tokens, 0L, tokens, "COUNTED");
+        settle(reservation.id, tokens, 0L, tokens, "COUNTED", false);
     }
 
     /** Only use when the provider definitively rejected work before generation. */
     public void release(Reservation reservation) {
-        if (reservation != null) settle(reservation.id, 0L, 0L, 0L, "RELEASED");
+        if (reservation != null) settle(reservation.id, 0L, 0L, 0L, "RELEASED", false);
     }
 
     // Ambiguous failures remain reserved briefly. A bounded estimate replaces the hold after expiry.
@@ -132,20 +154,33 @@ public class AiTokenQuotaService {
     public void reconcileExpired() {
         if (!enabled()) return;
         List<String> ids = jdbc.queryForList("SELECT id FROM ai_token_operations WHERE status='PENDING' AND expires_at<=? ORDER BY created_at LIMIT 100", String.class, ts(clock.instant()));
-        ids.forEach(id -> settle(id, null, null, null, "ESTIMATED"));
+        ids.forEach(id -> settle(id, null, null, null, "ESTIMATED", false));
     }
 
-    private void settle(String id, Long prompt, Long completion, Long total, String status) {
+    private void settle(String id, Long prompt, Long completion, Long total, String status, boolean workerEmbeddingOnly) {
         transaction.executeWithoutResult(ignored -> {
             List<String> actors = jdbc.query("SELECT user_id FROM ai_token_operations WHERE id=?", (rs, row) -> rs.getString(1), id);
-            if (actors.isEmpty()) return;
+            if (actors.isEmpty()) {
+                if (workerEmbeddingOnly) {
+                    throw new ApiException(HttpStatus.NOT_FOUND, "QUOTA_RESERVATION_NOT_FOUND", "Quota reservation was not found.");
+                }
+                return;
+            }
             Instant now = clock.instant();
+            if (workerEmbeddingOnly && actors.getFirst() != null) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "WORKER_EMBEDDING_RESERVATION_REQUIRED",
+                        "Internal worker endpoint can only settle unattributed EMBEDDING reservations.");
+            }
             Account account = actors.getFirst() == null ? null : lockAccount(actors.getFirst(), now);
             Operation operation = jdbc.queryForObject("SELECT * FROM ai_token_operations WHERE id=? FOR UPDATE", (rs, row) ->
-                    new Operation(rs.getString("user_id"), rs.getString("model"), rs.getString("status"),
+                    new Operation(rs.getString("user_id"), rs.getString("operation_kind"), rs.getString("model"), rs.getString("status"),
                             rs.getLong("reserved_tokens"), rs.getLong("reserved_input"), rs.getLong("total_tokens"),
                             instant(rs.getTimestamp("five_start")), instant(rs.getTimestamp("week_start")),
                             instant(rs.getTimestamp("minute_start")), instant(rs.getTimestamp("day_start"))), id);
+            if (workerEmbeddingOnly && (operation.actor != null || !"EMBEDDING".equals(operation.operationKind))) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "WORKER_EMBEDDING_RESERVATION_REQUIRED",
+                        "Internal worker endpoint can only settle unattributed EMBEDDING reservations.");
+            }
             if (!operation.status.equals("PENDING") && !(operation.status.equals("ESTIMATED") && (status.equals("CONFIRMED") || status.equals("COUNTED")))) return;
             boolean pending = operation.status.equals("PENDING");
             long charge = status.equals("ESTIMATED") ? operation.reserved : total;
@@ -170,15 +205,46 @@ public class AiTokenQuotaService {
     }
 
     public Snapshot snapshot(String actor) {
-        if (!enabled()) return new Snapshot(false, clock.instant(), null, null);
-        reconcileExpired();
-        return transaction.execute(ignored -> {
-            Instant now = clock.instant();
-            Account account = lockAccount(actor, now);
-            return new Snapshot(true, now,
-                    window(account.fiveStart, FIVE_HOURS, properties.getFiveHourTokens(), account.fiveUsed, account.fiveReserved, account.fiveUncertain, now),
-                    window(account.weekStart, SEVEN_DAYS, properties.getWeeklyTokens(), account.weekUsed, account.weekReserved, account.weekUncertain, now));
-        });
+        Instant now = clock.instant();
+        if (!enabled()) return new Snapshot(false, now, null, null);
+        Account account = readTransaction.execute(ignored -> readAccount(actor, now));
+        return new Snapshot(true, now,
+                window(account.fiveStart, FIVE_HOURS, properties.getFiveHourTokens(), account.fiveUsed, account.fiveReserved, account.fiveUncertain, now),
+                window(account.weekStart, SEVEN_DAYS, properties.getWeeklyTokens(), account.weekUsed, account.weekReserved, account.weekUncertain, now));
+    }
+
+    private Account readAccount(String actor, Instant now) {
+        if (actor == null || actor.isBlank()) {
+            return new Account(null, null, 0, 0, 0, 0, 0, 0);
+        }
+        List<Account> rows = jdbc.query(
+                "SELECT five_start, week_start, five_used, week_used, five_reserved, week_reserved, five_uncertain, week_uncertain "
+                        + "FROM ai_quota_accounts WHERE user_id=?",
+                (rs, row) -> new Account(
+                        instant(rs.getTimestamp("five_start")),
+                        instant(rs.getTimestamp("week_start")),
+                        rs.getLong("five_used"),
+                        rs.getLong("week_used"),
+                        rs.getLong("five_reserved"),
+                        rs.getLong("week_reserved"),
+                        rs.getLong("five_uncertain"),
+                        rs.getLong("week_uncertain")),
+                actor);
+        if (rows.isEmpty()) {
+            return new Account(null, null, 0, 0, 0, 0, 0, 0);
+        }
+        Account account = rows.getFirst();
+        boolean fiveExpired = account.fiveStart != null && !now.isBefore(account.fiveStart.plus(FIVE_HOURS));
+        boolean weekExpired = account.weekStart != null && !now.isBefore(account.weekStart.plus(SEVEN_DAYS));
+        return new Account(
+                fiveExpired ? null : account.fiveStart,
+                weekExpired ? null : account.weekStart,
+                fiveExpired ? 0 : account.fiveUsed,
+                weekExpired ? 0 : account.weekUsed,
+                fiveExpired ? 0 : account.fiveReserved,
+                weekExpired ? 0 : account.weekReserved,
+                fiveExpired ? 0 : account.fiveUncertain,
+                weekExpired ? 0 : account.weekUncertain);
     }
 
     private Window window(Instant start, Duration duration, long limit, long used, long reserved, long uncertain, Instant now) {
@@ -205,7 +271,7 @@ public class AiTokenQuotaService {
     private static Instant instant(Timestamp value) { return value == null ? null : value.toInstant(); }
     private static long seconds(Instant now, Instant reset) { return Math.max(1, (Duration.between(now, reset).toMillis() + 999) / 1000); }
     private record Account(Instant fiveStart, Instant weekStart, long fiveUsed, long weekUsed, long fiveReserved, long weekReserved, long fiveUncertain, long weekUncertain) { }
-    private record Operation(String actor, String model, String status, long reserved, long input, long total, Instant fiveStart, Instant weekStart, Instant minute, Instant day) { }
+    private record Operation(String actor, String operationKind, String model, String status, long reserved, long input, long total, Instant fiveStart, Instant weekStart, Instant minute, Instant day) { }
     public record Reservation(String id, long reserved, String model) { }
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)
     public record Window(long limit, long used, long reserved, long uncertain, long remaining, Instant resetsAt, long resetAfterSeconds) { }

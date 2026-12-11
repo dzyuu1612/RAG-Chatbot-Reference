@@ -43,6 +43,7 @@ class AuthSecurityIntegrationTest {
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired AuthAuditLogService auditLogService;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired com.blueai.studio.service.WidgetRateLimiter widgetRateLimiter;
 
     @BeforeEach
     void cleanDatabase() {
@@ -186,6 +187,96 @@ class AuthSecurityIntegrationTest {
         mockMvc.perform(get("/actuator/metrics")
                         .header("Authorization", "Bearer " + adminLogin.get("accessToken").asText()))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void roleChangeIncrementsAuthVersionClearsActiveSessionAndRevokesExistingAccessAndRefreshTokens() throws Exception {
+        User target = save("role-change@example.test", "Role Target", UserRole.ADMIN);
+        JsonNode session = login("role-change@example.test", "StrongPassword123!");
+        String accessToken = session.get("accessToken").asText();
+        String refreshToken = session.get("refreshToken").asText();
+
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isOk());
+
+        User managed = userRepository.findById(target.getId()).orElseThrow();
+        long beforeVersion = managed.getAuthVersion();
+        assertThat(managed.getActiveSessionId()).isNotNull();
+        managed.changeRole(UserRole.USER);
+        userRepository.saveAndFlush(managed);
+
+        User reloaded = userRepository.findById(target.getId()).orElseThrow();
+        assertThat(reloaded.getAuthVersion()).isEqualTo(beforeVersion + 1);
+        assertThat(reloaded.getActiveSessionId()).isNull();
+
+        // Previously issued ADMIN access token and refresh token are immediately rejected
+        mockMvc.perform(get("/api/v1/auth/me")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"refreshToken\":\"%s\"}".formatted(refreshToken)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("SESSION_REPLACED"));
+    }
+
+    @Test
+    void loginEnforcesPerIpRateLimitAcrossDistinctEmailsAndCapsUnknownAccountAuditWrites() throws Exception {
+        String attackerIp = "203.0.113.77";
+        var spyEncoder = org.mockito.Mockito.spy(passwordEncoder);
+        var ipLimitedAuth = new com.blueai.auth.service.AuthService(
+                userRepository,
+                refreshTokenRepository,
+                spyEncoder,
+                null,
+                new com.blueai.auth.config.JwtProperties(),
+                auditLogService,
+                null,
+                widgetRateLimiter,
+                null,
+                20,
+                3,
+                2
+        );
+
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        long auditsBefore = auditLogRepository.count();
+        for (int i = 0; i < 3; i++) {
+            int attempt = i;
+            var thrown = txTemplate.execute(status -> {
+                try {
+                    ipLimitedAuth.login(
+                            new com.blueai.auth.dto.LoginRequest("nonexistent-" + attempt + "@example.test", "GuessPass123!"),
+                            attackerIp);
+                    return null;
+                } catch (com.blueai.auth.exception.ApiException ex) {
+                    return ex;
+                }
+            });
+            assertThat(thrown).isNotNull();
+            assertThat(thrown.getCode()).isEqualTo("INVALID_CREDENTIALS");
+        }
+        // Dummy BCrypt ran for all 3 unknown-email attempts
+        org.mockito.Mockito.verify(spyEncoder, org.mockito.Mockito.times(3))
+                .matches(org.mockito.ArgumentMatchers.eq("GuessPass123!"), org.mockito.ArgumentMatchers.anyString());
+
+        // 4th attempt from the same IP with a fresh email is blocked by IP rate limiter before DB or BCrypt
+        var rateLimited = txTemplate.execute(status -> {
+            try {
+                ipLimitedAuth.login(
+                        new com.blueai.auth.dto.LoginRequest("nonexistent-4@example.test", "GuessPass123!"),
+                        attackerIp);
+                return null;
+            } catch (com.blueai.auth.exception.ApiException ex) {
+                return ex;
+            }
+        });
+        assertThat(rateLimited).isNotNull();
+        assertThat(rateLimited.getStatus().value()).isEqualTo(429);
+        assertThat(rateLimited.getCode()).isEqualTo("AUTH_RATE_LIMITED");
+        // Unknown-account audit writes were bounded by unknownLoginAuditCapPerMinute=2 (not 3 or 4)
+        assertThat(auditLogRepository.count() - auditsBefore).isEqualTo(2);
     }
 
     private User save(String email, String fullName, UserRole role) {

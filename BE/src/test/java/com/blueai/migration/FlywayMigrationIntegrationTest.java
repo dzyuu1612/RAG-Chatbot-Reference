@@ -58,7 +58,11 @@ class FlywayMigrationIntegrationTest {
             "ai_quota_accounts",
             "ai_token_operations",
             "ai_project_windows",
-            "products"
+            "products",
+            "bot_hubcore_configs",
+            "customers",
+            "customer_interactions",
+            "customer_ingestion_keys"
     );
 
     @Autowired
@@ -69,7 +73,7 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void appliesFullMigrationChainAndLeavesExpectedSchemaForHibernateValidation() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("18");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("21");
         flyway.validate();
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             ProductSchemaAssertions.verify(connection);
@@ -142,7 +146,15 @@ class FlywayMigrationIntegrationTest {
                 "idx_ai_task_status_created",
                 "idx_ai_task_status_expiry_client",
                 "idx_ai_task_evidence_document",
-                "idx_gemini_usage_recorded_at"
+                "idx_gemini_usage_recorded_at",
+                "idx_customers_owner_email",
+                "idx_customers_owner_phone",
+                "idx_customers_owner_external_id",
+                "idx_customers_owner_source_session",
+                "idx_customers_owner_updated",
+                "idx_customer_interactions_customer_created",
+                "idx_customer_ingestion_keys_owner",
+                "idx_ai_token_ops_status_expires"
         );
     }
 }

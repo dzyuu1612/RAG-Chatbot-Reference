@@ -9,9 +9,11 @@ import com.blueai.ai.task.repository.IntegrationClientRepository;
 import com.blueai.ai.task.security.CredentialHasher;
 import com.blueai.ai.task.security.IntegrationSessionCipher;
 import com.blueai.auth.exception.ApiException;
+import com.blueai.quota.AiUsageActor;
 import com.blueai.rag.document.model.DocumentStatus;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.model.Bot;
 import com.blueai.studio.model.BotSession;
 import com.blueai.studio.model.BotStatus;
@@ -99,8 +101,11 @@ public class IntegrationBotService {
         String text = requiredText(body.path("input"), "text", 2000);
         String encrypted = tx.execute(status -> authorizedSession(client, sessionId, context));
         String requestId = hash(json(new TreeMap<>(context)));
-        var reply = runtimeCall(() -> runtime.message(sessionId, cipher.decrypt(sessionId, encrypted),
-                new RuntimeMessageRequest(requestId, text), "integration:" + client.clientId()));
+        final RuntimeMessageResponse reply;
+        try (var ignored = AiUsageActor.forOwner(client.ownerId(), "COMPLETION")) {
+            reply = runtimeCall(() -> runtime.message(sessionId, cipher.decrypt(sessionId, encrypted),
+                    new RuntimeMessageRequest(requestId, text), "integration:" + client.clientId()));
+        }
         // Recheck grants and ownership before exposing a newly generated or replayed answer.
         tx.executeWithoutResult(status -> authorizedSession(client, sessionId, context));
         return Map.of("sessionId", reply.sessionId(), "requestId", reply.requestId(),

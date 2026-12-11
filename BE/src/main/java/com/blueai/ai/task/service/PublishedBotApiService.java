@@ -9,7 +9,9 @@ import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.UserRole;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
+import com.blueai.quota.AiUsageActor;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
+import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.model.Bot;
 import com.blueai.studio.model.BotRelease;
 import com.blueai.studio.repository.BotRepository;
@@ -126,8 +128,11 @@ public class PublishedBotApiService {
             return Map.of("id", created.sessionId(), "token", encrypted);
         });
         String id = binding.get("id");
-        var reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
-                new RuntimeMessageRequest(hash(messageId), text));
+        final RuntimeMessageResponse reply;
+        try (var ignored = AiUsageActor.forOwner(principal.ownerId(), "COMPLETION")) {
+            reply = runtime.integrationMessage(id, cipher.decrypt(id, binding.get("token")),
+                    new RuntimeMessageRequest(hash(messageId), text));
+        }
         tx.executeWithoutResult(status -> requireLiveKey(principal));
         return Map.of("answer", reply.result().message(), "fallback", reply.result().fallback(),
                 "userId", userId, "conversationId", conversationId, "messageId", messageId,

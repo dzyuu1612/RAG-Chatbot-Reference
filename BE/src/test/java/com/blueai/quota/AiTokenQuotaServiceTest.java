@@ -24,7 +24,10 @@ class AiTokenQuotaServiceTest {
 
     @BeforeEach void setup() {
         var source = source();
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V15__ai_token_quota.sql")).execute(source);
+        new ResourceDatabasePopulator(
+                new ClassPathResource("db/migration/V15__ai_token_quota.sql"),
+                new ClassPathResource("db/migration/V21__p0_quota_index_and_hardening.sql")
+        ).execute(source);
         jdbc = new JdbcTemplate(source);
         properties = new AiQuotaProperties();
         properties.setEnabled(true);
@@ -77,6 +80,7 @@ class AiTokenQuotaServiceTest {
         var pending = reserve("one", 200, 0);
         quota.confirm(reserve("one", 100, 0), 100, 0, 100);
         now.set(now.get().plus(Duration.ofHours(5)));
+        quota.reconcileExpired();
         // The expired pending request becomes an estimate in its original weekly window.
         var view = quota.snapshot("one");
         assertThat(view.fiveHour().used()).isZero();
@@ -93,12 +97,37 @@ class AiTokenQuotaServiceTest {
     @Test void ambiguousFailureHasBoundedHoldAndExplicitEstimate() {
         reserve("one", 300, 100);
         now.set(now.get().plusSeconds(301));
+        // snapshot() is strictly read-only and does not trigger background expiry settlement on GET
+        var beforeReconcile = quota.snapshot("one");
+        assertThat(beforeReconcile.fiveHour().reserved()).isEqualTo(400);
+        assertThat(beforeReconcile.fiveHour().used()).isZero();
+        quota.reconcileExpired();
         var view = quota.snapshot("one");
         assertThat(view.fiveHour().reserved()).isZero();
         assertThat(view.fiveHour().used()).isEqualTo(400);
         assertThat(view.fiveHour().uncertain()).isEqualTo(400);
         quota.reconcileExpired();
         assertThat(quota.snapshot("one").fiveHour().used()).isEqualTo(400);
+    }
+
+    @Test void snapshotIsStrictlyReadOnlyAndWorkerConfirmRejectsNonEmbeddingUserOperations() {
+        var untouched = quota.snapshot("never-seen-user");
+        assertThat(untouched.enabled()).isTrue();
+        assertThat(untouched.fiveHour().used()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ai_quota_accounts", Integer.class))
+                .as("read-only snapshot must never insert rows into ai_quota_accounts")
+                .isZero();
+
+        var userCompletion = reserve("one", 120, 40);
+        assertThatThrownBy(() -> quota.confirmWorkerEmbedding(userCompletion, 10, "COUNT_TOKENS"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        err -> assertThat(err.getCode()).isEqualTo("WORKER_EMBEDDING_RESERVATION_REQUIRED"));
+        assertThat(quota.snapshot("one").fiveHour().reserved()).isEqualTo(160);
+
+        var workerEmbedding = quota.reserveWorkerEmbedding(80);
+        quota.confirmWorkerEmbedding(workerEmbedding, 25, "COUNT_TOKENS");
+        assertThat(jdbc.queryForObject("SELECT status FROM ai_token_operations WHERE id=?", String.class, workerEmbedding.id()))
+                .isEqualTo("COUNTED");
     }
 
     @Test void concurrentTabsCannotOverbookAnAccount() throws Exception {

@@ -8,6 +8,7 @@ import com.blueai.ai.task.provider.AiCompletionProvider;
 import com.blueai.ai.task.provider.AiRetrievalProvider;
 import com.blueai.ai.task.repository.AiTaskRepository;
 import com.blueai.ai.task.repository.IntegrationClientRepository;
+import com.blueai.quota.AiUsageActor;
 import com.blueai.rag.document.repository.RagDocumentRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.dao.DuplicateKeyException;
@@ -89,7 +90,7 @@ public class AiTaskService {
 
         Map<String, Object> result;
         Instant deadline = claim.deadline;
-        try {
+        try (var ignored = AiUsageActor.forOwner(client.ownerId(), "COMPLETION")) {
             // Provider calls deliberately run outside a database transaction.
             result = runner.execute(client, id, parsed, deadline);
             runner.assertTaskAccess(client, parsed);
