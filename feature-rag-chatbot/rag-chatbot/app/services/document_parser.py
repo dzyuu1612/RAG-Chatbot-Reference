@@ -1,8 +1,9 @@
-"""Extract structured segments and text from supported uploaded document formats."""
+"""Extract structured segments and text from supported uploaded document formats with bounds."""
 
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
 
 from docx import Document as DocxDocument
@@ -11,6 +12,15 @@ from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
 MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 500
+MAX_EXTRACTED_CHARS = 1_500_000
+MAX_CHUNKS_PER_DOCUMENT = 1_500
+MAX_DOCX_ENTRIES = 2048
+MAX_DOCX_EXPANDED_BYTES = 64 * 1024 * 1024
+MAX_DOCX_ENTRY_BYTES = 16 * 1024 * 1024
+DOCX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
 _CONTEXT_PREFIX_MAX_CHARS = 180
 _DOCX_HEADER_MAX_CHARS = 80
 _CSV_PRIORITY_COLUMNS = (
@@ -22,9 +32,7 @@ _CSV_PRIORITY_COLUMNS = (
     "category",
     "id",
 )
-_DOCX_MIME_TYPE = (
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-)
+_DOCX_MIME_TYPE = DOCX_CONTENT_TYPE
 
 
 @dataclass(frozen=True)
@@ -92,8 +100,16 @@ def _build_row_context_prefix(
     return _truncate_prefix(section or ident)
 
 
+def _check_extracted_char_limit(total_chars: int) -> None:
+    if total_chars > MAX_EXTRACTED_CHARS:
+        raise ValueError(
+            f"Extracted document text exceeds the {MAX_EXTRACTED_CHARS}-character limit."
+        )
+
+
 def _extract_txt_segments(content: bytes) -> list[ParsedSegment]:
     decoded = content.decode("utf-8-sig")
+    _check_extracted_char_limit(len(decoded))
     if not decoded.strip():
         raise ValueError("Text document is empty.")
     return [ParsedSegment(text=decoded, preserve_whole=False)]
@@ -101,6 +117,7 @@ def _extract_txt_segments(content: bytes) -> list[ParsedSegment]:
 
 def _extract_md_segments(content: bytes) -> list[ParsedSegment]:
     decoded = content.decode("utf-8-sig")
+    _check_extracted_char_limit(len(decoded))
     if not decoded.strip():
         raise ValueError("Markdown document is empty.")
 
@@ -189,6 +206,7 @@ def _detect_csv_dialect(decoded: str) -> type[csv.Dialect] | csv.Dialect:
 
 def _extract_csv_segments(content: bytes) -> list[ParsedSegment]:
     decoded = content.decode("utf-8-sig")
+    _check_extracted_char_limit(len(decoded))
     if not decoded.strip():
         raise ValueError("CSV document is empty.")
 
@@ -207,6 +225,7 @@ def _extract_csv_segments(content: bytes) -> list[ParsedSegment]:
         raise ValueError("CSV document must have a header row.")
 
     segments: list[ParsedSegment] = []
+    total_chars = 0
     for row_number, row in enumerate(reader, start=1):
         if not any(value.strip() for value in row):
             continue
@@ -221,6 +240,8 @@ def _extract_csv_segments(content: bytes) -> list[ParsedSegment]:
         ]
         fields = [f"{col}: {val}" for col, val in pairs]
         record = f"CSV row {row_number}\n" + "\n".join(fields)
+        total_chars += len(record) + (2 if segments else 0)
+        _check_extracted_char_limit(total_chars)
         segments.append(
             ParsedSegment(
                 text=record,
@@ -236,14 +257,26 @@ def _extract_csv_segments(content: bytes) -> list[ParsedSegment]:
 
 
 def _extract_pdf_segments(content: bytes) -> list[ParsedSegment]:
+    reader = PdfReader(io.BytesIO(content))
+    if getattr(reader, "is_encrypted", False):
+        raise ValueError("Encrypted PDF documents are not supported.")
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds the {MAX_PDF_PAGES}-page limit.")
+
     segments: list[ParsedSegment] = []
-    for page_number, page in enumerate(PdfReader(io.BytesIO(content)).pages, start=1):
+    total_chars = 0
+    for page_number, page in enumerate(reader.pages, start=1):
+        if page_number > MAX_PDF_PAGES:
+            raise ValueError(f"PDF exceeds the {MAX_PDF_PAGES}-page limit.")
         raw_text = page.extract_text() or ""
+        _check_extracted_char_limit(total_chars + len(raw_text))
         normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
         lines = [line.rstrip() for line in normalized.split("\n")]
         cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines).strip())
         if not cleaned:
             continue
+        total_chars += len(cleaned) + (2 if segments else 0)
+        _check_extracted_char_limit(total_chars)
         segments.append(
             ParsedSegment(
                 text=cleaned,
@@ -255,6 +288,82 @@ def _extract_pdf_segments(content: bytes) -> list[ParsedSegment]:
     if not segments:
         raise ValueError("PDF document contains no extractable text.")
     return segments
+
+
+def _is_safe_zip_entry_name(name: str) -> bool:
+    if not name or name.startswith("/") or "\\" in name or ":" in name:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        return False
+    for segment in name.split("/"):
+        if segment in {".", ".."}:
+            return False
+    return True
+
+
+def _validate_docx_archive(content: bytes) -> None:
+    seen_names: set[str] = set()
+    total_expanded = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            infos = archive.infolist()
+            if len(infos) > MAX_DOCX_ENTRIES:
+                raise ValueError("DOCX archive exceeds maximum entry count.")
+            for info in infos:
+                name = info.filename
+                if (
+                    name in seen_names
+                    or len(seen_names) >= MAX_DOCX_ENTRIES
+                    or not _is_safe_zip_entry_name(name)
+                ):
+                    raise ValueError("DOCX archive contains invalid entry names.")
+                seen_names.add(name)
+                lowered_name = name.lower()
+                if lowered_name.endswith("vbaproject.bin") or lowered_name.startswith(
+                    "word/embeddings/"
+                ):
+                    raise ValueError(
+                        "Macros and embedded objects are not supported in DOCX files."
+                    )
+                if info.file_size < 0 or info.file_size > MAX_DOCX_ENTRY_BYTES:
+                    raise ValueError(
+                        "DOCX archive entry exceeds safe extraction limits."
+                    )
+                if info.is_dir():
+                    continue
+                inspect_xml = (
+                    lowered_name.startswith("word/") and lowered_name.endswith(".xml")
+                ) or lowered_name.endswith((".xml", ".rels"))
+                entry_bytes = 0
+                prev_tail = b""
+                with archive.open(info) as stream:
+                    while True:
+                        chunk = stream.read(8192)
+                        if not chunk:
+                            break
+                        entry_bytes += len(chunk)
+                        total_expanded += len(chunk)
+                        if (
+                            entry_bytes > MAX_DOCX_ENTRY_BYTES
+                            or total_expanded > MAX_DOCX_EXPANDED_BYTES
+                        ):
+                            raise ValueError(
+                                "DOCX archive exceeds safe extraction limits."
+                            )
+                        if inspect_xml:
+                            window = (prev_tail + chunk).lower()
+                            if b"<!doctype" in window or b"<!entity" in window:
+                                raise ValueError(
+                                    "XML DTD and entity declarations are forbidden in DOCX files."
+                                )
+                            prev_tail = window[-32:]
+                if entry_bytes != info.file_size:
+                    raise ValueError("DOCX archive contains inconsistent entry sizes.")
+            required = {"[Content_Types].xml", "_rels/.rels", "word/document.xml"}
+            if not required.issubset(seen_names):
+                raise ValueError("Uploaded archive is not a valid DOCX package.")
+    except zipfile.BadZipFile as error:
+        raise ValueError("Malformed DOCX archive.") from error
 
 
 def _docx_heading_level(paragraph: Paragraph) -> int | None:
@@ -297,22 +406,39 @@ def _is_structured_table(rows: list[list[str]]) -> bool:
 
 
 def _extract_docx_segments(content: bytes) -> list[ParsedSegment]:
+    _validate_docx_archive(content)
     doc = DocxDocument(io.BytesIO(content))
     segments: list[ParsedSegment] = []
     heading_stack: list[tuple[int, str]] = []
     prose_buffer: list[str] = []
+    total_chars = 0
+    prose_chars = 0
 
     def current_heading_path() -> str:
         return " > ".join(title for _, title in heading_stack)
 
+    def append_prose_line(value: str) -> None:
+        nonlocal prose_chars
+        prose_chars += len(value) + (1 if prose_buffer else 0)
+        _check_extracted_char_limit(total_chars + prose_chars)
+        prose_buffer.append(value)
+
+    def append_segment(segment: ParsedSegment) -> None:
+        nonlocal total_chars
+        total_chars += len(segment.text) + (2 if segments else 0)
+        _check_extracted_char_limit(total_chars)
+        segments.append(segment)
+
     def flush_prose() -> None:
+        nonlocal prose_chars
         text = "\n".join(prose_buffer).strip()
         prose_buffer.clear()
+        prose_chars = 0
         if not text:
             return
         heading_path = current_heading_path()
         metadata: dict[str, object] = {"section": heading_path} if heading_path else {}
-        segments.append(
+        append_segment(
             ParsedSegment(
                 text=text,
                 metadata=metadata,
@@ -332,7 +458,7 @@ def _extract_docx_segments(content: bytes) -> list[ParsedSegment]:
                 while heading_stack and heading_stack[-1][0] >= level:
                     heading_stack.pop()
                 heading_stack.append((level, text))
-            prose_buffer.append(text)
+            append_prose_line(text)
         elif isinstance(block, Table):
             rows = _extract_docx_table_rows(block)
             if not rows:
@@ -360,7 +486,7 @@ def _extract_docx_segments(content: bytes) -> list[ParsedSegment]:
                     metadata: dict[str, object] = {"table_row": idx}
                     if heading_path:
                         metadata["section"] = heading_path
-                    segments.append(
+                    append_segment(
                         ParsedSegment(
                             text=record,
                             metadata=metadata,
@@ -374,7 +500,7 @@ def _extract_docx_segments(content: bytes) -> list[ParsedSegment]:
                 for row in rows:
                     line = " | ".join(cell for cell in row if cell)
                     if line:
-                        prose_buffer.append(line)
+                        append_prose_line(line)
 
     flush_prose()
     if not segments:

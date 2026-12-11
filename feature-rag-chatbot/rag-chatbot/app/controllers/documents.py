@@ -12,7 +12,7 @@ router = APIRouter()
 
 
 @router.post("/v1/internal/ingest/run", status_code=202)
-def trigger_ingest(
+async def trigger_ingest(
     x_worker_api_key: str | None = Header(default=None),
 ) -> dict[str, str]:
     """Woken by the web app right after an upload. Authenticated with the shared worker
