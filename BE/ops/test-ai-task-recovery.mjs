@@ -63,6 +63,7 @@ try {
   await waitFor(() => sql('SELECT 1') === '1', 'disposable MySQL');
   docker('run', '-d', '--name', backend, '--network', network, '-p', '127.0.0.1::8080',
     '--user', '10001', '-v', `${artifactVolume}:/artifacts:ro`,
+    '-e', 'SPRING_PROFILES_ACTIVE=local',
     '-e', 'SPRING_DATASOURCE_URL=jdbc:mysql://fixture-db:3306/blueai_crash_test?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC',
     '-e', 'SPRING_DATASOURCE_USERNAME=root', '-e', 'SPRING_DATASOURCE_PASSWORD=ci-disposable-root-password',
     '-e', 'APP_BOOTSTRAP_ADMIN_EMAIL=crash-admin@example.test', '-e', 'APP_BOOTSTRAP_ADMIN_PASSWORD=FixtureAdmin123!',

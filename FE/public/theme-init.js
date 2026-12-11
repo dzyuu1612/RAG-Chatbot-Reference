@@ -1,6 +1,10 @@
 (() => {
   let storedTheme = null;
-  try { storedTheme = window.localStorage.getItem('blueai-theme'); } catch {}
+  try {
+    storedTheme = window.localStorage.getItem('blueai-theme');
+  } catch {
+    // Ignore localStorage access errors in restricted browsing contexts.
+  }
   const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   const isDark = storedTheme === 'dark' || (storedTheme !== 'light' && prefersDark);
   document.documentElement.classList.toggle('dark', isDark);

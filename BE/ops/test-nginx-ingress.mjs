@@ -48,7 +48,12 @@ const backendScript = `
     req.on('end', () => {
       res.setHeader('content-type', 'application/json');
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
-      res.end(JSON.stringify({path:req.url, bytes, forwardedFor:req.headers['x-forwarded-for']}));
+      res.end(JSON.stringify({
+        path: req.url,
+        bytes,
+        forwardedFor: req.headers['x-forwarded-for'],
+        forwardedProto: req.headers['x-forwarded-proto'],
+      }));
     });
   }).listen(8080, '0.0.0.0');
 `;
@@ -79,6 +84,8 @@ try {
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(response.headers.get('x-frame-options'), 'DENY');
     assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(response.headers.get('permissions-policy'), /camera=\(\)/);
+    assert.equal(response.headers.get('cross-origin-opener-policy'), 'same-origin');
   };
 
   let ready = false;
@@ -140,9 +147,14 @@ try {
     const baseline = (await (await request(path, { method: 'POST', body: '{}' })).json()).forwardedFor;
     assert(isIP(baseline), `${path}: baseline forwarded address must be one valid IP`);
     const forged = await request(path, {
-      method: 'POST', body: '{}', headers: { 'x-forwarded-for': '203.0.113.123, 198.51.100.7' },
+      method: 'POST', body: '{}', headers: {
+        'x-forwarded-for': '203.0.113.123, 198.51.100.7',
+        'x-forwarded-proto': 'https',
+      },
     });
-    assert.equal((await forged.json()).forwardedFor, baseline, `${path}: forwarded header was appended instead of replaced`);
+    const forgedBody = await forged.json();
+    assert.equal(forgedBody.forwardedFor, baseline, `${path}: forwarded header was appended instead of replaced`);
+    assert.equal(forgedBody.forwardedProto, 'https', `${path}: X-Forwarded-Proto was not preserved`);
   }
 
   for (let i = 0; i < 10; i++) {
