@@ -11,15 +11,49 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.zip.ZipFile;
 
 /** Bounded format checks before a document is queued; not an antivirus or full parser. */
-final class DocumentContentValidator {
+public final class DocumentContentValidator {
     private static final long MAX_EXPANDED_BYTES = 64L * 1024 * 1024;
     private static final long MAX_ENTRY_BYTES = 16L * 1024 * 1024;
     private static final int MAX_ENTRIES = 2048;
+    private static final int PDF_TRAILER_WINDOW_BYTES = 4096;
+    private static final int MAX_PDF_OBJECTS = 25_000;
+    private static final int MAX_PDF_OBJ_STREAMS = 1_000;
+    private static final Pattern PDF_ENCRYPT_PATTERN = Pattern.compile("/Encrypt(?=[\\s<\\[/(0-9])");
+    private static final int DEFAULT_CHUNK_SIZE = 1_000;
+    private static final int DEFAULT_CHUNK_OVERLAP = 150;
+    private static final int MIN_CHUNK_SIZE = 200;
+    private static final int MAX_CHUNK_SIZE = 4_000;
 
     private DocumentContentValidator() { }
+
+    record ChunkSettings(int chunkSize, int chunkOverlap) { }
+
+    static ChunkSettings validateChunkSettings(Integer requestedChunkSize, Integer requestedChunkOverlap) {
+        int chunkSize = requestedChunkSize == null ? DEFAULT_CHUNK_SIZE : requestedChunkSize;
+        if (chunkSize < MIN_CHUNK_SIZE || chunkSize > MAX_CHUNK_SIZE) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_CHUNK_SIZE",
+                    "chunkSize must be between 200 and 4000 characters."
+            );
+        }
+        int maxChunkOverlap = chunkSize / 4;
+        int chunkOverlap = requestedChunkOverlap == null
+                ? Math.min(DEFAULT_CHUNK_OVERLAP, maxChunkOverlap)
+                : requestedChunkOverlap;
+        if (chunkOverlap < 0 || chunkOverlap > maxChunkOverlap) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_CHUNK_OVERLAP",
+                    "chunkOverlap must be between 0 and chunkSize / 4 (at most " + maxChunkOverlap + ")."
+            );
+        }
+        return new ChunkSettings(chunkSize, chunkOverlap);
+    }
 
     static void validate(Path file, String extension) throws IOException {
         switch (extension) {
@@ -31,11 +65,85 @@ final class DocumentContentValidator {
 
     private static void validatePdf(Path file) throws IOException {
         try (var input = Files.newInputStream(file)) {
-            String header = new String(input.readNBytes(8), StandardCharsets.US_ASCII);
+            byte[] headerBytes = input.readNBytes(8);
+            String header = new String(headerBytes, StandardCharsets.US_ASCII);
             if (!header.matches("%PDF-[12]\\.[0-9]")) {
                 throw invalid("The PDF signature is invalid.");
             }
+
+            byte[] tail = new byte[PDF_TRAILER_WINDOW_BYTES];
+            int tailLen = headerBytes.length;
+            System.arraycopy(headerBytes, 0, tail, 0, headerBytes.length);
+
+            String prevEncryptTail = new String(headerBytes, StandardCharsets.ISO_8859_1);
+            String prevEndobjTail = prevEncryptTail.length() > 5
+                    ? prevEncryptTail.substring(prevEncryptTail.length() - 5)
+                    : prevEncryptTail;
+            String prevObjStmTail = prevEncryptTail.length() > 6
+                    ? prevEncryptTail.substring(prevEncryptTail.length() - 6)
+                    : prevEncryptTail;
+
+            long objectCount = 0;
+            long objStreamCount = 0;
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                if (read == 0) {
+                    continue;
+                }
+                if (read >= PDF_TRAILER_WINDOW_BYTES) {
+                    System.arraycopy(buffer, read - PDF_TRAILER_WINDOW_BYTES, tail, 0, PDF_TRAILER_WINDOW_BYTES);
+                    tailLen = PDF_TRAILER_WINDOW_BYTES;
+                } else {
+                    int keep = Math.min(tailLen, PDF_TRAILER_WINDOW_BYTES - read);
+                    if (keep > 0 && tailLen > keep) {
+                        System.arraycopy(tail, tailLen - keep, tail, 0, keep);
+                    }
+                    System.arraycopy(buffer, 0, tail, keep, read);
+                    tailLen = keep + read;
+                }
+
+                String chunk = new String(buffer, 0, read, StandardCharsets.ISO_8859_1);
+                String encryptWindow = prevEncryptTail + chunk;
+                if (PDF_ENCRYPT_PATTERN.matcher(encryptWindow).find()) {
+                    throw invalid("Encrypted PDF documents are not supported.");
+                }
+                prevEncryptTail = encryptWindow.length() > 16
+                        ? encryptWindow.substring(encryptWindow.length() - 16)
+                        : encryptWindow;
+
+                String endobjWindow = prevEndobjTail + chunk;
+                objectCount += countOccurrences(endobjWindow, "endobj");
+                prevEndobjTail = endobjWindow.length() > 5
+                        ? endobjWindow.substring(endobjWindow.length() - 5)
+                        : endobjWindow;
+
+                String objStmWindow = prevObjStmTail + chunk;
+                objStreamCount += countOccurrences(objStmWindow, "/ObjStm");
+                prevObjStmTail = objStmWindow.length() > 6
+                        ? objStmWindow.substring(objStmWindow.length() - 6)
+                        : objStmWindow;
+
+                if (objectCount > MAX_PDF_OBJECTS || objStreamCount > MAX_PDF_OBJ_STREAMS) {
+                    throw invalid("The PDF structure exceeds safe object limits.");
+                }
+            }
+
+            String trailerWindow = new String(tail, 0, tailLen, StandardCharsets.ISO_8859_1);
+            if (!trailerWindow.contains("%%EOF")) {
+                throw invalid("The PDF trailer is missing or truncated.");
+            }
         }
+    }
+
+    private static int countOccurrences(String text, String token) {
+        int count = 0;
+        int index = 0;
+        while ((index = text.indexOf(token, index)) != -1) {
+            count++;
+            index += token.length();
+        }
+        return count;
     }
 
     private static void validateText(Path file) throws IOException {

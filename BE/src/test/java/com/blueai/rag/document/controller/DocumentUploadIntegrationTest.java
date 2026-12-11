@@ -427,6 +427,60 @@ class DocumentUploadIntegrationTest {
                 .andExpect(jsonPath("$.code").value("DOCUMENT_FILE_NOT_FOUND"));
     }
 
+    @Test
+    void rejectsStrideOneChunkOverlapAmplificationAndAcceptsTwentyFivePercentCap() throws Exception {
+        String token = registerAndGetAccessToken();
+        MockMultipartFile file = new MockMultipartFile("file", "guide.txt", "text/plain", "safe chunking test".getBytes());
+
+        mockMvc.perform(multipart("/api/v1/documents")
+                        .file(file)
+                        .param("chunkSize", "200")
+                        .param("chunkOverlap", "199")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_CHUNK_OVERLAP"));
+        assertNoDocumentStored();
+
+        mockMvc.perform(multipart("/api/v1/documents")
+                        .file(file)
+                        .param("chunkSize", "200")
+                        .param("chunkOverlap", "50")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.requestedChunkSize").value(200))
+                .andExpect(jsonPath("$.requestedChunkOverlap").value(50));
+    }
+
+    @Test
+    void acceptsValidPdfWithEofTrailerAndRejectsTruncatedOrEncryptedPdfs() throws Exception {
+        String token = registerAndGetAccessToken();
+        byte[] validPdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] truncatedPdf = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] encryptedPdf = "%PDF-1.4\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\n%%EOF\n"
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+        mockMvc.perform(multipart("/api/v1/documents")
+                        .file(new MockMultipartFile("file", "truncated.pdf", "application/pdf", truncatedPdf))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILE_CONTENT"));
+
+        mockMvc.perform(multipart("/api/v1/documents")
+                        .file(new MockMultipartFile("file", "encrypted.pdf", "application/pdf", encryptedPdf))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_FILE_CONTENT"));
+        assertNoDocumentStored();
+
+        mockMvc.perform(multipart("/api/v1/documents")
+                        .file(new MockMultipartFile("file", "valid.pdf", "application/pdf", validPdf))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.contentType").value("application/pdf"));
+    }
+
     private void assertNoDocumentStored() throws Exception {
         assertThat(documentRepository.count()).isZero();
         if (Files.exists(TEST_STORAGE)) {
