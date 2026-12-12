@@ -321,7 +321,91 @@ public class CustomerChatCaptureService {
                 // Ignore malformed optional context
             }
         }
+        if (reqJson != null && reqJson.path("context").isObject()) {
+            mergeCepContext(merged, reqJson.path("context"));
+        }
         return merged;
+    }
+
+    private void mergeCepContext(Map<String, Object> merged, JsonNode contextNode) {
+        try {
+            byte[] ctxBytes = objectMapper.writeValueAsBytes(contextNode);
+            if (ctxBytes.length > MAX_CONTEXT_HEADER_BYTES) {
+                return;
+            }
+        } catch (Exception ignored) {
+            return;
+        }
+        JsonNode profileNode = contextNode.path("customer_profile");
+        if (profileNode.isObject()) {
+            putIfMissingOrBlank(merged, "externalId", textOrNull(profileNode, "customer_id"),
+                    "externalId", "customerId", "userId", "id");
+            putIfMissingOrBlank(merged, "fullName", textOrNull(profileNode, "name"),
+                    "fullName", "name", "customerName");
+            putIfMissingOrBlank(merged, "phone", textOrNull(profileNode, "phone"),
+                    "phone", "phoneNumber", "customerPhone", "mobile");
+            putIfMissingOrBlank(merged, "email", textOrNull(profileNode, "email"),
+                    "email", "customerEmail");
+        }
+        String channelType = textOrNull(contextNode, "channel_type");
+        if (hasText(channelType) && !hasCustomAttribute(merged, "cepChannelType")) {
+            Map<String, Object> customAttrs = new LinkedHashMap<>();
+            Object existingCustom = merged.get("customAttributes");
+            if (existingCustom instanceof Map<?, ?> existingMap) {
+                for (Map.Entry<?, ?> entry : existingMap.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        customAttrs.put(entry.getKey().toString(), entry.getValue());
+                    }
+                }
+            }
+            customAttrs.put("cepChannelType", channelType);
+            merged.put("customAttributes", customAttrs);
+        }
+    }
+
+    private static void putIfMissingOrBlank(
+            Map<String, Object> map,
+            String targetKey,
+            String value,
+            String... aliases
+    ) {
+        if (!hasText(value) || hasNonBlankKey(map, aliases)) {
+            return;
+        }
+        map.put(targetKey, value);
+    }
+
+    private static boolean hasNonBlankKey(Map<String, Object> map, String... aliases) {
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) {
+                continue;
+            }
+            String key = entry.getKey().trim();
+            for (String alias : aliases) {
+                if (key.equalsIgnoreCase(alias) && hasText(entry.getValue().toString())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasCustomAttribute(Map<String, Object> merged, String attrKey) {
+        if (hasNonBlankKey(merged, attrKey)) {
+            return true;
+        }
+        Object nested = merged.get("customAttributes");
+        if (nested instanceof Map<?, ?> nestedMap) {
+            for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                if (entry.getKey() != null
+                        && entry.getValue() != null
+                        && entry.getKey().toString().trim().equalsIgnoreCase(attrKey)
+                        && hasText(entry.getValue().toString())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static String extractSessionIdFromPath(String path) {

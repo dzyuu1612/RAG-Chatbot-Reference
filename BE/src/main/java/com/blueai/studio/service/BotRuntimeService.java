@@ -12,6 +12,7 @@ import com.blueai.rag.chat.service.RagChatService.WidgetCoreReply;
 import com.blueai.rag.chat.service.LlmChatMessage;
 import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.rag.chat.locale.BilingualReplyService;
+import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.studio.config.WidgetProtectionProperties;
 import com.blueai.studio.dto.BotStudioDtos.CreateWidgetSessionResponse;
 import com.blueai.studio.dto.BotStudioDtos.PreviewContext;
@@ -43,6 +44,8 @@ import java.util.UUID;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 @Service
 public class BotRuntimeService {
@@ -200,14 +203,52 @@ public class BotRuntimeService {
             RuntimeMessageRequest request,
             String clientAddress
     ) {
-        return messageInternal(sessionId, accessToken, request, clientAddress, true);
+        return messageInternal(sessionId, accessToken, request, clientAddress, true).response();
     }
 
     public RuntimeMessageResponse integrationMessage(String sessionId, String accessToken, RuntimeMessageRequest request) {
+        return integrationTurn(sessionId, accessToken, request).response();
+    }
+
+    public IntegrationTurnResult integrationTurn(String sessionId, String accessToken, RuntimeMessageRequest request) {
         return messageInternal(sessionId, accessToken, request, "integration", false);
     }
 
-    private RuntimeMessageResponse messageInternal(String sessionId, String accessToken,
+    public IntegrationTurnResult recordIntegrationDirectTurn(
+            String sessionId,
+            String accessToken,
+            String requestId,
+            String userText,
+            String assistantText,
+            boolean fallback,
+            UnaryOperator<PreviewContext> contextUpdater
+    ) {
+        if (requestId == null || requestId.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "requestId is required.");
+        }
+        String trimmedUser = userText == null ? "" : userText.trim();
+        String digest = sha256(trimmedUser);
+
+        BotRuntimeTransactionBoundary.PreLockCheck preLock =
+                txBoundary.loadPreLockContext(sessionId, accessToken, requestId, digest);
+        if (preLock.replayedResponse() != null) {
+            return replayResult(sessionId, preLock.replayedResponse());
+        }
+        RuntimeMessageResponse raceReplay = txBoundary.checkRaceReplay(sessionId, requestId, digest);
+        if (raceReplay != null) {
+            return replayResult(sessionId, raceReplay);
+        }
+
+        return commitLockedTurn(sessionId, requestId, trimmedUser, digest, preLock.turnCount(), phase1 -> {
+            PreviewContext updatedCtx = contextUpdater != null
+                    ? contextUpdater.apply(phase1.state().dialogContext())
+                    : phase1.state().dialogContext();
+            AnswerStatus status = fallback ? AnswerStatus.SAFE_FALLBACK : AnswerStatus.ANSWERED;
+            return new ComputedTurn(updatedCtx, new PublicRuntimeOutput(assistantText, fallback, status, requestId));
+        });
+    }
+
+    private IntegrationTurnResult messageInternal(String sessionId, String accessToken,
             RuntimeMessageRequest request, String clientAddress, boolean widget) {
         String trimmedMessage = request.message().trim();
         String digest = sha256(trimmedMessage);
@@ -215,7 +256,7 @@ public class BotRuntimeService {
         BotRuntimeTransactionBoundary.PreLockCheck preLock =
                 txBoundary.loadPreLockContext(sessionId, accessToken, request.requestId(), digest);
         if (preLock.replayedResponse() != null) {
-            return preLock.replayedResponse();
+            return replayResult(sessionId, preLock.replayedResponse());
         }
 
         WidgetState currentState = preLock.state();
@@ -237,7 +278,7 @@ public class BotRuntimeService {
 
         RuntimeMessageResponse raceReplay = txBoundary.checkRaceReplay(sessionId, request.requestId(), digest);
         if (raceReplay != null) {
-            return raceReplay;
+            return replayResult(sessionId, raceReplay);
         }
         if (widget) {
             WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
@@ -263,11 +304,32 @@ public class BotRuntimeService {
                         WidgetProtectionMetrics.Scope.MESSAGE
                 );
                 txBoundary.persistDuplicateReplayTurn(sessionId, request.requestId(), digest, txBoundary.writeJson(replayed));
-                return replayed;
+                return replayResult(sessionId, replayed);
             }
         }
 
-        if (preLock.turnCount() >= protectionProperties.getMaxMessagesPerSession()) {
+        return commitLockedTurn(sessionId, request.requestId(), trimmedMessage, digest, preLock.turnCount(), phase1 -> {
+            // Phase 2 (Zero outer DB transaction held): compute Dialog/Tier-1..3/RAG/LLM/Bilingual
+            // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
+            RuntimeResponse result;
+            try (AiUsageActor.Scope ignored = (phase1.ownerId() == null || phase1.ownerId().isBlank())
+                    ? () -> { }
+                    : AiUsageActor.forOwner(phase1.ownerId())) {
+                result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage);
+            }
+            return new ComputedTurn(result.context(), PublicRuntimeOutput.from(result).withRequestId(request.requestId()));
+        });
+    }
+
+    private IntegrationTurnResult commitLockedTurn(
+            String sessionId,
+            String requestId,
+            String trimmedMessage,
+            String digest,
+            long preLockTurnCount,
+            Function<BotRuntimeTransactionBoundary.Phase1Context, ComputedTurn> producer
+    ) {
+        if (preLockTurnCount >= protectionProperties.getMaxMessagesPerSession()) {
             protectionMetrics.record(
                     WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
                     WidgetProtectionMetrics.Scope.MESSAGE
@@ -282,9 +344,9 @@ public class BotRuntimeService {
         try (WidgetSessionRequestCoordinator.LockHandle lock = requestCoordinator.tryAcquire(sessionId)) {
             if (!lock.acquired()) {
                 RuntimeMessageResponse completedReplay =
-                        txBoundary.findCompletedReplayOnLockTimeout(sessionId, request.requestId(), digest);
+                        txBoundary.findCompletedReplayOnLockTimeout(sessionId, requestId, digest);
                 if (completedReplay != null) {
-                    return completedReplay;
+                    return replayResult(sessionId, completedReplay);
                 }
                 protectionMetrics.record(
                         WidgetProtectionMetrics.Event.REQUEST_IN_PROGRESS,
@@ -300,48 +362,55 @@ public class BotRuntimeService {
             // Phase 1 (Short read transaction): check idempotency, load BotSession/BotRelease/BotSnapshot
             // and session state, validate expiry & turn limits, then release the JDBC connection immediately.
             BotRuntimeTransactionBoundary.Phase1Context phase1 =
-                    txBoundary.loadPhase1Context(sessionId, request.requestId(), digest);
+                    txBoundary.loadPhase1Context(sessionId, requestId, digest);
             if (phase1.replayedResponse() != null) {
-                return phase1.replayedResponse();
+                return replayResult(sessionId, phase1.replayedResponse());
             }
 
-            // Phase 2 (Zero outer DB transaction held): compute Dialog/Tier-1..3/RAG/LLM/Bilingual
-            // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
-            RuntimeResponse result;
-            try (AiUsageActor.Scope ignored = (phase1.ownerId() == null || phase1.ownerId().isBlank())
-                    ? () -> { }
-                    : AiUsageActor.forOwner(phase1.ownerId())) {
-                result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage);
-            }
-
+            ComputedTurn computed = producer.apply(phase1);
             RuntimeMessageResponse computedResponse = new RuntimeMessageResponse(
-                    request.requestId(),
+                    requestId,
                     phase1.sessionId(),
                     phase1.releaseId(),
                     phase1.releaseRevision(),
-                    PublicRuntimeOutput.from(result).withRequestId(request.requestId())
+                    computed.output()
             );
             String responseJson = txBoundary.writeJson(computedResponse);
             List<LlmChatMessage> updatedHistory = new ArrayList<>(phase1.state().history());
             updatedHistory.add(new LlmChatMessage("user", trimmedMessage));
-            updatedHistory.add(new LlmChatMessage("assistant", result.message()));
+            String assistantHistoryText = computed.output().message() == null ? "" : computed.output().message();
+            updatedHistory.add(new LlmChatMessage("assistant", assistantHistoryText));
             List<LlmChatMessage> boundedHistory = updatedHistory.subList(
                     Math.max(0, updatedHistory.size() - 12), updatedHistory.size());
             Map<String, String> updatedUserMessages = new LinkedHashMap<>(phase1.state().userMessages());
-            updatedUserMessages.put(request.requestId(), trimmedMessage);
+            updatedUserMessages.put(requestId, trimmedMessage);
             String updatedStateJson = txBoundary.writeJson(new WidgetState(
-                    result.context(), boundedHistory, phase1.state().feedback(), updatedUserMessages));
+                    computed.context(), boundedHistory, phase1.state().feedback(), updatedUserMessages));
 
             // Phase 3 (Short write transaction): re-check idempotency, reload managed BotSession,
             // persist updated session state and BotTurn, and return before releasing LockHandle.
             BotRuntimeTransactionBoundary.TurnOutcome outcome = txBoundary.commitTurn(
-                    sessionId, request.requestId(), digest, responseJson, computedResponse, updatedStateJson);
+                    sessionId, requestId, digest, responseJson, computedResponse, updatedStateJson);
 
             if (outcome.recordContext()) {
                 contextStore.recordResponse(sessionId, digest, outcome.responseJson(), trimmedMessage);
+                return new IntegrationTurnResult(outcome.response(), computed.context());
             }
-            return outcome.response();
+            return replayResult(sessionId, outcome.response());
         }
+    }
+
+    private IntegrationTurnResult replayResult(String sessionId, RuntimeMessageResponse response) {
+        PreviewContext ctx = sessionRepository.findById(sessionId)
+                .map(s -> readWidgetState(s.getStateJson()).dialogContext())
+                .orElse(null);
+        return new IntegrationTurnResult(response, ctx);
+    }
+
+    public record IntegrationTurnResult(RuntimeMessageResponse response, PreviewContext dialogContext) {
+    }
+
+    private record ComputedTurn(PreviewContext context, PublicRuntimeOutput output) {
     }
 
     private RuntimeResponse computeRuntimeTurn(BotSnapshot snapshot, WidgetState state, String trimmedMessage) {
