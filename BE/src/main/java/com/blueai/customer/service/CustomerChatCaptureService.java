@@ -338,11 +338,11 @@ public class CustomerChatCaptureService {
         }
         JsonNode profileNode = contextNode.path("customer_profile");
         if (profileNode.isObject()) {
-            putIfMissingOrBlank(merged, "externalId", textOrNull(profileNode, "customer_id"),
+            putIfMissingOrBlank(merged, "externalId", scalarTextOrNull(profileNode, "customer_id"),
                     "externalId", "customerId", "userId", "id");
             putIfMissingOrBlank(merged, "fullName", textOrNull(profileNode, "name"),
                     "fullName", "name", "customerName");
-            putIfMissingOrBlank(merged, "phone", textOrNull(profileNode, "phone"),
+            putIfMissingOrBlank(merged, "phone", scalarTextOrNull(profileNode, "phone"),
                     "phone", "phoneNumber", "customerPhone", "mobile");
             putIfMissingOrBlank(merged, "email", textOrNull(profileNode, "email"),
                     "email", "customerEmail");
@@ -441,6 +441,18 @@ public class CustomerChatCaptureService {
             return answer;
         }
         return textOrNull(respJson, "message");
+    }
+
+    private static String scalarTextOrNull(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field)) {
+            return null;
+        }
+        JsonNode child = node.get(field);
+        if (!child.isTextual() && !child.isNumber()) {
+            return null;
+        }
+        String value = child.asText().trim();
+        return value.isEmpty() ? null : value;
     }
 
     private static String textOrNull(JsonNode node, String field) {

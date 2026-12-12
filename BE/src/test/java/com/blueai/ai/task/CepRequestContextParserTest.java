@@ -202,6 +202,47 @@ class CepRequestContextParserTest {
         ObjectNode badOrdersItem = mapper.createObjectNode();
         badOrdersItem.putObject("customer_profile").putArray("past_esim_orders").add("not-an-object");
         assertBadRequest(badOrdersItem);
+
+        ObjectNode badPartnerBoolean = mapper.createObjectNode();
+        badPartnerBoolean.put("partner_id", true);
+        assertBadRequest(badPartnerBoolean);
+    }
+
+    @Test
+    void acceptsNumericAndStringScalarIdsMatchingDuyAnhSpec() throws Exception {
+        String numericPayload = """
+                {
+                  "conversation_id": "conv_9f8e7d6c",
+                  "legacy_conversation_id": 45210,
+                  "partner_id": 1,
+                  "ai_agent_config_id": 12,
+                  "channel_type": "ZALO_OA",
+                  "channel_account_id": 389104819204819,
+                  "external_user_id": 284910481920,
+                  "customer_profile": {
+                    "customer_id": 1048291,
+                    "phone": "0901234567",
+                    "past_esim_orders": [
+                      {
+                        "order_id": 98765,
+                        "product_name": "Korea 1GB/Day 5 Days",
+                        "serial": 8985100000001253765,
+                        "serial_status": "2",
+                        "order_status": 1
+                      }
+                    ]
+                  }
+                }
+                """;
+        CepRequestContext ctx = CepRequestContextParser.parse(mapper.readTree(numericPayload));
+        assertThat(ctx.partnerId()).isEqualTo("1");
+        assertThat(ctx.legacyConversationId()).isEqualTo("45210");
+        assertThat(ctx.aiAgentConfigId()).isEqualTo("12");
+        assertThat(ctx.channelAccountId()).isEqualTo("389104819204819");
+        assertThat(ctx.externalUserId()).isEqualTo("284910481920");
+        assertThat(ctx.customerProfile().customerId()).isEqualTo("1048291");
+        assertThat(ctx.customerProfile().pastEsimOrders().getFirst().orderId()).isEqualTo("98765");
+        assertThat(ctx.customerProfile().pastEsimOrders().getFirst().serialStatus()).isEqualTo(2);
     }
 
     @Test

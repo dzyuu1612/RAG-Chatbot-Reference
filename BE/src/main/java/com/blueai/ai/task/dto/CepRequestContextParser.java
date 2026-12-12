@@ -45,15 +45,15 @@ public final class CepRequestContextParser {
         }
 
         return new CepRequestContext(
-                optionalText(contextNode, "conversation_id", "conversationId"),
-                optionalText(contextNode, "legacy_conversation_id", "legacyConversationId"),
-                optionalText(contextNode, "partner_id", "partnerId"),
+                optionalScalarText(contextNode, "conversation_id", "conversationId"),
+                optionalScalarText(contextNode, "legacy_conversation_id", "legacyConversationId"),
+                optionalScalarText(contextNode, "partner_id", "partnerId"),
                 optionalText(contextNode, "partner_name", "partnerName"),
                 optionalText(contextNode, "partner_tier", "partnerTier"),
-                optionalText(contextNode, "ai_agent_config_id", "aiAgentConfigId"),
+                optionalScalarText(contextNode, "ai_agent_config_id", "aiAgentConfigId"),
                 optionalText(contextNode, "channel_type", "channelType"),
-                optionalText(contextNode, "channel_account_id", "channelAccountId"),
-                optionalText(contextNode, "external_user_id", "externalUserId"),
+                optionalScalarText(contextNode, "channel_account_id", "channelAccountId"),
+                optionalScalarText(contextNode, "external_user_id", "externalUserId"),
                 optionalBoolean(contextNode, "session_window_valid", "sessionWindowValid"),
                 parseCapabilities(field(contextNode, "supported_capabilities", "supportedCapabilities")),
                 parseCustomerProfile(field(contextNode, "customer_profile", "customerProfile")),
@@ -96,8 +96,8 @@ public final class CepRequestContextParser {
             throw AiTaskRequestValidator.bad("INVALID_REQUEST", "Field customer_profile must be a JSON object.");
         }
         return new CustomerProfile(
-                optionalText(node, "customer_id", "customerId"),
-                optionalText(node, "phone", null),
+                optionalScalarText(node, "customer_id", "customerId"),
+                optionalScalarText(node, "phone", null),
                 optionalText(node, "name", null),
                 optionalText(node, "email", null),
                 parsePastOrders(field(node, "past_esim_orders", "pastEsimOrders"))
@@ -121,12 +121,12 @@ public final class CepRequestContextParser {
                         "Each item in past_esim_orders must be a JSON object.");
             }
             orders.add(new PastEsimOrder(
-                    optionalText(item, "order_id", "orderId"),
+                    optionalScalarText(item, "order_id", "orderId"),
                     optionalText(item, "product_name", "productName"),
-                    optionalText(item, "serial", null),
+                    optionalScalarText(item, "serial", null),
                     optionalInt(item, "serial_status", "serialStatus"),
                     optionalInt(item, "order_status", "orderStatus"),
-                    optionalText(item, "created_at", "createdAt")
+                    optionalScalarText(item, "created_at", "createdAt")
             ));
         }
         return List.copyOf(orders);
@@ -163,11 +163,11 @@ public final class CepRequestContextParser {
                         "Each item in recent_turns must be a JSON object.");
             }
             turns.add(new RecentTurn(
-                    optionalText(item, "message_id", "messageId"),
+                    optionalScalarText(item, "message_id", "messageId"),
                     optionalText(item, "role", null),
                     optionalText(item, "text", null),
                     optionalText(item, "event_type", "eventType"),
-                    optionalText(item, "timestamp", null)
+                    optionalScalarText(item, "timestamp", null)
             ));
         }
         return List.copyOf(turns);
@@ -183,7 +183,7 @@ public final class CepRequestContextParser {
         return new InboundEvent(
                 optionalText(node, "event_type", "eventType"),
                 optionalText(node, "channel_type", "channelType"),
-                optionalText(node, "external_user_id", "externalUserId"),
+                optionalScalarText(node, "external_user_id", "externalUserId"),
                 optionalText(node, "text", null),
                 parseInteractive(node.get("interactive"))
         );
@@ -197,7 +197,7 @@ public final class CepRequestContextParser {
             throw AiTaskRequestValidator.bad("INVALID_REQUEST", "Field interactive must be a JSON object.");
         }
         return new InteractiveAction(
-                optionalText(node, "action_id", "actionId"),
+                optionalScalarText(node, "action_id", "actionId"),
                 optionalText(node, "title", null),
                 optionalText(node, "payload", null)
         );
@@ -218,6 +218,20 @@ public final class CepRequestContextParser {
 
     private static boolean isAbsent(JsonNode node) {
         return node == null || node.isNull() || node.isMissingNode();
+    }
+
+    private static String optionalScalarText(JsonNode parent, String primary, String fallback) {
+        JsonNode node = field(parent, primary, fallback);
+        if (isAbsent(node)) {
+            return null;
+        }
+        if ((!node.isTextual() && !node.isNumber()) || node.asText().length() > MAX_TEXT_LENGTH) {
+            throw AiTaskRequestValidator.bad(
+                    "INVALID_REQUEST",
+                    "Field " + primary + " must be text or number of at most " + MAX_TEXT_LENGTH + " characters.");
+        }
+        String text = node.asText();
+        return text.isBlank() ? null : text;
     }
 
     private static String optionalText(JsonNode parent, String primary, String fallback) {
@@ -250,10 +264,21 @@ public final class CepRequestContextParser {
         if (isAbsent(node)) {
             return null;
         }
-        if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            throw AiTaskRequestValidator.bad("INVALID_REQUEST", "Field " + primary + " must be an integer.");
+        if (node.isIntegralNumber() && node.canConvertToInt()) {
+            return node.intValue();
         }
-        return node.intValue();
+        if (node.isTextual()) {
+            String raw = node.asText().trim();
+            if (raw.isEmpty()) {
+                return null;
+            }
+            try {
+                return Integer.valueOf(raw);
+            } catch (NumberFormatException ignored) {
+                throw AiTaskRequestValidator.bad("INVALID_REQUEST", "Field " + primary + " must be an integer.");
+            }
+        }
+        throw AiTaskRequestValidator.bad("INVALID_REQUEST", "Field " + primary + " must be an integer.");
     }
 
     private static Object toJavaValue(JsonNode node) {

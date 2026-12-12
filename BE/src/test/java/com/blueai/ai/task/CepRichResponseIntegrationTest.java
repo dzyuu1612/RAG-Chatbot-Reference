@@ -358,6 +358,8 @@ class CepRichResponseIntegrationTest {
                 .put("message", message);
         ObjectNode ctx = body.putObject("context")
                 .put("conversation_id", convId)
+                .put("partner_id", 1)
+                .put("legacy_conversation_id", 45210)
                 .put("channel_type", "WHATSAPP");
         ArrayNode caps = ctx.putArray("supported_capabilities");
         capabilities.forEach(caps::add);
