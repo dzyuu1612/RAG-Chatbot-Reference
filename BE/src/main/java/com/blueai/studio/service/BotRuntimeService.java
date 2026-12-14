@@ -239,7 +239,7 @@ public class BotRuntimeService {
             return replayResult(sessionId, raceReplay);
         }
 
-        return commitLockedTurn(sessionId, requestId, trimmedUser, digest, preLock.turnCount(), phase1 -> {
+        return commitLockedTurn(sessionId, requestId, trimmedUser, digest, preLock.turnCount(), false, phase1 -> {
             PreviewContext updatedCtx = contextUpdater != null
                     ? contextUpdater.apply(phase1.state().dialogContext())
                     : phase1.state().dialogContext();
@@ -269,9 +269,11 @@ public class BotRuntimeService {
                 protectionProperties.getRateLimitWindow(),
                 "Quá nhiều tin nhắn widget từ địa chỉ này. Hãy thử lại sau."
         );
-        if (widget) rateLimiter.check(
+        rateLimiter.check(
                 "message-session:" + sessionId,
-                protectionProperties.getMaxMessagesPerWindowPerSession(),
+                widget
+                        ? protectionProperties.getMaxMessagesPerWindowPerSession()
+                        : protectionProperties.getMaxMessagesPerWindowPerIntegrationSession(),
                 protectionProperties.getRateLimitWindow(),
                 "Phiên chatbot đang gửi tin nhắn quá nhanh. Hãy thử lại sau."
         );
@@ -280,35 +282,33 @@ public class BotRuntimeService {
         if (raceReplay != null) {
             return replayResult(sessionId, raceReplay);
         }
-        if (widget) {
-            WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
-            if (duplicate.isDuplicate()) {
-                if (duplicate.repeatCount() > protectionProperties.getDuplicateReplayLimit()) {
-                    protectionMetrics.record(
-                            WidgetProtectionMetrics.Event.DUPLICATE_BLOCKED,
-                            WidgetProtectionMetrics.Scope.MESSAGE
-                    );
-                    throw new ApiException(
-                            HttpStatus.TOO_MANY_REQUESTS,
-                            "WIDGET_DUPLICATE_MESSAGE",
-                            "The same message was submitted repeatedly. Please wait or rephrase your question.",
-                            protectionProperties.getDuplicateWindow().toSeconds()
-                    );
-                }
-                RuntimeMessageResponse replayed = replayResponse(
-                        request.requestId(),
-                        txBoundary.readJson(duplicate.responseJson(), RuntimeMessageResponse.class)
-                );
+        WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
+        if (duplicate.isDuplicate()) {
+            if (duplicate.repeatCount() > protectionProperties.getDuplicateReplayLimit()) {
                 protectionMetrics.record(
-                        WidgetProtectionMetrics.Event.DUPLICATE_REPLAY,
+                        WidgetProtectionMetrics.Event.DUPLICATE_BLOCKED,
                         WidgetProtectionMetrics.Scope.MESSAGE
                 );
-                txBoundary.persistDuplicateReplayTurn(sessionId, request.requestId(), digest, txBoundary.writeJson(replayed));
-                return replayResult(sessionId, replayed);
+                throw new ApiException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        "WIDGET_DUPLICATE_MESSAGE",
+                        "The same message was submitted repeatedly. Please wait or rephrase your question.",
+                        protectionProperties.getDuplicateWindow().toSeconds()
+                );
             }
+            RuntimeMessageResponse replayed = replayResponse(
+                    request.requestId(),
+                    txBoundary.readJson(duplicate.responseJson(), RuntimeMessageResponse.class)
+            );
+            protectionMetrics.record(
+                    WidgetProtectionMetrics.Event.DUPLICATE_REPLAY,
+                    WidgetProtectionMetrics.Scope.MESSAGE
+            );
+            txBoundary.persistDuplicateReplayTurn(sessionId, request.requestId(), digest, txBoundary.writeJson(replayed));
+            return replayResult(sessionId, replayed);
         }
 
-        return commitLockedTurn(sessionId, request.requestId(), trimmedMessage, digest, preLock.turnCount(), phase1 -> {
+        return commitLockedTurn(sessionId, request.requestId(), trimmedMessage, digest, preLock.turnCount(), true, phase1 -> {
             // Phase 2 (Zero outer DB transaction held): compute Dialog/Tier-1..3/RAG/LLM/Bilingual
             // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
             RuntimeResponse result;
@@ -327,9 +327,10 @@ public class BotRuntimeService {
             String trimmedMessage,
             String digest,
             long preLockTurnCount,
+            boolean countTowardTurnLimit,
             Function<BotRuntimeTransactionBoundary.Phase1Context, ComputedTurn> producer
     ) {
-        if (preLockTurnCount >= protectionProperties.getMaxMessagesPerSession()) {
+        if (countTowardTurnLimit && preLockTurnCount >= protectionProperties.getMaxMessagesPerSession()) {
             protectionMetrics.record(
                     WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
                     WidgetProtectionMetrics.Scope.MESSAGE
@@ -362,7 +363,7 @@ public class BotRuntimeService {
             // Phase 1 (Short read transaction): check idempotency, load BotSession/BotRelease/BotSnapshot
             // and session state, validate expiry & turn limits, then release the JDBC connection immediately.
             BotRuntimeTransactionBoundary.Phase1Context phase1 =
-                    txBoundary.loadPhase1Context(sessionId, requestId, digest);
+                    txBoundary.loadPhase1Context(sessionId, requestId, digest, countTowardTurnLimit);
             if (phase1.replayedResponse() != null) {
                 return replayResult(sessionId, phase1.replayedResponse());
             }
@@ -390,7 +391,8 @@ public class BotRuntimeService {
             // Phase 3 (Short write transaction): re-check idempotency, reload managed BotSession,
             // persist updated session state and BotTurn, and return before releasing LockHandle.
             BotRuntimeTransactionBoundary.TurnOutcome outcome = txBoundary.commitTurn(
-                    sessionId, requestId, digest, responseJson, computedResponse, updatedStateJson);
+                    sessionId, requestId, digest, responseJson, computedResponse, updatedStateJson,
+                    phase1.sessionVersion(), countTowardTurnLimit);
 
             if (outcome.recordContext()) {
                 contextStore.recordResponse(sessionId, digest, outcome.responseJson(), trimmedMessage);
@@ -556,6 +558,12 @@ public class BotRuntimeService {
             RuntimeFeedbackRequest request
     ) {
         txBoundary.verifyFeedbackPrecheck(sessionId, accessToken, request.requestId());
+        rateLimiter.check(
+                "feedback-session:" + sessionId,
+                protectionProperties.getMaxFeedbackPerWindowPerSession(),
+                protectionProperties.getRateLimitWindow(),
+                "Quá nhiều lượt gửi đánh giá cho phiên này. Hãy thử lại sau."
+        );
         String normalizedRating = (request.rating() == null || request.rating().isBlank())
                 ? null
                 : request.rating().trim().toLowerCase(Locale.ROOT);

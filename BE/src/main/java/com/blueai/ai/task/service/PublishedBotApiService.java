@@ -14,6 +14,7 @@ import com.blueai.auth.model.UserRole;
 import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.quota.AiUsageActor;
+import com.blueai.studio.config.WidgetProtectionProperties;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageRequest;
 import com.blueai.studio.dto.BotStudioDtos.RuntimeMessageResponse;
 import com.blueai.studio.model.Bot;
@@ -24,6 +25,7 @@ import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
 import com.blueai.studio.service.BotRuntimeService;
 import com.blueai.studio.service.BotRuntimeService.IntegrationTurnResult;
+import com.blueai.studio.service.WidgetRateLimiter;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,6 +57,8 @@ public class PublishedBotApiService {
     private final TransactionTemplate tx;
     private final CepPostbackHandler cepPostbackHandler;
     private final CepRichMessageMapper cepRichMessageMapper;
+    private final WidgetRateLimiter rateLimiter;
+    private final WidgetProtectionProperties protectionProperties;
     private final int defaultLimit;
     private final SecureRandom random = new SecureRandom();
 
@@ -62,11 +66,13 @@ public class PublishedBotApiService {
             BotSessionRepository sessions, BotTurnRepository turns, BotRuntimeService runtime,
             IntegrationSessionCipher cipher, ObjectMapper mapper, TransactionTemplate tx,
             CepPostbackHandler cepPostbackHandler, CepRichMessageMapper cepRichMessageMapper,
+            WidgetRateLimiter rateLimiter, WidgetProtectionProperties protectionProperties,
             @Value("${APP_API_KEY_REQUESTS_PER_MINUTE:30}") int defaultLimit) {
         if (defaultLimit < 1 || defaultLimit > 1000) throw new IllegalArgumentException("API key default must be 1..1000 requests per minute.");
         this.jdbc = jdbc; this.bots = bots; this.users = users; this.sessions = sessions; this.turns = turns;
         this.runtime = runtime; this.cipher = cipher; this.mapper = mapper; this.tx = tx;
         this.cepPostbackHandler = cepPostbackHandler; this.cepRichMessageMapper = cepRichMessageMapper;
+        this.rateLimiter = rateLimiter; this.protectionProperties = protectionProperties;
         this.defaultLimit = defaultLimit;
     }
 
@@ -122,6 +128,12 @@ public class PublishedBotApiService {
         requireKeys(body, CHAT_ALLOWED_KEYS);
         CepRequestContext cepContext = CepRequestContextParser.parse(body.get("context"));
         String userId = identifier(body, "userId", null, 128);
+        rateLimiter.check(
+                "published-user:" + principal.keyId() + ":" + rateLimiter.clientKey(userId),
+                protectionProperties.getMaxMessagesPerWindowPerIntegrationUser(),
+                protectionProperties.getRateLimitWindow(),
+                "Người dùng đang gửi tin nhắn quá nhanh. Vui lòng thử lại sau."
+        );
         String text = requiredText(body, "message", 2000);
         String conversationId = identifier(body, "conversationId", userId, 128);
         String messageId = identifier(body, "messageId", UUID.randomUUID().toString(), 128);
@@ -131,17 +143,25 @@ public class PublishedBotApiService {
         String contextHash = hash(json(List.of(principal.keyId(), userId, conversationId, channel)));
         Map<String, String> binding = tx.execute(status -> {
             requireLiveKey(principal);
+            Bot bot = bots.findById(principal.botId()).orElseThrow(() -> unavailable());
             var rows = jdbc.queryForList("select session_id,token_cipher from studio_bot_api_sessions where context_hash=? for update", contextHash);
             if (!rows.isEmpty()) {
                 var row = rows.getFirst();
                 var session = sessions.findById((String) row.get("session_id"));
-                if (session.isPresent() && session.get().getExpiresAt().isAfter(Instant.now())
-                        && session.get().getReleaseId().equals(bots.findById(principal.botId()).orElseThrow(() -> unavailable()).getPublishedReleaseId())) {
+                if (session.isPresent()
+                        && session.get().getExpiresAt().isAfter(Instant.now())
+                        && session.get().getReleaseId().equals(bot.getPublishedReleaseId())
+                        && session.get().getTurnCount() < protectionProperties.getMaxMessagesPerSession()) {
                     return Map.of("id", (String) row.get("session_id"), "token", (String) row.get("token_cipher"));
                 }
                 jdbc.update("delete from studio_bot_api_sessions where context_hash=?", contextHash);
             }
-            Bot bot = bots.findById(principal.botId()).orElseThrow(() -> unavailable());
+            rateLimiter.check(
+                    "published-session:" + principal.keyId() + ":" + rateLimiter.clientKey(userId),
+                    protectionProperties.getMaxSessionCreationsPerWindowPerIntegrationUser(),
+                    protectionProperties.getRateLimitWindow(),
+                    "Quá nhiều phiên hội thoại mới được tạo cho người dùng này. Vui lòng thử lại sau."
+            );
             var created = runtime.createIntegrationSession(bot.getPublicKey());
             String encrypted = cipher.encrypt(created.sessionId(), created.accessToken());
             jdbc.update("insert into studio_bot_api_sessions(context_hash,api_key_id,session_id,token_cipher) values(?,?,?,?)",

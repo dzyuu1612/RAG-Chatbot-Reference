@@ -57,7 +57,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = BlueAiAuthApplication.class, properties = {
         "app.products.api-key=synthetic-key",
-        "app.products.auto-sync-enabled=false"
+        "app.products.auto-sync-enabled=false",
+        "app.widget.protection.max-messages-per-session=120"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -337,6 +338,65 @@ class CepRichResponseIntegrationTest {
         for (JsonNode msg : res.path("messages")) {
             assertThat(msg.path("type").asText()).isEqualTo("TEXT");
         }
+    }
+
+    @Test
+    void cepPostbacksDoNotCountToward120TurnLimitAndAreNotDuplicateBlockedWhileFreeTextIsGuarded() throws Exception {
+        // 1. Multiple identical deterministic postbacks never trigger WIDGET_DUPLICATE_MESSAGE and keep turn_count == 0
+        String sessionId = null;
+        for (int i = 0; i < 4; i++) {
+            JsonNode pbRes = postCepInteractive(
+                    "u-cep-limit", "c-cep-limit", "pb-repeat-" + i,
+                    "Nhật Bản", "SELECT_COUNTRY:JP", null);
+            CepRichMessageMapperTest.assertAjvStrictMessages(pbRes.path("messages"));
+            sessionId = pbRes.path("sessionId").asText();
+        }
+        assertThat(jdbc.queryForObject("select turn_count from studio_bot_sessions where id=?", Integer.class, sessionId))
+                .isZero();
+        assertThat(jdbc.queryForObject("select count(*) from studio_bot_turns where session_id=?", Integer.class, sessionId))
+                .isEqualTo(4);
+
+        // Even at turn_count = 119, deterministic postbacks bypass the 120 cap and preserve turn_count = 119
+        jdbc.update("update studio_bot_sessions set turn_count=119 where id=?", sessionId);
+        JsonNode pbAt119 = postCepInteractive(
+                "u-cep-limit", "c-cep-limit", "pb-at-119",
+                "SELECT_ESIM_SKU:JP-7D", null, null);
+        assertThat(pbAt119.path("sessionId").asText()).isEqualTo(sessionId);
+        assertThat(jdbc.queryForObject("select turn_count from studio_bot_sessions where id=?", Integer.class, sessionId))
+                .isEqualTo(119);
+
+        // 2. Next free-text turn reaches 120, and subsequent call auto-rotates to a fresh session
+        JsonNode turn120 = postCepInteractive(
+                "u-cep-limit", "c-cep-limit", "free-at-120",
+                "Cho mình hỏi về gói Nhật Bản", null, null);
+        assertThat(turn120.path("sessionId").asText()).isEqualTo(sessionId);
+        assertThat(jdbc.queryForObject("select turn_count from studio_bot_sessions where id=?", Integer.class, sessionId))
+                .isEqualTo(120);
+
+        JsonNode rotatedTurn = postCepInteractive(
+                "u-cep-limit", "c-cep-limit", "free-rotated",
+                "Hỏi tiếp sau 120 lượt", null, null);
+        assertThat(rotatedTurn.path("sessionId").asText()).isNotEqualTo(sessionId);
+        assertThat(rotatedTurn.path("session_id").asText()).isEqualTo(rotatedTurn.path("sessionId").asText());
+
+        // 3. Free-text CEP calls still enforce duplicate blocking (>2 identical free-text repeats -> 429 WIDGET_DUPLICATE_MESSAGE)
+        for (int i = 0; i < 3; i++) {
+            ObjectNode freeDup = cepBody("u-cep-dup", "c-cep-dup", "free-dup-" + i,
+                    "Câu hỏi trùng lặp", null, null, List.of("TEXT"));
+            mvc.perform(post("/api/v1/published/chat")
+                            .header("Authorization", "Bearer " + apiKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(freeDup.toString()))
+                    .andExpect(status().isOk());
+        }
+        ObjectNode blockedFreeDup = cepBody("u-cep-dup", "c-cep-dup", "free-dup-3",
+                "Câu hỏi trùng lặp", null, null, List.of("TEXT"));
+        mvc.perform(post("/api/v1/published/chat")
+                        .header("Authorization", "Bearer " + apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(blockedFreeDup.toString()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("WIDGET_DUPLICATE_MESSAGE"));
     }
 
     private JsonNode postCepInteractive(
