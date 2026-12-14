@@ -1,5 +1,6 @@
 package com.blueai.studio.service;
 
+import com.blueai.auth.config.CorsProperties;
 import com.blueai.auth.exception.ApiException;
 import com.blueai.hubcore.service.HubCoreRuntimeContextService;
 import com.blueai.product.pipeline.tier1.ProductAdvisor;
@@ -38,8 +39,10 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.List;
 import java.util.ArrayList;
@@ -61,6 +64,7 @@ public class BotRuntimeService {
     private final ObjectMapper objectMapper;
     private final RagChatService ragChatService;
     private final BilingualReplyService bilingualReplies;
+    private final WidgetOriginValidator originValidator;
     private final BotRuntimeTransactionBoundary txBoundary;
     private HubCoreRuntimeContextService hubCoreRuntimeContextService;
 
@@ -70,55 +74,39 @@ public class BotRuntimeService {
     }
 
     public BotRuntimeService(
-            BotRepository botRepository,
-            BotReleaseRepository releaseRepository,
-            BotSessionRepository sessionRepository,
-            BotTurnRepository turnRepository,
-            DialogRuntimeService dialogRuntimeService,
-            WidgetRateLimiter rateLimiter,
-            WidgetConversationContextStore contextStore,
-            WidgetSessionRequestCoordinator requestCoordinator,
-            WidgetProtectionProperties protectionProperties,
-            WidgetProtectionMetrics protectionMetrics,
-            ObjectMapper objectMapper,
-            RagChatService ragChatService,
-            BilingualReplyService bilingualReplies
-    ) {
-        this(
-                botRepository,
-                releaseRepository,
-                sessionRepository,
-                turnRepository,
-                dialogRuntimeService,
-                rateLimiter,
-                contextStore,
-                requestCoordinator,
-                protectionProperties,
-                protectionMetrics,
-                objectMapper,
-                ragChatService,
-                bilingualReplies,
-                null
-        );
+            BotRepository botRepository, BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository, BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService, WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore, WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties, WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper, RagChatService ragChatService, BilingualReplyService bilingualReplies) {
+        this(botRepository, releaseRepository, sessionRepository, turnRepository, dialogRuntimeService,
+                rateLimiter, contextStore, requestCoordinator, protectionProperties, protectionMetrics,
+                objectMapper, ragChatService, bilingualReplies, null, null);
+    }
+
+    public BotRuntimeService(
+            BotRepository botRepository, BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository, BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService, WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore, WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties, WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper, RagChatService ragChatService, BilingualReplyService bilingualReplies,
+            PlatformTransactionManager transactionManager) {
+        this(botRepository, releaseRepository, sessionRepository, turnRepository, dialogRuntimeService,
+                rateLimiter, contextStore, requestCoordinator, protectionProperties, protectionMetrics,
+                objectMapper, ragChatService, bilingualReplies, transactionManager, null);
     }
 
     @Autowired
     public BotRuntimeService(
-            BotRepository botRepository,
-            BotReleaseRepository releaseRepository,
-            BotSessionRepository sessionRepository,
-            BotTurnRepository turnRepository,
-            DialogRuntimeService dialogRuntimeService,
-            WidgetRateLimiter rateLimiter,
-            WidgetConversationContextStore contextStore,
-            WidgetSessionRequestCoordinator requestCoordinator,
-            WidgetProtectionProperties protectionProperties,
-            WidgetProtectionMetrics protectionMetrics,
-            ObjectMapper objectMapper,
-            RagChatService ragChatService,
-            BilingualReplyService bilingualReplies,
-            PlatformTransactionManager transactionManager
-    ) {
+            BotRepository botRepository, BotReleaseRepository releaseRepository,
+            BotSessionRepository sessionRepository, BotTurnRepository turnRepository,
+            DialogRuntimeService dialogRuntimeService, WidgetRateLimiter rateLimiter,
+            WidgetConversationContextStore contextStore, WidgetSessionRequestCoordinator requestCoordinator,
+            WidgetProtectionProperties protectionProperties, WidgetProtectionMetrics protectionMetrics,
+            ObjectMapper objectMapper, RagChatService ragChatService, BilingualReplyService bilingualReplies,
+            PlatformTransactionManager transactionManager, WidgetOriginValidator originValidator) {
         this.botRepository = botRepository;
         this.sessionRepository = sessionRepository;
         this.dialogRuntimeService = dialogRuntimeService;
@@ -130,37 +118,44 @@ public class BotRuntimeService {
         this.objectMapper = objectMapper;
         this.ragChatService = ragChatService;
         this.bilingualReplies = bilingualReplies;
-        this.txBoundary = new BotRuntimeTransactionBoundary(
-                sessionRepository,
-                releaseRepository,
-                turnRepository,
-                protectionProperties,
-                protectionMetrics,
-                objectMapper,
-                transactionManager
-        );
+        this.originValidator = originValidator != null
+                ? originValidator
+                : new WidgetOriginValidator(new CorsProperties(), rateLimiter);
+        this.txBoundary = new BotRuntimeTransactionBoundary(sessionRepository, releaseRepository,
+                turnRepository, protectionProperties, protectionMetrics, objectMapper, transactionManager);
     }
 
     @Transactional
     public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress) {
-        return createSession(publicKey, clientAddress, null);
+        return createSession(publicKey, clientAddress, null, null);
     }
 
     @Transactional
     public CreateWidgetSessionResponse createSession(String publicKey, String clientAddress, String requestedLang) {
-        return createSessionInternal(publicKey, clientAddress, true, requestedLang);
+        return createSession(publicKey, clientAddress, requestedLang, null);
+    }
+
+    @Transactional
+    public CreateWidgetSessionResponse createSession(
+            String publicKey,
+            String clientAddress,
+            String requestedLang,
+            String origin
+    ) {
+        return createSessionInternal(publicKey, clientAddress, true, requestedLang, origin);
     }
 
     @Transactional
     public CreateWidgetSessionResponse createIntegrationSession(String publicKey) {
-        return createSessionInternal(publicKey, "integration", false, null);
+        return createSessionInternal(publicKey, "integration", false, null, null);
     }
 
     private CreateWidgetSessionResponse createSessionInternal(
             String publicKey,
             String clientAddress,
             boolean widget,
-            String requestedLang
+            String requestedLang,
+            String origin
     ) {
         ReplyLanguagePolicy.State initialLanguage = resolveInitialLanguage(requestedLang);
         BilingualReplyService.bindLanguage(initialLanguage);
@@ -173,6 +168,10 @@ public class BotRuntimeService {
         Bot bot = botRepository.findByPublicKey(publicKey)
                 .filter(item -> item.getStatus() == BotStatus.PUBLISHED && item.getPublishedReleaseId() != null)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "BOT_UNAVAILABLE", "Chatbot chưa được xuất bản."));
+        if (widget) {
+            originValidator.validateOrigin(bot, origin);
+            originValidator.checkBotSessionLimit(bot);
+        }
         BotRelease release = txBoundary.requireRelease(bot, bot.getPublishedReleaseId());
         BotSnapshot snapshot = txBoundary.readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
         String accessToken = UUID.randomUUID() + "." + UUID.randomUUID();
@@ -239,7 +238,7 @@ public class BotRuntimeService {
             return replayResult(sessionId, raceReplay);
         }
 
-        return commitLockedTurn(sessionId, requestId, trimmedUser, digest, preLock.turnCount(), false, phase1 -> {
+        return commitLockedTurn(sessionId, requestId, trimmedUser, digest, digest, preLock.turnCount(), false, phase1 -> {
             PreviewContext updatedCtx = contextUpdater != null
                     ? contextUpdater.apply(phase1.state().dialogContext())
                     : phase1.state().dialogContext();
@@ -250,86 +249,115 @@ public class BotRuntimeService {
 
     private IntegrationTurnResult messageInternal(String sessionId, String accessToken,
             RuntimeMessageRequest request, String clientAddress, boolean widget) {
-        String trimmedMessage = request.message().trim();
-        String digest = sha256(trimmedMessage);
+        String sanitizedMessage = WidgetMessageNormalizer.sanitizeRaw(request.message());
+        String requestDigest = sha256(sanitizedMessage);
+        String clientKey = widget ? rateLimiter.clientKey(clientAddress) : null;
 
-        BotRuntimeTransactionBoundary.PreLockCheck preLock =
-                txBoundary.loadPreLockContext(sessionId, accessToken, request.requestId(), digest);
+        BotRuntimeTransactionBoundary.PreLockCheck preLock = loadPreLockWithThrottle(
+                sessionId, accessToken, request.requestId(), requestDigest, clientKey, widget);
         if (preLock.replayedResponse() != null) {
             return replayResult(sessionId, preLock.replayedResponse());
         }
 
         WidgetState currentState = preLock.state();
-        BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(trimmedMessage,
-                currentState.dialogContext() == null ? null : currentState.dialogContext().languageState(), currentState.history()));
+        ReplyLanguagePolicy.State resolvedLanguage = ReplyLanguagePolicy.resolve(sanitizedMessage,
+                currentState.dialogContext() == null ? null : currentState.dialogContext().languageState(),
+                currentState.history());
+        BilingualReplyService.bindLanguage(resolvedLanguage);
+        String duplicateDigest = scopedDuplicateDigest(sanitizedMessage, resolvedLanguage);
 
-        if (widget) rateLimiter.check(
-                "message-client:" + rateLimiter.clientKey(clientAddress),
-                protectionProperties.getMaxMessagesPerWindowPerClient(),
-                protectionProperties.getRateLimitWindow(),
-                "Quá nhiều tin nhắn widget từ địa chỉ này. Hãy thử lại sau."
-        );
-        rateLimiter.check(
-                "message-session:" + sessionId,
-                widget
-                        ? protectionProperties.getMaxMessagesPerWindowPerSession()
-                        : protectionProperties.getMaxMessagesPerWindowPerIntegrationSession(),
-                protectionProperties.getRateLimitWindow(),
-                "Phiên chatbot đang gửi tin nhắn quá nhanh. Hãy thử lại sau."
-        );
+        enforceMessageRateLimits(sessionId, clientKey, widget, preLock);
 
-        RuntimeMessageResponse raceReplay = txBoundary.checkRaceReplay(sessionId, request.requestId(), digest);
+        RuntimeMessageResponse raceReplay = txBoundary.checkRaceReplay(sessionId, request.requestId(), requestDigest);
         if (raceReplay != null) {
             return replayResult(sessionId, raceReplay);
         }
-        WidgetConversationContextStore.DuplicateResult duplicate = contextStore.recordDuplicateAttempt(sessionId, digest);
+        WidgetConversationContextStore.DuplicateResult duplicate =
+                contextStore.recordDuplicateAttempt(sessionId, duplicateDigest);
         if (duplicate.isDuplicate()) {
-            if (duplicate.repeatCount() > protectionProperties.getDuplicateReplayLimit()) {
-                protectionMetrics.record(
-                        WidgetProtectionMetrics.Event.DUPLICATE_BLOCKED,
-                        WidgetProtectionMetrics.Scope.MESSAGE
-                );
-                throw new ApiException(
-                        HttpStatus.TOO_MANY_REQUESTS,
-                        "WIDGET_DUPLICATE_MESSAGE",
-                        "The same message was submitted repeatedly. Please wait or rephrase your question.",
-                        protectionProperties.getDuplicateWindow().toSeconds()
-                );
-            }
-            RuntimeMessageResponse replayed = replayResponse(
-                    request.requestId(),
-                    txBoundary.readJson(duplicate.responseJson(), RuntimeMessageResponse.class)
-            );
-            protectionMetrics.record(
-                    WidgetProtectionMetrics.Event.DUPLICATE_REPLAY,
-                    WidgetProtectionMetrics.Scope.MESSAGE
-            );
-            txBoundary.persistDuplicateReplayTurn(sessionId, request.requestId(), digest, txBoundary.writeJson(replayed));
-            return replayResult(sessionId, replayed);
+            return handleDuplicateReplay(sessionId, request.requestId(), requestDigest, duplicate);
         }
 
-        return commitLockedTurn(sessionId, request.requestId(), trimmedMessage, digest, preLock.turnCount(), true, phase1 -> {
+        return commitLockedTurn(sessionId, request.requestId(), sanitizedMessage, requestDigest, duplicateDigest,
+                preLock.turnCount(), true, phase1 -> {
             // Phase 2 (Zero outer DB transaction held): compute Dialog/Tier-1..3/RAG/LLM/Bilingual
             // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
             RuntimeResponse result;
             try (AiUsageActor.Scope ignored = (phase1.ownerId() == null || phase1.ownerId().isBlank())
                     ? () -> { }
                     : AiUsageActor.forOwner(phase1.ownerId())) {
-                result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), trimmedMessage);
+                result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), sanitizedMessage);
             }
             return new ComputedTurn(result.context(), PublicRuntimeOutput.from(result).withRequestId(request.requestId()));
         });
     }
 
+    private BotRuntimeTransactionBoundary.PreLockCheck loadPreLockWithThrottle(
+            String sessionId, String accessToken, String requestId, String requestDigest,
+            String clientKey, boolean widget) {
+        if (widget) {
+            WidgetRateLimiter.QuotaStatus authFailStatus = rateLimiter.snapshot(
+                    "message-auth-fail:" + clientKey,
+                    protectionProperties.getMaxAuthFailuresPerWindowPerClient(),
+                    protectionProperties.getRateLimitWindow());
+            if (authFailStatus != null && authFailStatus.remaining() <= 0) {
+                protectionMetrics.record(WidgetProtectionMetrics.Event.RATE_LIMITED, WidgetProtectionMetrics.Scope.RATE_LIMIT);
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "WIDGET_RATE_LIMITED",
+                        "Quá nhiều yêu cầu xác thực phiên widget thất bại. Hãy thử lại sau.",
+                        Math.max(1L, authFailStatus.resetAfterSeconds()));
+            }
+        }
+        try {
+            return txBoundary.loadPreLockContext(sessionId, accessToken, requestId, requestDigest);
+        } catch (ApiException ex) {
+            if (widget && isAuthOrLookupFailure(ex.getStatus())) {
+                rateLimiter.check("message-auth-fail:" + clientKey,
+                        protectionProperties.getMaxAuthFailuresPerWindowPerClient(),
+                        protectionProperties.getRateLimitWindow(),
+                        "Quá nhiều yêu cầu xác thực phiên widget thất bại. Hãy thử lại sau.");
+            }
+            throw ex;
+        }
+    }
+
+    private void enforceMessageRateLimits(String sessionId, String clientKey, boolean widget,
+            BotRuntimeTransactionBoundary.PreLockCheck preLock) {
+        if (widget) {
+            rateLimiter.check("message-client:" + clientKey, protectionProperties.getMaxMessagesPerWindowPerClient(),
+                    protectionProperties.getRateLimitWindow(),
+                    "Quá nhiều tin nhắn widget từ địa chỉ này. Hãy thử lại sau.");
+        }
+        rateLimiter.check("message-session:" + sessionId,
+                widget ? protectionProperties.getMaxMessagesPerWindowPerSession()
+                        : protectionProperties.getMaxMessagesPerWindowPerIntegrationSession(),
+                protectionProperties.getRateLimitWindow(),
+                "Phiên chatbot đang gửi tin nhắn quá nhanh. Hãy thử lại sau.");
+        if (widget) {
+            originValidator.checkBotMessageLimit(
+                    preLock.botPublicKey(), preLock.botWidgetRpm(), preLock.botWidgetRpd());
+        }
+    }
+
+    private IntegrationTurnResult handleDuplicateReplay(String sessionId, String requestId,
+            String requestDigest, WidgetConversationContextStore.DuplicateResult duplicate) {
+        if (duplicate.repeatCount() > protectionProperties.getDuplicateReplayLimit()) {
+            protectionMetrics.record(WidgetProtectionMetrics.Event.DUPLICATE_BLOCKED, WidgetProtectionMetrics.Scope.MESSAGE);
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "WIDGET_DUPLICATE_MESSAGE",
+                    "The same message was submitted repeatedly. Please wait or rephrase your question.",
+                    protectionProperties.getDuplicateWindow().toSeconds());
+        }
+        RuntimeMessageResponse replayed = replayResponse(requestId,
+                txBoundary.readJson(duplicate.responseJson(), RuntimeMessageResponse.class));
+        protectionMetrics.record(WidgetProtectionMetrics.Event.DUPLICATE_REPLAY, WidgetProtectionMetrics.Scope.MESSAGE);
+        RuntimeMessageResponse concurrentReplay = txBoundary.persistDuplicateReplayTurn(
+                sessionId, requestId, requestDigest, txBoundary.writeJson(replayed));
+        return replayResult(sessionId, concurrentReplay != null ? concurrentReplay : replayed);
+    }
+
     private IntegrationTurnResult commitLockedTurn(
-            String sessionId,
-            String requestId,
-            String trimmedMessage,
-            String digest,
-            long preLockTurnCount,
-            boolean countTowardTurnLimit,
-            Function<BotRuntimeTransactionBoundary.Phase1Context, ComputedTurn> producer
-    ) {
+            String sessionId, String requestId, String trimmedMessage, String digest, String duplicateDigest,
+            long preLockTurnCount, boolean countTowardTurnLimit,
+            Function<BotRuntimeTransactionBoundary.Phase1Context, ComputedTurn> producer) {
         if (countTowardTurnLimit && preLockTurnCount >= protectionProperties.getMaxMessagesPerSession()) {
             protectionMetrics.record(
                     WidgetProtectionMetrics.Event.SESSION_TURN_LIMIT,
@@ -383,8 +411,9 @@ public class BotRuntimeService {
             updatedHistory.add(new LlmChatMessage("assistant", assistantHistoryText));
             List<LlmChatMessage> boundedHistory = updatedHistory.subList(
                     Math.max(0, updatedHistory.size() - 12), updatedHistory.size());
-            Map<String, String> updatedUserMessages = new LinkedHashMap<>(phase1.state().userMessages());
-            updatedUserMessages.put(requestId, trimmedMessage);
+            Map<String, String> updatedUserMessages = WidgetRuntimeSupport.putBoundedRecent(
+                    phase1.state().userMessages(), requestId, trimmedMessage,
+                    WidgetRuntimeSupport.MAX_PERSISTED_STATE_ENTRIES);
             String updatedStateJson = txBoundary.writeJson(new WidgetState(
                     computed.context(), boundedHistory, phase1.state().feedback(), updatedUserMessages));
 
@@ -395,7 +424,7 @@ public class BotRuntimeService {
                     phase1.sessionVersion(), countTowardTurnLimit);
 
             if (outcome.recordContext()) {
-                contextStore.recordResponse(sessionId, digest, outcome.responseJson(), trimmedMessage);
+                contextStore.recordResponse(sessionId, duplicateDigest, outcome.responseJson(), trimmedMessage);
                 return new IntegrationTurnResult(outcome.response(), computed.context());
             }
             return replayResult(sessionId, outcome.response());
@@ -557,6 +586,21 @@ public class BotRuntimeService {
             String accessToken,
             RuntimeFeedbackRequest request
     ) {
+        return submitFeedback(sessionId, accessToken, request, "unknown");
+    }
+
+    public RuntimeFeedbackResponse submitFeedback(
+            String sessionId,
+            String accessToken,
+            RuntimeFeedbackRequest request,
+            String clientAddress
+    ) {
+        rateLimiter.check(
+                "feedback-client:" + rateLimiter.clientKey(clientAddress),
+                protectionProperties.getMaxFeedbackPerWindowPerClient(),
+                protectionProperties.getRateLimitWindow(),
+                "Quá nhiều lượt gửi đánh giá từ địa chỉ này. Hãy thử lại sau."
+        );
         txBoundary.verifyFeedbackPrecheck(sessionId, accessToken, request.requestId());
         rateLimiter.check(
                 "feedback-session:" + sessionId,
@@ -577,6 +621,18 @@ public class BotRuntimeService {
             }
             return txBoundary.commitFeedback(sessionId, request.requestId(), normalizedRating);
         }
+    }
+
+    private static String scopedDuplicateDigest(
+            String sanitizedMessage, ReplyLanguagePolicy.State resolvedLanguage) {
+        String lang = resolvedLanguage == null ? "" : Objects.toString(resolvedLanguage.code(), "");
+        return sha256Hex(lang + "\u0000" + WidgetMessageNormalizer.canonicalForDuplicate(sanitizedMessage));
+    }
+
+    private static boolean isAuthOrLookupFailure(HttpStatus status) {
+        return status == HttpStatus.UNAUTHORIZED
+                || status == HttpStatus.NOT_FOUND
+                || status == HttpStatus.GONE;
     }
 
     public static boolean isCapabilitiesPolicyKbFollowup(
@@ -603,8 +659,12 @@ public class BotRuntimeService {
 
         WidgetState {
             history = history == null ? List.of() : List.copyOf(history);
-            feedback = feedback == null ? Map.of() : Map.copyOf(feedback);
-            userMessages = userMessages == null ? Map.of() : Map.copyOf(userMessages);
+            feedback = (feedback == null || feedback.isEmpty())
+                    ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(feedback));
+            userMessages = (userMessages == null || userMessages.isEmpty())
+                    ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(userMessages));
         }
     }
 

@@ -76,7 +76,10 @@ final class BotStudioSnapshotMapper {
                 configuration.dialogNodes(),
                 bot.isDialogEnabled(),
                 publicDocumentIds(bot),
-                hubCorePolicy);
+                hubCorePolicy,
+                bot.getAllowedOrigins(),
+                bot.getWidgetRpm(),
+                bot.getWidgetRpd());
     }
 
     BotConfigurationResponse configuration(Bot bot) {

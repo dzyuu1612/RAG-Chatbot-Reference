@@ -138,4 +138,16 @@ class WidgetRateLimiterTest {
                 .isInstanceOf(ApiException.class)
                 .satisfies(error -> assertThat(((ApiException) error).getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redisIncrementScriptSelfHealsMissingTtlWhenPttlIsNegative() throws Exception {
+        var field = WidgetRateLimiter.class.getDeclaredField("INCREMENT_WITH_TTL");
+        field.setAccessible(true);
+        var script = (org.springframework.data.redis.core.script.DefaultRedisScript<java.util.List>) field.get(null);
+        assertThat(script.getScriptAsString())
+                .contains("PTTL")
+                .contains("ttl < 0")
+                .contains("PEXPIRE");
+    }
 }

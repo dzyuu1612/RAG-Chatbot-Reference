@@ -25,6 +25,7 @@ import com.blueai.studio.repository.BotReleaseRepository;
 import com.blueai.studio.repository.BotRepository;
 import com.blueai.studio.repository.BotSessionRepository;
 import com.blueai.studio.repository.BotTurnRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,9 +36,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(
@@ -61,6 +64,7 @@ class BotRuntimeLockCommitTest {
     @Autowired private RagDocumentRepository ragDocumentRepository;
     @Autowired private BotStudioService studioService;
     @Autowired private WidgetProtectionProperties protectionProperties;
+    @Autowired private ObjectMapper objectMapper;
     @Autowired private BotRuntimeTransactionBoundary txBoundary;
 
     @BeforeEach
@@ -148,6 +152,56 @@ class BotRuntimeLockCommitTest {
                 .contains("winner-state-marker")
                 .doesNotContain("stale-state-marker");
         assertThat(turnRepository.findBySession_IdAndRequestId(sessionId, staleRequestId)).isEmpty();
+    }
+
+    @Test
+    void persistDuplicateReplayTurnRecoversFromDataIntegrityViolationAsIdempotentReplay() {
+        BotSession session = createPublishedSession();
+        String sessionId = session.getId();
+        String releaseId = session.getReleaseId();
+        String requestId = "req-dup-race-" + UUID.randomUUID();
+        String digest = WidgetRuntimeSupport.sha256Hex("hello");
+        RuntimeMessageResponse winner = sampleResponse(requestId, sessionId, releaseId, "winner reply");
+        String winnerJson = txBoundary.writeJson(winner);
+
+        assertThat(txBoundary.persistDuplicateReplayTurn(sessionId, requestId, digest, winnerJson)).isNull();
+        RuntimeMessageResponse replayed = txBoundary.persistDuplicateReplayTurn(sessionId, requestId, digest, winnerJson);
+        assertThat(replayed).isNotNull();
+        assertThat(replayed.requestId()).isEqualTo(requestId);
+        assertThat(replayed.result().message()).isEqualTo("winner reply");
+    }
+
+    @Test
+    void commitFeedbackAndUserMessagesAreCappedToThirtyMostRecentEntries() {
+        BotSession session = createPublishedSession();
+        String sessionId = session.getId();
+        String releaseId = session.getReleaseId();
+
+        for (int i = 1; i <= 35; i++) {
+            String reqId = "req-cap-" + i;
+            String msg = "message-" + i;
+            String digest = WidgetRuntimeSupport.sha256Hex(msg);
+            RuntimeMessageResponse resp = sampleResponse(reqId, sessionId, releaseId, "reply-" + i);
+            BotRuntimeTransactionBoundary.Phase1Context phase1 =
+                    txBoundary.loadPhase1Context(sessionId, reqId, digest);
+            Map<String, String> updatedUserMessages = WidgetRuntimeSupport.putBoundedRecent(
+                    phase1.state().userMessages(), reqId, msg, WidgetRuntimeSupport.MAX_PERSISTED_STATE_ENTRIES);
+            String stateJson = txBoundary.writeJson(new BotRuntimeService.WidgetState(
+                    phase1.state().dialogContext(), phase1.state().history(),
+                    phase1.state().feedback(), updatedUserMessages));
+            txBoundary.commitTurn(sessionId, reqId, digest, txBoundary.writeJson(resp), resp, stateJson,
+                    phase1.sessionVersion(), true);
+            txBoundary.commitFeedback(sessionId, reqId, "up");
+        }
+
+        BotSession reloaded = sessionRepository.findById(sessionId).orElseThrow();
+        BotRuntimeService.WidgetState state = WidgetRuntimeSupport.readWidgetState(objectMapper, reloaded.getStateJson());
+        assertThat(state.userMessages()).hasSize(30);
+        assertThat(state.userMessages()).doesNotContainKey("req-cap-1").doesNotContainKey("req-cap-5");
+        assertThat(state.userMessages()).containsKey("req-cap-6").containsKey("req-cap-35");
+        assertThat(state.feedback()).hasSize(30);
+        assertThat(state.feedback()).doesNotContainKey("req-cap-1").doesNotContainKey("req-cap-5");
+        assertThat(state.feedback()).containsKey("req-cap-6").containsKey("req-cap-35");
     }
 
     @Test

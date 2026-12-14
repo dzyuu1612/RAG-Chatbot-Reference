@@ -6,13 +6,19 @@ import org.springframework.stereotype.Service;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
  * Resolves the caller address without trusting spoofable forwarding headers by
  * default. Deployments may opt in only when a trusted reverse proxy is the
- * sole network path to the backend, replaces X-Forwarded-For itself, and its
- * source CIDR is configured explicitly.
+ * sole network path to the backend, replaces/appends X-Forwarded-For itself,
+ * and its source CIDR is configured explicitly.
+ *
+ * <p>IPv4 addresses are normalized at {@code /32}, and IPv6 addresses are masked
+ * to {@code /64} so rotating SLAAC/privacy suffixes in the same {@code /64}
+ * allocation share rate-limit buckets.</p>
  */
 @Service
 public class WidgetClientAddressResolver {
@@ -24,24 +30,77 @@ public class WidgetClientAddressResolver {
     }
 
     public String resolve(HttpServletRequest request) {
-        String remoteAddress = normalizedAddress(request.getRemoteAddr());
+        String rawRemote = trimOrNull(request.getRemoteAddr());
+        if (rawRemote == null) {
+            return "unknown";
+        }
         if (!properties.isTrustForwardedHeaders()
-                || !isTrustedProxy(remoteAddress, properties.getTrustedProxyCidrs())) {
-            return remoteAddress;
+                || !isTrustedProxy(rawRemote, properties.getTrustedProxyCidrs())) {
+            return normalizeClientAddress(rawRemote);
         }
 
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null) {
-            String first = forwarded.split(",", 2)[0].trim();
-            if (isLiteralIpAddress(first)) {
-                return first;
+        List<String> forwardedHops = extractForwardedHops(request);
+        for (int i = forwardedHops.size() - 1; i >= 0; i--) {
+            String hop = forwardedHops.get(i);
+            if (!isLiteralIpAddress(hop)) {
+                break;
+            }
+            if (!isTrustedProxy(hop, properties.getTrustedProxyCidrs())) {
+                return normalizeClientAddress(hop);
             }
         }
-        return remoteAddress;
+        return normalizeClientAddress(rawRemote);
     }
 
-    private String normalizedAddress(String address) {
-        return address == null || address.isBlank() ? "unknown" : address.trim();
+    private List<String> extractForwardedHops(HttpServletRequest request) {
+        List<String> hops = new ArrayList<>();
+        Enumeration<String> headers = request.getHeaders("X-Forwarded-For");
+        if (headers != null && headers.hasMoreElements()) {
+            while (headers.hasMoreElements()) {
+                appendHeaderTokens(headers.nextElement(), hops);
+            }
+        } else {
+            appendHeaderTokens(request.getHeader("X-Forwarded-For"), hops);
+        }
+        return hops;
+    }
+
+    private static void appendHeaderTokens(String headerValue, List<String> hops) {
+        if (headerValue == null || headerValue.isBlank()) {
+            return;
+        }
+        for (String token : headerValue.split(",")) {
+            String trimmed = token.trim();
+            if (!trimmed.isEmpty()) {
+                hops.add(trimmed);
+            }
+        }
+    }
+
+    private static String normalizeClientAddress(String raw) {
+        if (!isLiteralIpAddress(raw)) {
+            return raw;
+        }
+        try {
+            InetAddress address = InetAddress.getByName(raw);
+            byte[] bytes = address.getAddress();
+            if (bytes.length == 16) {
+                for (int i = 8; i < 16; i++) {
+                    bytes[i] = 0;
+                }
+                return InetAddress.getByAddress(bytes).getHostAddress();
+            }
+            return address.getHostAddress();
+        } catch (UnknownHostException exception) {
+            return raw;
+        }
+    }
+
+    private static String trimOrNull(String address) {
+        if (address == null || address.isBlank()) {
+            return null;
+        }
+        return address.trim();
     }
 
     private boolean isTrustedProxy(String remoteAddress, List<String> cidrs) {
@@ -88,7 +147,7 @@ public class WidgetClientAddressResolver {
         }
     }
 
-    private boolean isLiteralIpAddress(String address) {
+    private static boolean isLiteralIpAddress(String address) {
         if (address == null || address.length() > 64 || !address.matches("[0-9a-fA-F:.]+")) {
             return false;
         }

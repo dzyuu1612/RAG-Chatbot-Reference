@@ -15,6 +15,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,6 +29,8 @@ import java.util.regex.Pattern;
  * persisted state deserialization, and token hashing used by {@link BotRuntimeService}.
  */
 final class WidgetRuntimeSupport {
+
+    static final int MAX_PERSISTED_STATE_ENTRIES = 30;
 
     private static final Pattern POLICY_FOLLOWUP_CUE = Pattern.compile(
             "(?:hotspot|fup|throttl|tether|chia se|phat wifi|giam toc|gioi han|chinh sach|policy|speed|toc do|"
@@ -152,6 +156,32 @@ final class WidgetRuntimeSupport {
         } catch (JsonProcessingException exception) {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "WIDGET_STATE_INVALID", "Không thể đọc trạng thái widget.");
         }
+    }
+
+    static Map<String, String> putBoundedRecent(Map<String, String> current, String key, String value, int maxEntries) {
+        LinkedHashMap<String, String> updated = current == null ? new LinkedHashMap<>() : new LinkedHashMap<>(current);
+        if (value == null) {
+            updated.remove(key);
+        } else {
+            updated.remove(key);
+            updated.put(key, value);
+        }
+        return capRecentEntries(updated, maxEntries);
+    }
+
+    static Map<String, String> capRecentEntries(Map<String, String> source, int maxEntries) {
+        if (source == null || source.isEmpty() || maxEntries <= 0) {
+            return Map.of();
+        }
+        LinkedHashMap<String, String> bounded = source instanceof LinkedHashMap<String, String> linked
+                ? linked
+                : new LinkedHashMap<>(source);
+        Iterator<String> iterator = bounded.keySet().iterator();
+        while (bounded.size() > maxEntries && iterator.hasNext()) {
+            iterator.next();
+            iterator.remove();
+        }
+        return bounded;
     }
 
     static String sha256Hex(String value) {
