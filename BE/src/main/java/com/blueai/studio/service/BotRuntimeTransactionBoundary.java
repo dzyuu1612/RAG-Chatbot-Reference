@@ -102,28 +102,50 @@ public class BotRuntimeTransactionBoundary {
     }
 
     Phase1Context loadPhase1Context(String sessionId, String requestId, String digest) {
+        return loadPhase1Context(sessionId, requestId, digest, true);
+    }
+
+    Phase1Context loadPhase1Context(String sessionId, String requestId, String digest, boolean enforceTurnLimit) {
         return inReadTransaction(() -> {
             RuntimeMessageResponse lockedReplay = checkExistingTurnReplay(
                     sessionId, requestId, digest, "requestId has already been used with different content.");
-            if (lockedReplay != null) return new Phase1Context(lockedReplay, null, null, 0L, null, null, null);
-            BotSession managedSession = requireSessionWithinTurnLimit(sessionId);
+            if (lockedReplay != null) {
+                return new Phase1Context(lockedReplay, null, null, 0L, null, null, null, -1L);
+            }
+            BotSession managedSession = enforceTurnLimit
+                    ? requireSessionWithinTurnLimit(sessionId)
+                    : requireNonExpiredSession(sessionId);
             BotRelease release = requireRelease(managedSession.getBot(), managedSession.getReleaseId());
             BotSnapshot snapshot = readJson(release.getConfigurationSnapshot(), BotSnapshot.class);
             BotRuntimeService.WidgetState state = WidgetRuntimeSupport.readWidgetState(objectMapper, managedSession.getStateJson());
             return new Phase1Context(null, managedSession.getId(), release.getId(), release.getRevision(),
-                    snapshot, state, resolveOwnerId(snapshot, managedSession));
+                    snapshot, state, resolveOwnerId(snapshot, managedSession), managedSession.getVersion());
         });
     }
 
     TurnOutcome commitTurn(String sessionId, String requestId, String digest, String responseJson,
             RuntimeMessageResponse computedResponse, String updatedStateJson) {
+        return commitTurn(sessionId, requestId, digest, responseJson, computedResponse, updatedStateJson, -1L, true);
+    }
+
+    TurnOutcome commitTurn(String sessionId, String requestId, String digest, String responseJson,
+            RuntimeMessageResponse computedResponse, String updatedStateJson,
+            long expectedVersion, boolean countTowardTurnLimit) {
         return inWriteTransaction(() -> {
             RuntimeMessageResponse lockedReplay = checkExistingTurnReplay(
                     sessionId, requestId, digest, "requestId has already been used with different content.");
             if (lockedReplay != null) return new TurnOutcome(lockedReplay, null, false);
-            BotSession managedSession = requireSessionWithinTurnLimit(sessionId);
+            BotSession managedSession = countTowardTurnLimit
+                    ? requireSessionWithinTurnLimit(sessionId)
+                    : requireNonExpiredSession(sessionId);
+            if (expectedVersion >= 0 && managedSession.getVersion() != expectedVersion) {
+                throw new ApiException(HttpStatus.CONFLICT, "WIDGET_SESSION_CONFLICT",
+                        "Phiên chatbot đã thay đổi đồng thời. Vui lòng thử lại.");
+            }
             managedSession.updateState(updatedStateJson);
-            managedSession.incrementTurnCount();
+            if (countTowardTurnLimit) {
+                managedSession.incrementTurnCount();
+            }
             sessionRepository.saveAndFlush(managedSession);
             turnRepository.saveAndFlush(new BotTurn(managedSession, requestId, digest, responseJson));
             return new TurnOutcome(computedResponse, responseJson, true);
@@ -239,7 +261,8 @@ public class BotRuntimeTransactionBoundary {
     record PreLockCheck(RuntimeMessageResponse replayedResponse, BotRuntimeService.WidgetState state, long turnCount) { }
 
     record Phase1Context(RuntimeMessageResponse replayedResponse, String sessionId, String releaseId,
-            long releaseRevision, BotSnapshot snapshot, BotRuntimeService.WidgetState state, String ownerId) { }
+            long releaseRevision, BotSnapshot snapshot, BotRuntimeService.WidgetState state, String ownerId,
+            long sessionVersion) { }
 
     record TurnOutcome(RuntimeMessageResponse response, String responseJson, boolean recordContext) { }
 }
