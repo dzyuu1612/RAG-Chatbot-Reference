@@ -112,4 +112,44 @@ describe('preview answer statuses', () => {
     expect(statuses).toHaveLength(1);
     expect(statuses[0].textContent).toContain('45 giây');
   });
+
+  it.each([
+    'AI_TOKEN_QUOTA_EXHAUSTED',
+    'AI_PROJECT_RATE_LIMITED',
+    'AI_PROVIDER_RATE_LIMITED',
+    'RATE_LIMIT_EXCEEDED',
+    'RAG_RATE_LIMITED',
+  ])('recognizes %s as rate-limited to avoid duplicate banners when quota.blocked is true', async (code) => {
+    vi.mocked(blueAiApi.previewStudioBot).mockImplementationOnce(async () => {
+      quotaState.blocked = true;
+      quotaState.seconds = 15;
+      throw new BlueAiApiError('Limited', 429, code, 15);
+    });
+    await showAndSubmit();
+    const statuses = host.querySelectorAll('[role="status"]');
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0].textContent).toContain('15 giây');
+  });
+
+  it('guards against concurrent double-submit in TryItOutPanel until request finishes', async () => {
+    let resolvePreview!: (value: StudioRuntimeResponse) => void;
+    const previewSpy = vi.mocked(blueAiApi.previewStudioBot).mockImplementationOnce(
+      () => new Promise(resolve => { resolvePreview = resolve; }),
+    );
+    await act(async () => root.render(<TryItOutPanel botId="test-bot" botName="Test" blueAiCoreEnabled onClose={() => {}} />));
+    const input = host.querySelector<HTMLInputElement>('form input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Xin chào');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(previewSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      resolvePreview(preview('ANSWERED'));
+    });
+    expect(host.querySelector<HTMLButtonElement>('form button[type="submit"]')!.disabled).toBe(true); // input cleared
+  });
 });

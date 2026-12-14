@@ -68,9 +68,12 @@ export function useChatQuota() {
     const timeout = window.setTimeout(() => { setBlockedUntil(0); void refresh(); }, Math.max(0, deadline - Date.now()) + 100);
     return () => window.clearTimeout(timeout);
   }, [deadline, refresh]);
+  const aiExhausted = aiQuota?.enabled !== false && (
+    aiQuota?.fiveHour?.remaining === 0 || aiQuota?.weekly?.remaining === 0
+  );
   return {
     quota, error, refresh, aiQuota, aiError,
     seconds: Math.max(0, Math.ceil((deadline - now) / 1000)),
-    blocked: blockedUntil > now || quota?.remaining === 0,
+    blocked: blockedUntil > now || quota?.remaining === 0 || aiExhausted,
   };
 }

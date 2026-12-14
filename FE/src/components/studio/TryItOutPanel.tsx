@@ -1,6 +1,6 @@
 import React from 'react';
 import { Bot, RotateCcw, Send, UserRound, X } from 'lucide-react';
-import { blueAiApi, type ConversationResponse, type StudioCustomization, type StudioPreviewContext, type StudioRuntimeResponse } from '../../api/blueAiApi';
+import { blueAiApi, BlueAiApiError, type ConversationResponse, type StudioCustomization, type StudioPreviewContext, type StudioRuntimeResponse } from '../../api/blueAiApi';
 import { StudioPreviewFallbackBadge } from './StudioPreviewFallbackBadge';
 import { useSharedChatQuota } from '../chat/ChatQuotaContext';
 import { QuotaIndicator } from '../chat/QuotaIndicator';
@@ -58,6 +58,15 @@ const structureLabels: Record<string, string> = {
   summary_then_detail: 'Tóm tắt → chi tiết',
 };
 
+const RATE_LIMITED_CODES = new Set([
+  'RAG_RATE_LIMITED',
+  'AI_TOKEN_QUOTA_EXHAUSTED',
+  'AI_PROJECT_RATE_LIMITED',
+  'AI_PROVIDER_RATE_LIMITED',
+  'RATE_LIMIT_EXCEEDED',
+  'HTTP_429',
+]);
+
 export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, blueAiCoreEnabled, dialogEnabled = true, customization, onClose, welcomeMessage }) => {
   const quota = useSharedChatQuota();
   const composition = useChatInputComposition();
@@ -71,6 +80,7 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
   const [error, setError] = React.useState<{ text: string; rateLimited: boolean } | null>(null);
   const endRef = React.useRef<HTMLDivElement>(null);
   const generation = React.useRef(0);
+  const inFlightRef = React.useRef(false);
 
   React.useEffect(() => {
     let active = true;
@@ -85,6 +95,7 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
 
   const reset = () => {
     generation.current += 1;
+    inFlightRef.current = false;
     setItems([welcome]);
     setContext(undefined);
     setMessage('');
@@ -95,7 +106,8 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
   const send = async (event: React.FormEvent) => {
     event.preventDefault();
     const value = message.trim();
-    if (!value || isSending || quota.blocked) return;
+    if (!value || isSending || inFlightRef.current || quota.blocked) return;
+    inFlightRef.current = true;
     const submitted = message;
     const history = items
       .map(item => ({ role: item.role, content: item.text.trim().slice(0, 4000) }))
@@ -130,11 +142,17 @@ export const TryItOutPanel: React.FC<TryItOutPanelProps> = ({ botId, botName, bl
     } catch (requestError) {
       if (currentGeneration === generation.current) {
         const mapped = chatErrorToMessage(requestError);
-        const rateLimited = mapped.error?.code === 'RAG_RATE_LIMITED' || mapped.error?.code === 'HTTP_429';
+        const rateLimited = Boolean(
+          (mapped.error?.code && RATE_LIMITED_CODES.has(mapped.error.code))
+          || (requestError instanceof BlueAiApiError && requestError.status === 429),
+        );
         setError({ text: mapped.content, rateLimited });
       }
     } finally {
-      if (currentGeneration === generation.current) setIsSending(false);
+      if (currentGeneration === generation.current) {
+        inFlightRef.current = false;
+        setIsSending(false);
+      }
     }
   };
 

@@ -36,6 +36,7 @@ beforeEach(async () => {
 afterEach(() => {
   mount?.remove();
   window.sessionStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -151,6 +152,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles French Content-Language on 429, !response.ok, and 401/410 reconnect failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'fr-FR', 'Retry-After': '19' },
@@ -159,6 +161,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 secondes'));
     expect(input.value).toBe('Quel forfait pour Paris ?');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -179,6 +182,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles Spanish Content-Language on 429, !response.ok, 401/410 reconnect failure, and openSession errors', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'es-ES', 'Retry-After': '19' },
@@ -187,6 +191,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 segundos'));
     expect(input.value).toBe('¿Qué plan eSIM sirve para Madrid?');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -240,6 +245,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles Portuguese Content-Language on 429, !response.ok, and 410 reconnect failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'pt-PT', 'Retry-After': '19' },
@@ -248,6 +254,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 segundos'));
     expect(input.value).toBe('Qual plano eSIM recomenda para Lisboa?');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -301,6 +308,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles Traditional Chinese Content-Language on 429, !response.ok, 401/410 reconnect failure, and openSession errors', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'zh-TW', 'Retry-After': '19' },
@@ -309,6 +317,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 秒'));
     expect(input.value).toBe('請問台灣 eSIM 價格是多少？');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -365,6 +374,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles German Content-Language on 429 (plural and singular), !response.ok, and 410 reconnect failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'de-DE', 'Retry-After': '19' },
@@ -373,6 +383,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 Sekunden'));
     expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
@@ -381,6 +392,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('1 Sekunde erneut.'));
     expect(input.value).toBe('Welcher eSIM-Tarif gilt für Berlin?');
+    await vi.advanceTimersByTimeAsync(1_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -434,6 +446,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles Italian Content-Language on 429 (plural and singular), !response.ok, and 410 reconnect failure', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': 'it-IT', 'Retry-After': '19' },
@@ -442,6 +455,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('19 secondi'));
     expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+    await vi.advanceTimersByTimeAsync(19_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
@@ -450,6 +464,7 @@ describe('standalone widget IME submission', () => {
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.textContent).toContain('1 secondo.'));
     expect(input.value).toBe('Quale piano eSIM consiglia per Roma?');
+    await vi.advanceTimersByTimeAsync(1_000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -585,6 +600,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('retains typed draft when send fails with 429 or 500 without duplicating user bubbles', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' }), {
       status: 429,
       headers: { 'Retry-After': '45' },
@@ -594,6 +610,7 @@ describe('standalone widget IME submission', () => {
     await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain('45 giây'));
     expect(input.value).toBe('Giữ lại câu hỏi này');
     expect(shadow.querySelectorAll('.row.user')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(45_000);
 
     // Retry succeeds cleanly with a single user bubble.
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
@@ -654,6 +671,7 @@ describe('standalone widget IME submission', () => {
     ['lo-LA', 'ຂໍຊື້ eSIM ໄປຍີ່ປຸ່ນ 7 ມື້', '19', '19 ວິນາທີ', 'ບໍ່ສາມາດສົ່ງຂໍ້ຄວາມໄດ້', 'ເຊສຊັນແຊັດໝົດອາຍຸແລ້ວ. ກະລຸນາສົ່ງຂໍ້ຄວາມຂອງທ່ານອີກຄັ້ງເພື່ອເລີ່ມເຊສຊັນໃໝ່.', 'ແຊັດບອດຍັງບໍ່ທັນໄດ້ເຜີຍແຜ່'],
     ['km-KH', 'តើ eSIM ទៅជប៉ុនតម្លៃប៉ុន្មាន?', '19', '19 វិនាទី', 'មិនអាចផ្ញើសារបានទេ', 'សម័យជជែកបានផុតកំណត់ហើយ។ សូមផ្ញើសាររបស់លោកអ្នកម្តងទៀតដើម្បីចាប់ផ្តើមសម័យថ្មី។', 'ឆាតបុតមិនទាន់ត្រូវបានផ្សព្វផ្សាយ'],
   ] as const)('handles %s across 429, !response.ok, 401/410 reconnect failure, script detection, and openSession errors', async (locale, promptText, retryAfter, expected429, expectedFail, expectedExpired, expectedOpenErr) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 429,
       headers: { 'Content-Language': locale, 'Retry-After': retryAfter },
@@ -663,6 +681,7 @@ describe('standalone widget IME submission', () => {
     await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expected429));
     if (locale === 'lo-LA') expect(shadow.querySelector('.notice')!.textContent).not.toMatch(/[\u0E00-\u0E7F]/);
     expect(input.value).toBe(promptText);
+    await vi.advanceTimersByTimeAsync(Number(retryAfter) * 1000);
 
     fetchMock.mockResolvedValueOnce(new Response(null, {
       status: 502,
@@ -682,6 +701,7 @@ describe('standalone widget IME submission', () => {
       expect(text).toContain('12');
       if (locale === 'lo-LA') expect(text).not.toMatch(/[\u0E00-\u0E7F]/);
     });
+    await vi.advanceTimersByTimeAsync(12_000);
 
     // Re-open session cleanly, then test script-only detection on 410 -> 503 without Content-Language header.
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: `renewed-${locale}`, accessToken: 'tok' }), { status: 200 }));
@@ -709,6 +729,7 @@ describe('standalone widget IME submission', () => {
   });
 
   it('handles Arabic (ar-SA) across 429 plural forms (1/2/3-10/11+), !response.ok, 401/410 reconnect, script detection, and openSession errors', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     for (const [retryAfter, expected] of [['1', 'بعد ثانية واحدة.'], ['2', 'بعد ثانيتين.'], ['5', 'بعد 5 ثوانٍ.'], ['19', 'بعد 19 ثانية.']] as const) {
       fetchMock.mockResolvedValueOnce(new Response(null, {
         status: 429,
@@ -718,6 +739,7 @@ describe('standalone widget IME submission', () => {
       shadow.querySelector<HTMLButtonElement>('.send')!.click();
       await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toContain(expected));
       expect(input.value).toBe('كم سعر باقة اليابان؟');
+      await vi.advanceTimersByTimeAsync(Number(retryAfter) * 1000);
     }
 
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { 'Content-Language': 'ar-SA' } }));
@@ -729,6 +751,7 @@ describe('standalone widget IME submission', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Content-Language': 'ar-SA', 'Retry-After': '2' } }));
     shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(shadow.querySelector('.notice')!.textContent).toBe('انتهت صلاحية جلسة الدردشة. طلبات كثيرة جداً. يُرجى المحاولة مجدداً بعد ثانيتين.'));
+    await vi.advanceTimersByTimeAsync(2_000);
 
     // Re-open session cleanly, then test script detection fallback without Content-Language header.
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ sessionId: 'renewed-ar', accessToken: 'tok' }), { status: 200 }));
