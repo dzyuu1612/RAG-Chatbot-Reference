@@ -25,13 +25,13 @@ public class AiUsageDataAccess implements DisposableBean {
     private final TransactionTemplate transaction;
 
     public AiUsageDataAccess(DataSource applicationSource) throws SQLException {
-        this(applicationSource, 6);
+        this(applicationSource, 12);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public AiUsageDataAccess(
             DataSource applicationSource,
-            @org.springframework.beans.factory.annotation.Value("${app.ai-quota.db-pool-size:${APP_AI_QUOTA_DB_POOL_SIZE:6}}") int maxPoolSize
+            @org.springframework.beans.factory.annotation.Value("${app.ai-quota.db-pool-size:${APP_AI_QUOTA_DB_POOL_SIZE:12}}") int maxPoolSize
     ) throws SQLException {
         HikariDataSource application = applicationSource.unwrap(HikariDataSource.class);
         HikariConfig config = new HikariConfig();

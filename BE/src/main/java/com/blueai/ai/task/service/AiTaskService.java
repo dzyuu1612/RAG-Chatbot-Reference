@@ -8,19 +8,30 @@ import com.blueai.ai.task.provider.AiCompletionProvider;
 import com.blueai.ai.task.provider.AiRetrievalProvider;
 import com.blueai.ai.task.repository.AiTaskRepository;
 import com.blueai.ai.task.repository.IntegrationClientRepository;
+import com.blueai.auth.exception.ApiException;
 import com.blueai.quota.AiUsageActor;
 import com.blueai.rag.document.repository.RagDocumentRepository;
+import com.blueai.studio.service.WidgetRateLimiter;
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,9 +41,15 @@ import java.util.UUID;
 
 @Service
 public class AiTaskService {
+    private static final int TASK_POLL_LIMIT_PER_MINUTE = 120;
+    private static final Map<String, Object> NEEDS_EXPIRY_RECOVERY = Map.of("__recover__", Boolean.TRUE);
+
     private final AiTaskRepository ledger;
     private final IntegrationClientRepository clients;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
+    private final JdbcTemplate readJdbc;
+    private final WidgetRateLimiter rateLimiter;
     private final AiTaskProperties taskProperties;
     private final AiTaskRecoveryService recovery;
     private final AiTaskPayloadParser parser;
@@ -48,15 +65,58 @@ public class AiTaskService {
             AiRetrievalProvider retrieval,
             AiTaskProperties taskProperties,
             AiTaskRecoveryService recovery) {
+        this(ledger, clients, mapper, tx, docs, completion, retrieval, taskProperties, recovery,
+                resolveJdbcTemplate(tx), null);
+    }
+
+    @Autowired
+    public AiTaskService(
+            AiTaskRepository ledger,
+            IntegrationClientRepository clients,
+            com.fasterxml.jackson.databind.ObjectMapper mapper,
+            TransactionTemplate tx,
+            RagDocumentRepository docs,
+            AiCompletionProvider completion,
+            AiRetrievalProvider retrieval,
+            AiTaskProperties taskProperties,
+            AiTaskRecoveryService recovery,
+            @Autowired(required = false) JdbcTemplate readJdbc,
+            @Autowired(required = false) WidgetRateLimiter rateLimiter) {
         this.ledger = ledger;
         this.clients = clients;
         this.tx = tx;
+        this.readJdbc = readJdbc != null ? readJdbc : resolveJdbcTemplate(tx);
+        this.rateLimiter = rateLimiter;
+        this.readTx = buildReadOnlyTemplate(tx);
         this.taskProperties = taskProperties;
         this.recovery = recovery;
         this.parser = new AiTaskPayloadParser(mapper);
         this.runner =
                 new AiTaskExecutionRunner(
                         ledger, clients, docs, completion, retrieval, recovery, tx, parser);
+    }
+
+    private static TransactionTemplate buildReadOnlyTemplate(TransactionTemplate tx) {
+        if (tx == null || tx.getTransactionManager() == null) {
+            return null;
+        }
+        TransactionTemplate template = new TransactionTemplate(tx.getTransactionManager());
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        template.setReadOnly(true);
+        return template;
+    }
+
+    private static JdbcTemplate resolveJdbcTemplate(TransactionTemplate tx) {
+        if (tx == null || tx.getTransactionManager() == null) {
+            return null;
+        }
+        DataSource dataSource = null;
+        if (tx.getTransactionManager() instanceof DataSourceTransactionManager dstm) {
+            dataSource = dstm.getDataSource();
+        } else if (tx.getTransactionManager() instanceof JpaTransactionManager jtm) {
+            dataSource = jtm.getDataSource();
+        }
+        return dataSource == null ? null : new JdbcTemplate(dataSource);
     }
 
     public ResponseEntity<?> submit(AiClientPrincipal client, String key, JsonNode body) {
@@ -121,6 +181,24 @@ public class AiTaskService {
     }
 
     public Map<String, Object> get(AiClientPrincipal client, String id) {
+        if (rateLimiter != null && client != null) {
+            try {
+                rateLimiter.check(
+                        "ai-task-poll:" + client.clientId(),
+                        TASK_POLL_LIMIT_PER_MINUTE,
+                        Duration.ofMinutes(1),
+                        "Integration client task polling rate limit exceeded.",
+                        "AI_RATE_LIMITED");
+            } catch (ApiException ex) {
+                throw new AiTaskException(ex.getStatus(), ex.getCode(), ex.getMessage());
+            }
+        }
+        if (readTx != null && readJdbc != null) {
+            Map<String, Object> result = readTx.execute(status -> getReadOnly(client, id));
+            if (result != NEEDS_EXPIRY_RECOVERY) {
+                return result;
+            }
+        }
         return tx.execute(status -> getLocked(client, id));
     }
 
@@ -160,7 +238,7 @@ public class AiTaskService {
         Instant deadline = Instant.now().plus(budget);
         Instant now = recovery.databaseNow();
         Instant window =
-                locked.get("rate_window_start") instanceof java.sql.Timestamp timestamp
+                locked.get("rate_window_start") instanceof Timestamp timestamp
                         ? timestamp.toInstant()
                         : null;
         int count = ((Number) locked.get("rate_count")).intValue();
@@ -314,6 +392,88 @@ public class AiTaskService {
                                         safeFailure.get("traceId"))));
     }
 
+    private Map<String, Object> getReadOnly(AiClientPrincipal client, String id) {
+        assertActiveClientReadOnly(client);
+        assertActiveOwnerReadOnly(client);
+        List<Map<String, Object>> rows = readJdbc.queryForList(
+                "select id,status,capability,response_json,created_at,expires_at from ai_task_ledger where id=? and client_id=?",
+                id, client.clientId());
+        if (rows.isEmpty()) {
+            throw new AiTaskException(HttpStatus.NOT_FOUND, "AI_TASK_NOT_FOUND", "Task was not found.");
+        }
+        Map<String, Object> row = rows.getFirst();
+        if ("PROCESSING".equals(row.get("status"))) {
+            Timestamp expiresTs = row.get("expires_at") instanceof Timestamp ts ? ts : null;
+            Timestamp dbNow = readJdbc.queryForObject("select current_timestamp(6)", Timestamp.class);
+            if (expiresTs == null || dbNow == null || !expiresTs.toInstant().isAfter(dbNow.toInstant())) {
+                return NEEDS_EXPIRY_RECOVERY;
+            }
+            return withExternalContext(
+                    client,
+                    Map.of(
+                            "taskId", id,
+                            "status", "PROCESSING",
+                            "capability", row.get("capability"),
+                            "createdAt", row.get("created_at")));
+        }
+        return deserializeAndCheckEvidence(client, id, row, true);
+    }
+
+    private void assertActiveClientReadOnly(AiClientPrincipal c) {
+        List<Map<String, Object>> rows = readJdbc.queryForList(
+                "select active,revoked_at,owner_id from ai_integration_clients where id=?",
+                c.clientId());
+        if (rows.isEmpty()
+                || !Boolean.TRUE.equals(rows.getFirst().get("active"))
+                || rows.getFirst().get("revoked_at") != null
+                || !c.ownerId().equals(rows.getFirst().get("owner_id"))) {
+            throw new AiTaskException(
+                    HttpStatus.UNAUTHORIZED,
+                    "INVALID_INTEGRATION_CREDENTIAL",
+                    "Integration client is revoked.");
+        }
+    }
+
+    private void assertActiveOwnerReadOnly(AiClientPrincipal c) {
+        List<Map<String, Object>> rows = readJdbc.queryForList(
+                "select role,status,deleted_at from app_users where id=?",
+                c.ownerId());
+        if (rows.isEmpty()
+                || !"ADMIN".equals(rows.getFirst().get("role"))
+                || !"ACTIVE".equals(rows.getFirst().get("status"))
+                || rows.getFirst().get("deleted_at") != null) {
+            throw new AiTaskException(
+                    HttpStatus.FORBIDDEN,
+                    "OWNER_INACTIVE",
+                    "Integration owner must remain an active administrator.");
+        }
+    }
+
+    private boolean currentEvidenceAuthorizedReadOnly(AiClientPrincipal c, String taskId) {
+        Set<String> ids = new HashSet<>(readJdbc.queryForList(
+                "select document_id from ai_task_evidence where task_id=?", String.class, taskId));
+        if (ids.isEmpty()) {
+            return true;
+        }
+        for (String docId : ids) {
+            List<Map<String, Object>> docs = readJdbc.queryForList(
+                    "select status,deleted_at from rag_documents where id=? and owner_id=?",
+                    docId, c.ownerId());
+            if (docs.isEmpty()
+                    || !"READY".equals(docs.getFirst().get("status"))
+                    || docs.getFirst().get("deleted_at") != null) {
+                return false;
+            }
+            List<String> grants = readJdbc.queryForList(
+                    "select document_id from ai_integration_document_grants where client_id=? and document_id=?",
+                    String.class, c.clientId(), docId);
+            if (grants.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private Map<String, Object> getLocked(AiClientPrincipal client, String id) {
         runner.assertActiveClient(client);
         runner.assertActiveOwner(client);
@@ -328,19 +488,22 @@ public class AiTaskService {
             return withExternalContext(
                     client,
                     Map.of(
-                            "taskId",
-                            id,
-                            "status",
-                            "PROCESSING",
-                            "capability",
-                            row.get("capability"),
-                            "createdAt",
-                            row.get("created_at")));
+                            "taskId", id,
+                            "status", "PROCESSING",
+                            "capability", row.get("capability"),
+                            "createdAt", row.get("created_at")));
         }
+        return deserializeAndCheckEvidence(client, id, row, false);
+    }
+
+    private Map<String, Object> deserializeAndCheckEvidence(
+            AiClientPrincipal client, String id, Map<String, Object> row, boolean readOnly) {
         try {
             Map<String, Object> value = parser.deserializeResponse((String) row.get("response_json"));
-            if ("RAG_ANSWER".equals(row.get("capability"))
-                    && !runner.currentEvidenceAuthorized(client, id)) {
+            boolean authorized = readOnly
+                    ? currentEvidenceAuthorizedReadOnly(client, id)
+                    : runner.currentEvidenceAuthorized(client, id);
+            if ("RAG_ANSWER".equals(row.get("capability")) && !authorized) {
                 throw new AiTaskException(
                         HttpStatus.GONE,
                         "AI_TASK_EVIDENCE_REVOKED",

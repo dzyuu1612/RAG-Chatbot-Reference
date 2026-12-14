@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,6 +33,9 @@ import java.util.Set;
 
 @Service
 public class CustomerService {
+
+    public static final int MAX_TAGS = 50;
+    private static final Duration INTERACTION_DEDUP_WINDOW = Duration.ofMinutes(5);
 
     private final CustomerRepository customerRepository;
     private final CustomerInteractionRepository interactionRepository;
@@ -311,10 +315,10 @@ public class CustomerService {
         if (hasText(command.sourceSessionId())) {
             customer.setSourceSessionId(cleanNullable(command.sourceSessionId(), 64));
         }
-        if (hasText(command.sourceUrl())) {
+        if (hasText(command.sourceUrl()) && (created || !unauthenticatedChannel || !hasText(customer.getSourceUrl()))) {
             customer.setSourceUrl(cleanNullable(command.sourceUrl(), 512));
         }
-        if (hasText(command.interestsSummary())) {
+        if (hasText(command.interestsSummary()) && (created || !unauthenticatedChannel || !hasText(customer.getInterestsSummary()))) {
             customer.setInterestsSummary(cleanNullable(command.interestsSummary(), 4000));
         }
         if (hasText(command.notes()) && (created || !unauthenticatedChannel || !hasText(customer.getNotes()))) {
@@ -324,7 +328,10 @@ public class CustomerService {
         if (command.tags() != null && !command.tags().isEmpty()) {
             Set<String> mergedTags = new LinkedHashSet<>(jsonCodec.readTags(customer.getTagsJson()));
             mergedTags.addAll(CustomerJsonCodec.normalizeTags(command.tags()));
-            customer.setTagsJson(jsonCodec.writeTags(new ArrayList<>(mergedTags)));
+            List<String> cappedTags = mergedTags.size() > MAX_TAGS
+                    ? mergedTags.stream().limit(MAX_TAGS).toList()
+                    : new ArrayList<>(mergedTags);
+            customer.setTagsJson(jsonCodec.writeTags(cappedTags));
         }
 
         if (command.customAttributes() != null && !command.customAttributes().isEmpty()) {
@@ -368,25 +375,35 @@ public class CustomerService {
 
         if (hasText(command.userMessage())) {
             String channelName = (command.sourceChannel() != null ? command.sourceChannel() : saved.getSourceChannel()).name();
-            interactionRepository.save(new CustomerInteraction(
-                    saved.getId(),
-                    channelName,
-                    cleanNullable(command.sourceSessionId(), 64),
-                    "USER",
-                    command.userMessage().trim(),
-                    jsonCodec.writeStringMap(command.extractedFields()),
-                    now
-            ));
-            if (hasText(command.assistantReply())) {
+            String userContent = command.userMessage().trim();
+            List<CustomerInteraction> recentInteractions = created
+                    ? List.of()
+                    : interactionRepository.findByCustomerIdOrderByCreatedAtAscIdAsc(saved.getId());
+            Instant dedupCutoff = now.minus(INTERACTION_DEDUP_WINDOW);
+            if (!hasRecentDuplicateInteraction(recentInteractions, channelName, "USER", userContent, dedupCutoff)) {
                 interactionRepository.save(new CustomerInteraction(
                         saved.getId(),
                         channelName,
                         cleanNullable(command.sourceSessionId(), 64),
-                        "ASSISTANT",
-                        command.assistantReply().trim(),
-                        null,
-                        now.plusMillis(1)
+                        "USER",
+                        userContent,
+                        jsonCodec.writeStringMap(command.extractedFields()),
+                        now
                 ));
+                if (hasText(command.assistantReply())) {
+                    String replyContent = command.assistantReply().trim();
+                    if (!hasRecentDuplicateInteraction(recentInteractions, channelName, "ASSISTANT", replyContent, dedupCutoff)) {
+                        interactionRepository.save(new CustomerInteraction(
+                                saved.getId(),
+                                channelName,
+                                cleanNullable(command.sourceSessionId(), 64),
+                                "ASSISTANT",
+                                replyContent,
+                                null,
+                                now.plusMillis(1)
+                        ));
+                    }
+                }
             }
         }
 
@@ -507,6 +524,29 @@ public class CustomerService {
 
     public static Map<String, String> buildExtractedSummaryMap(ExtractedCustomerAttributes extracted) {
         return extracted == null ? Map.of() : extracted.extractedFields();
+    }
+
+    private static boolean hasRecentDuplicateInteraction(
+            List<CustomerInteraction> interactions,
+            String channel,
+            String role,
+            String content,
+            Instant cutoff
+    ) {
+        if (interactions == null || interactions.isEmpty()) {
+            return false;
+        }
+        for (CustomerInteraction interaction : interactions) {
+            if (interaction.getCreatedAt() != null
+                    && !interaction.getCreatedAt().isBefore(cutoff)
+                    && channel.equals(interaction.getChannel())
+                    && role.equals(interaction.getRole())
+                    && interaction.getContent() != null
+                    && content.equals(interaction.getContent().trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isUnauthenticatedChannel(CustomerSourceChannel channel) {
