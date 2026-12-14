@@ -19,6 +19,10 @@ public interface BotTurnRepository extends JpaRepository<BotTurn, String> {
     List<BotTurn> findBySession_IdInOrderByCreatedAtAscIdAsc(Collection<String> sessionIds);
 
     @Modifying
+    @Query("delete from BotTurn turn where turn.session.id in :sessionIds")
+    int deleteBySessionIdIn(@Param("sessionIds") Collection<String> sessionIds);
+
+    @Modifying
     @Query("delete from BotTurn turn where turn.session.expiresAt < :cutoff")
     int deleteExpiredBefore(@Param("cutoff") Instant cutoff);
 }

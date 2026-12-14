@@ -14,6 +14,7 @@ import com.blueai.studio.repository.BotTurnRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -70,9 +71,18 @@ public class BotRuntimeTransactionBoundary {
             BotSession session = requireActiveSession(sessionId, accessToken);
             RuntimeMessageResponse replay = checkExistingTurnReplay(
                     sessionId, requestId, digest, "requestId has already been used with different content.");
-            if (replay != null) return new PreLockCheck(replay, null, 0L);
+            if (replay != null) {
+                return new PreLockCheck(replay, null, 0L, null, null, null);
+            }
+            Bot bot = session.getBot();
             return new PreLockCheck(
-                    null, WidgetRuntimeSupport.readWidgetState(objectMapper, session.getStateJson()), session.getTurnCount());
+                    null,
+                    WidgetRuntimeSupport.readWidgetState(objectMapper, session.getStateJson()),
+                    session.getTurnCount(),
+                    bot == null ? null : bot.getPublicKey(),
+                    bot == null ? null : bot.getWidgetRpm(),
+                    bot == null ? null : bot.getWidgetRpd()
+            );
         });
     }
 
@@ -81,11 +91,21 @@ public class BotRuntimeTransactionBoundary {
                 sessionId, requestId, digest, "requestId đã được dùng với một nội dung khác."));
     }
 
-    void persistDuplicateReplayTurn(String sessionId, String requestId, String digest, String replayedJson) {
-        inWriteTransaction(() -> {
-            turnRepository.saveAndFlush(new BotTurn(requireExistingSession(sessionId), requestId, digest, replayedJson));
+    RuntimeMessageResponse persistDuplicateReplayTurn(
+            String sessionId, String requestId, String digest, String replayedJson) {
+        try {
+            inWriteTransaction(() -> {
+                turnRepository.saveAndFlush(new BotTurn(requireExistingSession(sessionId), requestId, digest, replayedJson));
+                return null;
+            });
             return null;
-        });
+        } catch (DataIntegrityViolationException exception) {
+            RuntimeMessageResponse raceReplay = checkRaceReplay(sessionId, requestId, digest);
+            if (raceReplay != null) {
+                return raceReplay;
+            }
+            throw exception;
+        }
     }
 
     RuntimeMessageResponse findCompletedReplayOnLockTimeout(String sessionId, String requestId, String digest) {
@@ -166,9 +186,12 @@ public class BotRuntimeTransactionBoundary {
             BotSession managedSession = requireExistingSession(sessionId);
             BotRuntimeService.WidgetState current =
                     WidgetRuntimeSupport.readWidgetState(objectMapper, managedSession.getStateJson());
-            Map<String, String> updatedFeedback = new LinkedHashMap<>(current.feedback());
-            if (normalizedRating == null) updatedFeedback.remove(requestId);
-            else updatedFeedback.put(requestId, normalizedRating);
+            Map<String, String> updatedFeedback = WidgetRuntimeSupport.putBoundedRecent(
+                    current.feedback(),
+                    requestId,
+                    normalizedRating,
+                    WidgetRuntimeSupport.MAX_PERSISTED_STATE_ENTRIES
+            );
             managedSession.updateState(writeJson(new BotRuntimeService.WidgetState(
                     current.dialogContext(), current.history(), updatedFeedback, current.userMessages())));
             sessionRepository.saveAndFlush(managedSession);
@@ -258,7 +281,14 @@ public class BotRuntimeTransactionBoundary {
         return writeTransactionTemplate == null ? action.get() : writeTransactionTemplate.execute(status -> action.get());
     }
 
-    record PreLockCheck(RuntimeMessageResponse replayedResponse, BotRuntimeService.WidgetState state, long turnCount) { }
+    record PreLockCheck(
+            RuntimeMessageResponse replayedResponse,
+            BotRuntimeService.WidgetState state,
+            long turnCount,
+            String botPublicKey,
+            Integer botWidgetRpm,
+            Integer botWidgetRpd
+    ) { }
 
     record Phase1Context(RuntimeMessageResponse replayedResponse, String sessionId, String releaseId,
             long releaseRevision, BotSnapshot snapshot, BotRuntimeService.WidgetState state, String ownerId,

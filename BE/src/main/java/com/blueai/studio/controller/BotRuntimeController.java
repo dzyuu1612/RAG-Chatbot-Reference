@@ -41,6 +41,7 @@ public class BotRuntimeController {
             @PathVariable String publicKey,
             @RequestParam(value = "lang", required = false) String lang,
             @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage,
+            @RequestHeader(value = HttpHeaders.ORIGIN, required = false) String origin,
             HttpServletRequest request
     ) {
         String requestedLang = (lang != null && !lang.isBlank() && !"auto".equalsIgnoreCase(lang.trim()))
@@ -49,7 +50,8 @@ public class BotRuntimeController {
         CreateWidgetSessionResponse created = runtimeService.createSession(
                 publicKey,
                 clientAddressResolver.resolve(request),
-                requestedLang
+                requestedLang,
+                origin
         );
         return withContentLanguage(ResponseEntity.status(HttpStatus.CREATED), request)
                 .body(created);
@@ -76,9 +78,11 @@ public class BotRuntimeController {
     ResponseEntity<RuntimeFeedbackResponse> feedback(
             @PathVariable String sessionId,
             @RequestHeader(value = "X-Widget-Token", required = false) String accessToken,
-            @Valid @RequestBody RuntimeFeedbackRequest request
+            @Valid @RequestBody RuntimeFeedbackRequest request,
+            HttpServletRequest httpRequest
     ) {
-        return ResponseEntity.ok(runtimeService.submitFeedback(sessionId, accessToken, request));
+        return ResponseEntity.ok(runtimeService.submitFeedback(
+                sessionId, accessToken, request, clientAddressResolver.resolve(httpRequest)));
     }
 
     private static ResponseEntity.BodyBuilder withContentLanguage(

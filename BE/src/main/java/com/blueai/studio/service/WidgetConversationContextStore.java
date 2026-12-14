@@ -1,6 +1,7 @@
 package com.blueai.studio.service;
 
 import com.blueai.studio.config.WidgetProtectionProperties;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -12,6 +13,8 @@ import org.springframework.stereotype.Service;
 
 import java.text.Normalizer;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,6 +30,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class WidgetConversationContextStore {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WidgetConversationContextStore.class);
+    private static final int MAX_RECENT_ENTRIES = 6;
     private static final Set<String> CLARIFICATION_MARKERS = Set.of(
             "khong hieu", "giai thich", "giai thich lai", "noi ro hon",
             "vi du", "y gi", "tai sao", "nhu the nao", "the la sao"
@@ -52,45 +56,78 @@ public class WidgetConversationContextStore {
     }
 
     /**
-     * Returns a cached response only for a recently repeated, identical
-     * message. Different wording always proceeds to the normal dialog/LLM path
-     * so a real clarification request is never discarded as spam.
+     * Returns a cached response when an incoming message matches any of the up
+     * to 6 recent non-expired entries in the session ring-buffer. Different
+     * wording always proceeds to the normal dialog/LLM path so a real
+     * clarification request is never discarded as spam.
      */
-    public DuplicateResult recordDuplicateAttempt(String sessionId, String messageDigest) {
+    public DuplicateResult recordDuplicateAttempt(String sessionId, String duplicateDigest) {
         Context current = read(sessionId);
-        if (current == null
-                || !messageDigest.equals(current.messageDigest())
-                || current.responseJson() == null
-                || !current.expiresAt().isAfter(Instant.now())) {
+        if (current == null || current.recentEntries().isEmpty() || duplicateDigest == null) {
             return DuplicateResult.notDuplicate();
         }
 
         Instant now = Instant.now();
+        RecentMessageEntry matched = null;
+        List<RecentMessageEntry> retained = new ArrayList<>(current.recentEntries().size());
+        for (RecentMessageEntry entry : current.recentEntries()) {
+            if (entry.expiresAt() == null || !entry.expiresAt().isAfter(now)) {
+                continue;
+            }
+            if (matched == null && duplicateDigest.equals(entry.duplicateDigest()) && entry.responseJson() != null) {
+                matched = entry;
+            } else {
+                retained.add(entry);
+            }
+        }
+        if (matched == null) {
+            return DuplicateResult.notDuplicate();
+        }
+
+        Instant entryExpiresAt = now.plus(properties.getDuplicateWindow());
+        int updatedCount = matched.duplicateCount() + 1;
+        retained.add(new RecentMessageEntry(
+                matched.duplicateDigest(),
+                matched.responseJson(),
+                updatedCount,
+                entryExpiresAt
+        ));
         Context updated = new Context(
-                current.messageDigest(),
-                current.responseJson(),
-                current.duplicateCount() + 1,
+                retained,
                 current.clarificationCount(),
                 now,
-                now.plus(properties.getDuplicateWindow())
+                entryExpiresAt
         );
         write(sessionId, updated, properties.getDuplicateWindow());
-        return new DuplicateResult(updated.responseJson(), updated.duplicateCount());
+        return new DuplicateResult(matched.responseJson(), updatedCount);
     }
 
-    public void recordResponse(String sessionId, String messageDigest, String responseJson, String message) {
+    public void recordResponse(String sessionId, String duplicateDigest, String responseJson, String message) {
         Context previous = read(sessionId);
         int clarificationCount = isClarification(message)
                 ? (previous == null ? 0 : previous.clarificationCount()) + 1
                 : 0;
         Instant now = Instant.now();
+        Instant entryExpiresAt = now.plus(properties.getDuplicateWindow());
+        List<RecentMessageEntry> entries = new ArrayList<>();
+        if (previous != null) {
+            for (RecentMessageEntry entry : previous.recentEntries()) {
+                if (entry.expiresAt() != null
+                        && entry.expiresAt().isAfter(now)
+                        && !duplicateDigest.equals(entry.duplicateDigest())) {
+                    entries.add(entry);
+                }
+            }
+        }
+        entries.add(new RecentMessageEntry(duplicateDigest, responseJson, 0, entryExpiresAt));
+        if (entries.size() > MAX_RECENT_ENTRIES) {
+            entries = new ArrayList<>(entries.subList(entries.size() - MAX_RECENT_ENTRIES, entries.size()));
+        }
         Context updated = new Context(
-                messageDigest,
-                responseJson,
-                0,
+                entries,
                 clarificationCount,
                 now,
-                now.plus(properties.getDuplicateWindow())
+                entryExpiresAt
         );
         write(sessionId, updated, properties.getDuplicateWindow());
     }
@@ -171,13 +208,24 @@ public class WidgetConversationContextStore {
         }
     }
 
-    private record Context(
-            String messageDigest,
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record RecentMessageEntry(
+            String duplicateDigest,
             String responseJson,
             int duplicateCount,
+            Instant expiresAt
+    ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record Context(
+            List<RecentMessageEntry> recentEntries,
             int clarificationCount,
             Instant lastMessageAt,
             Instant expiresAt
     ) {
+        Context {
+            recentEntries = recentEntries == null ? List.of() : List.copyOf(recentEntries);
+        }
     }
 }

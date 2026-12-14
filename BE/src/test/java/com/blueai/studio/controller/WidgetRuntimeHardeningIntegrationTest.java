@@ -7,6 +7,7 @@ import com.blueai.auth.repository.RefreshTokenRepository;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.rag.chat.service.RagCompletionClient;
 import com.blueai.rag.chat.service.RagRestClientFactory;
+import com.blueai.studio.model.Bot;
 import com.blueai.studio.model.BotSession;
 import com.blueai.studio.repository.BotDialogNodeRepository;
 import com.blueai.studio.repository.BotEntityDefinitionRepository;
@@ -192,6 +193,108 @@ class WidgetRuntimeHardeningIntegrationTest {
         mockMvc.perform(get("/api/v1/studio/bots/{botId}/sessions/{sessionId}", botId, "non-existent")
                         .header("Authorization", "Bearer " + otherAdminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void widgetHardeningEnforcesOriginZeroWidthAlternatingDuplicatesAndAuthFailThrottle() throws Exception {
+        String adminToken = registerAdminAndGetAccessToken("hardening.admin@example.com");
+        String createBotResp = mockMvc.perform(post("/api/v1/studio/bots")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Hardening Bot\",\"includeStarterTemplate\":true}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode createdBot = objectMapper.readTree(createBotResp);
+        String botId = createdBot.path("bot").path("id").asText();
+        String publicKey = createdBot.path("bot").path("publicKey").asText();
+
+        Bot bot = botRepository.findById(botId).orElseThrow();
+        bot.updateWidgetProtection("https://allowed.example.com", null, null);
+        botRepository.saveAndFlush(bot);
+
+        mockMvc.perform(post("/api/v1/studio/bots/{botId}/publish", botId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+
+        // Disallowed Origin -> 403 WIDGET_ORIGIN_FORBIDDEN
+        mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions", publicKey)
+                        .header(HttpHeaders.ORIGIN, "https://evil.example.com"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WIDGET_ORIGIN_FORBIDDEN"));
+
+        // Allowed Origin -> 201 Created
+        String sessionResp = mockMvc.perform(post("/api/v1/widget/{publicKey}/sessions", publicKey)
+                        .header(HttpHeaders.ORIGIN, "https://allowed.example.com"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode sessionNode = objectMapper.readTree(sessionResp);
+        String sessionId = sessionNode.path("sessionId").asText();
+        String accessToken = sessionNode.path("accessToken").asText();
+
+        // Zero-width only message -> 400 INVALID_REQUEST
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-zw-1\",\"message\":\"\\u200B\\u200C\\uFEFF   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        // Alternating A -> B -> A -> B -> A -> A with zero-width/punctuation variants -> blocked at 429
+        when(completion.complete(anyList())).thenReturn("Trả lời mẫu.");
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-1\",\"message\":\"Câu hỏi A\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-2\",\"message\":\"Câu hỏi B\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-3\",\"message\":\"câu\\u200B hỏi a??\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-4\",\"message\":\"câu hỏi b!\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-5\",\"message\":\"Câu hỏi A...\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", sessionId)
+                        .header("X-Widget-Token", accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-alt-6\",\"message\":\"Câu hỏi A\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("WIDGET_DUPLICATE_MESSAGE"));
+
+        // Auth-failure probing throttle: 30 bad lookups -> 31st returns 429 WIDGET_RATE_LIMITED
+        for (int i = 0; i < 30; i++) {
+            mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", "nonexistent-session-" + i)
+                            .header("X-Widget-Token", "bad-token")
+                            .with(req -> {
+                                req.setRemoteAddr("198.51.100.200");
+                                return req;
+                            })
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"requestId\":\"req-probe-" + i + "\",\"message\":\"hello\"}"))
+                    .andExpect(status().isNotFound());
+        }
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/messages", "nonexistent-session-31")
+                        .header("X-Widget-Token", "bad-token")
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.200");
+                            return req;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"req-probe-31\",\"message\":\"hello\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("WIDGET_RATE_LIMITED"));
     }
 
     private String registerAdminAndGetAccessToken(String email) throws Exception {

@@ -28,8 +28,35 @@ public record BotSnapshot(
         List<DialogNodeInput> dialogNodes,
         Boolean dialogEnabled,
         List<String> widgetDocumentIds,
-        HubCoreReleasePolicy hubCorePolicy
+        HubCoreReleasePolicy hubCorePolicy,
+        String allowedOrigins,
+        Integer widgetRpm,
+        Integer widgetRpd
 ) {
+    public BotSnapshot(
+            int schemaVersion,
+            String botId,
+            String ownerId,
+            String name,
+            String description,
+            long revision,
+            String locale,
+            String timezone,
+            Boolean blueAiCoreEnabled,
+            String customInstructions,
+            CustomizationInput customization,
+            List<IntentInput> intents,
+            List<EntityInput> entities,
+            List<DialogNodeInput> dialogNodes,
+            Boolean dialogEnabled,
+            List<String> widgetDocumentIds,
+            HubCoreReleasePolicy hubCorePolicy
+    ) {
+        this(schemaVersion, botId, ownerId, name, description, revision, locale, timezone, blueAiCoreEnabled,
+                customInstructions, customization, intents, entities, dialogNodes, dialogEnabled, widgetDocumentIds,
+                hubCorePolicy, null, null, null);
+    }
+
     public BotSnapshot(
             int schemaVersion,
             String botId,
@@ -49,7 +76,8 @@ public record BotSnapshot(
             List<String> widgetDocumentIds
     ) {
         this(schemaVersion, botId, ownerId, name, description, revision, locale, timezone, blueAiCoreEnabled,
-                customInstructions, customization, intents, entities, dialogNodes, dialogEnabled, widgetDocumentIds, null);
+                customInstructions, customization, intents, entities, dialogNodes, dialogEnabled, widgetDocumentIds,
+                null, null, null, null);
     }
 
     public BotSnapshot(int schemaVersion, String botId, String ownerId, String name, String description,
@@ -57,7 +85,8 @@ public record BotSnapshot(
                        String customInstructions, CustomizationInput customization, List<IntentInput> intents,
                        List<EntityInput> entities, List<DialogNodeInput> dialogNodes) {
         this(schemaVersion, botId, ownerId, name, description, revision, locale, timezone, blueAiCoreEnabled,
-                customInstructions, customization, intents, entities, dialogNodes, true, List.of(), null);
+                customInstructions, customization, intents, entities, dialogNodes, true, List.of(),
+                null, null, null, null);
     }
     public boolean isDialogEnabled() { return !Boolean.FALSE.equals(dialogEnabled); }
     public List<String> publicDocumentIds() { return widgetDocumentIds == null ? List.of() : List.copyOf(widgetDocumentIds); }
@@ -68,7 +97,8 @@ public record BotSnapshot(
         return new BotSnapshot(
                 schemaVersion, botId, ownerId, name, description, revision, locale, timezone,
                 blueAiCoreEnabled, updatedCustomInstructions, customization, intents, entities,
-                dialogNodes, dialogEnabled, widgetDocumentIds, hubCorePolicy
+                dialogNodes, dialogEnabled, widgetDocumentIds, hubCorePolicy,
+                allowedOrigins, widgetRpm, widgetRpd
         );
     }
 }

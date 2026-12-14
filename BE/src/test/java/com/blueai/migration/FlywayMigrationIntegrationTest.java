@@ -73,7 +73,7 @@ class FlywayMigrationIntegrationTest {
 
     @Test
     void appliesFullMigrationChainAndLeavesExpectedSchemaForHibernateValidation() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("21");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("22");
         flyway.validate();
         jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
             ProductSchemaAssertions.verify(connection);
@@ -154,7 +154,17 @@ class FlywayMigrationIntegrationTest {
                 "idx_customers_owner_updated",
                 "idx_customer_interactions_customer_created",
                 "idx_customer_ingestion_keys_owner",
-                "idx_ai_token_ops_status_expires"
+                "idx_ai_token_ops_status_expires",
+                "idx_studio_session_expires_at"
         );
+
+        Integer v22BotColumnsCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
+                        + "WHERE LOWER(TABLE_SCHEMA) = 'public' "
+                        + "AND LOWER(TABLE_NAME) = 'studio_bots' "
+                        + "AND LOWER(COLUMN_NAME) IN ('allowed_origins', 'widget_rpm', 'widget_rpd') "
+                        + "AND IS_NULLABLE = 'YES'",
+                Integer.class);
+        assertThat(v22BotColumnsCount).isEqualTo(3);
     }
 }

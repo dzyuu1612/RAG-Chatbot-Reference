@@ -39,11 +39,13 @@ public class WidgetRateLimiter {
     private static final Logger LOGGER = LoggerFactory.getLogger(WidgetRateLimiter.class);
     private static final DefaultRedisScript<List> INCREMENT_WITH_TTL = new DefaultRedisScript<>(
             """
-                    local count = redis.call('INCR', KEYS[1])
-                    if count == 1 then
+                    local current = redis.call('INCR', KEYS[1])
+                    local ttl = redis.call('PTTL', KEYS[1])
+                    if current == 1 or ttl < 0 then
                         redis.call('PEXPIRE', KEYS[1], ARGV[1])
+                        ttl = tonumber(ARGV[1])
                     end
-                    return {count, redis.call('PTTL', KEYS[1])}
+                    return {current, ttl}
                     """,
             List.class
     );

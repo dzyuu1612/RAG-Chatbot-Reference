@@ -151,4 +151,67 @@ class BotRuntimeFeedbackRateLimitTest {
                 .andExpect(jsonPath("$.sessionId").value(sessionB.sessionId()))
                 .andExpect(jsonPath("$.rating").value("down"));
     }
+
+    @Test
+    void feedbackEndpointEnforcesPerClientRateLimitAcrossSessions() throws Exception {
+        User owner = userRepository.saveAndFlush(new User(
+                "feedback-client-rl-" + UUID.randomUUID() + "@example.test",
+                "unused-password-hash",
+                "Feedback Client Limit Admin",
+                UserRole.ADMIN
+        ));
+        BotConfigurationResponse created = studioService.create(
+                owner.getId(),
+                new CreateBotRequest("Feedback Client Bot " + UUID.randomUUID(), "Demo", "vi-VN",
+                        "Asia/Ho_Chi_Minh", false, BotCreationTemplate.RAG_DIALOG_DEMO)
+        );
+        studioService.publish(owner.getId(), created.bot().id());
+        String publicKey = created.bot().publicKey();
+
+        // Create 8 distinct sessions from different IPs, then send 20 feedbacks from the SAME client IP
+        // (maxFeedbackPerWindowPerClient default = 20, maxFeedbackPerWindowPerSession = 3).
+        java.util.List<CreateWidgetSessionResponse> sessions = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            CreateWidgetSessionResponse session = runtimeService.createSession(publicKey, "127.0.2." + (10 + i));
+            runtimeService.message(
+                    session.sessionId(),
+                    session.accessToken(),
+                    new RuntimeMessageRequest("fb-client-turn-" + i, "xin chào"),
+                    "127.0.2." + (10 + i)
+            );
+            sessions.add(session);
+        }
+
+        // Send 20 valid feedbacks from remoteAddr 198.51.100.77 across sessions 0..6 (3 per session, < per-session cap of 3)
+        int sent = 0;
+        for (int s = 0; s < 7 && sent < 20; s++) {
+            CreateWidgetSessionResponse session = sessions.get(s);
+            for (int r = 0; r < 3 && sent < 20; r++) {
+                mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/feedback", session.sessionId())
+                                .header("X-Widget-Token", session.accessToken())
+                                .with(req -> {
+                                    req.setRemoteAddr("198.51.100.77");
+                                    return req;
+                                })
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"requestId\":\"fb-client-turn-" + s + "\",\"rating\":\"up\"}"))
+                        .andExpect(status().isOk());
+                sent++;
+            }
+        }
+
+        // 21st feedback from the SAME client IP on a fresh 8th session hits feedback-client limit (429)
+        CreateWidgetSessionResponse eighth = sessions.get(7);
+        mockMvc.perform(post("/api/v1/runtime/sessions/{sessionId}/feedback", eighth.sessionId())
+                        .header("X-Widget-Token", eighth.accessToken())
+                        .with(req -> {
+                            req.setRemoteAddr("198.51.100.77");
+                            return req;
+                        })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"requestId\":\"fb-client-turn-7\",\"rating\":\"up\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("WIDGET_RATE_LIMITED"));
+    }
 }

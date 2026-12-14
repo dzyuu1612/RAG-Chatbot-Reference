@@ -17,7 +17,13 @@ import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "studio_bot_sessions", indexes = @Index(name = "idx_studio_session_bot_updated", columnList = "bot_id,updated_at"))
+@Table(
+        name = "studio_bot_sessions",
+        indexes = {
+                @Index(name = "idx_studio_session_bot_updated", columnList = "bot_id,updated_at"),
+                @Index(name = "idx_studio_session_expires_at", columnList = "expires_at")
+        }
+)
 public class BotSession {
 
     @Id
