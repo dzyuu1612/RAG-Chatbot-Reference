@@ -31,6 +31,7 @@ afterEach(() => {
   document.querySelectorAll('[data-blueai-widget]').forEach((el) => el.remove());
   window.sessionStorage.clear();
   document.documentElement.lang = '';
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -212,6 +213,7 @@ describe('standalone widget UX, 18-lang chrome, persistence, copy & CSP', () => 
     ['ko-KR', '요청이 너무 많습니다', '아직 게시되지 않았거나', '전송 한도에 도달했습니다', '메시지를 전송할 수 없습니다', '채팅 세션이 만료되었습니다'],
     ['zh-CN', '请求次数过多', '尚未发布', '发送频率过高', '无法发送消息', '对话会话已过期'],
   ] as const)('covers all 5 localized error branches for %s', async (locale, open429, open503, msg429, msg502, expired) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
@@ -238,6 +240,8 @@ describe('standalone widget UX, 18-lang chrome, persistence, copy & CSP', () => 
     input.value = 'test';
     w3.shadow.querySelector<HTMLButtonElement>('.send')!.click();
     await vi.waitFor(() => expect(w3.shadow.querySelector('.notice')!.textContent).toContain(msg429));
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(w3.shadow.querySelector<HTMLButtonElement>('.send')!.disabled).toBe(false);
 
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { 'Content-Language': locale } }));
     w3.shadow.querySelector<HTMLButtonElement>('.send')!.click();
@@ -444,5 +448,100 @@ describe('standalone widget UX, 18-lang chrome, persistence, copy & CSP', () => 
     await vi.waitFor(() => expect(textarea.value).toBe(''));
     expect(textarea.style.height).toBe('41px');
     expect(textarea.style.overflowY).toBe('hidden');
+  });
+
+  it('enforces 429 Retry-After / payload / fallback cooldown countdown, cleans up timer on unmount, and reuses pending requestId', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('/sessions?')) {
+        return new Response(JSON.stringify({ sessionId: 'sess-cd', accessToken: 'tok-cd' }), {
+          status: 201,
+          headers: { 'Content-Language': 'en' },
+        });
+      }
+      return new Response(JSON.stringify({ result: { message: 'OK' } }), {
+        status: 200,
+        headers: { 'Content-Language': 'en' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { mount, shadow } = mountWidget({ botKey: 'cooldown-bot', lang: 'en' });
+    shadow.querySelector<HTMLButtonElement>('.launcher')!.click();
+    await vi.waitFor(() => expect(shadow.querySelector('.status')!.textContent).toBe('Ready'));
+
+    const sendBtn = shadow.querySelector<HTMLButtonElement>('.send')!;
+    const input = shadow.querySelector<HTMLTextAreaElement>('textarea')!;
+    const notice = shadow.querySelector<HTMLElement>('.notice')!;
+
+    // 1. 429 with JSON body retryAfterSeconds (no Retry-After header) disables send and counts down
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'AI_TOKEN_QUOTA_EXHAUSTED', retryAfterSeconds: 4 }), {
+      status: 429,
+      headers: { 'Content-Language': 'en' },
+    }));
+    input.value = 'Check cooldown';
+    sendBtn.click();
+    await vi.waitFor(() => expect(notice.textContent).toContain('4 seconds'));
+    expect(sendBtn.disabled).toBe(true);
+
+    // Clicking or pressing Enter during cooldown must not send
+    sendBtn.click();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/messages'))).toHaveLength(1);
+    const firstRequestId = JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).requestId;
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sendBtn.disabled).toBe(true);
+    expect(notice.textContent).toContain('2 seconds');
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sendBtn.disabled).toBe(false);
+    expect(notice.classList.contains('visible')).toBe(false);
+
+    // 2. Retrying the exact same draft after 429 -> 502 reuses the same pending requestId
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 502, headers: { 'Content-Language': 'en' } }));
+    sendBtn.click();
+    await vi.waitFor(() => expect(notice.textContent).toContain('Unable to send message'));
+    const secondRequestId = JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).requestId;
+    expect(secondRequestId).toBe(firstRequestId);
+
+    // 3. Succeeding on retry reuses requestId, then clears it for the next message
+    sendBtn.click();
+    await vi.waitFor(() => expect(shadow.textContent).toContain('OK'));
+    const thirdRequestId = JSON.parse(String(fetchMock.mock.calls[3][1]?.body)).requestId;
+    expect(thirdRequestId).toBe(firstRequestId);
+
+    // 4. Missing Retry-After & retryAfterSeconds falls back to 15s and resets requestId when user edits text
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' }), {
+      status: 429,
+      headers: { 'Content-Language': 'en' },
+    }));
+    input.value = 'Fallback 15s';
+    sendBtn.click();
+    await vi.waitFor(() => expect(notice.textContent).toContain('15 seconds'));
+    const fourthRequestId = JSON.parse(String(fetchMock.mock.calls[4][1]?.body)).requestId;
+    expect(fourthRequestId).not.toBe(firstRequestId);
+
+    // Editing text resets pendingRequestId; unmounting clears the cooldown interval
+    input.value = 'Edited draft';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(sendBtn.disabled).toBe(false);
+    sendBtn.click();
+    await vi.waitFor(() => expect(sendBtn.disabled).toBe(false));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/messages'))).toHaveLength(5);
+    const fifthRequestId = JSON.parse(String(fetchMock.mock.calls[5][1]?.body)).requestId;
+    expect(fifthRequestId).not.toBe(fourthRequestId);
+
+    // Trigger 429 again and unmount -> timer must be cancelled cleanly
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '10', 'Content-Language': 'en' } }));
+    input.value = 'Unmount cleanup';
+    sendBtn.click();
+    await vi.waitFor(() => expect(notice.textContent).toContain('10 seconds'));
+    expect(sendBtn.disabled).toBe(true);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    mount.remove();
+    await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

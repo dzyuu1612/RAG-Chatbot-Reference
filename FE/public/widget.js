@@ -889,10 +889,53 @@
   let sessionId;
   let accessToken;
   let busy = false;
+  let cooldownUntil = 0;
+  let cooldownTimer = null;
+  let cooldownNoticeFormatter = null;
+  let pendingRequestId = null;
+  let pendingDraft = null;
+  let destroyed = false;
+  let mountObserver = null;
   let composing = false;
   let compositionEndedAt = Number.NEGATIVE_INFINITY;
   let statusKey = 'ready';
   let entries = [];
+
+  const isCoolingDown = () => cooldownUntil > Date.now();
+  const syncSendDisabled = () => {
+    send.disabled = busy || isCoolingDown();
+  };
+  const clearCooldown = (hideNotice = false) => {
+    if (cooldownTimer !== null) {
+      window.clearInterval(cooldownTimer);
+      cooldownTimer = null;
+    }
+    cooldownUntil = 0;
+    cooldownNoticeFormatter = null;
+    syncSendDisabled();
+    if (hideNotice) {
+      notice.classList.remove('visible');
+      notice.textContent = '';
+    }
+  };
+  const destroy = () => {
+    if (destroyed) return;
+    destroyed = true;
+    clearCooldown(false);
+    if (mountObserver) {
+      mountObserver.disconnect();
+      mountObserver = null;
+    }
+    window.removeEventListener('pagehide', destroy);
+  };
+  mount.destroy = destroy;
+  window.addEventListener('pagehide', destroy);
+  if (typeof MutationObserver !== 'undefined' && mount.parentNode) {
+    mountObserver = new MutationObserver(() => {
+      if (!mount.isConnected) destroy();
+    });
+    mountObserver.observe(mount.parentNode, { childList: true });
+  }
 
   const setStatus = (nextKey) => {
     statusKey = nextKey;
@@ -908,7 +951,11 @@
     }
     input.style.overflowY = scrollH > 112 ? 'auto' : 'hidden';
   };
-  input.addEventListener('input', resizeInput);
+  input.addEventListener('input', () => {
+    resizeInput();
+    pendingRequestId = null;
+    pendingDraft = null;
+  });
 
   const persistState = () => {
     try {
@@ -960,7 +1007,7 @@
       chip.setAttribute('dir', 'auto');
       chip.textContent = label;
       chip.addEventListener('click', () => {
-        if (busy) return;
+        if (busy || isCoolingDown()) return;
         input.value = label;
         resizeInput();
         form.requestSubmit();
@@ -1039,6 +1086,8 @@
       input.value = `${input.value.slice(0, start)}\n${input.value.slice(end)}`;
       input.selectionStart = start + 1;
       input.selectionEnd = start + 1;
+      pendingRequestId = null;
+      pendingDraft = null;
       resizeInput();
       return;
     }
@@ -1306,15 +1355,56 @@
     notice.classList.add('visible');
   };
 
+  const startCooldown = (seconds, formatNotice) => {
+    if (destroyed) return;
+    const clampedSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 15;
+    clearCooldown(false);
+    cooldownUntil = Date.now() + clampedSeconds * 1000;
+    cooldownNoticeFormatter = typeof formatNotice === 'function' ? formatNotice : null;
+    syncSendDisabled();
+    cooldownTimer = window.setInterval(() => {
+      if (destroyed || !mount.isConnected) {
+        destroy();
+        return;
+      }
+      const remaining = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      if (remaining <= 0 || Date.now() >= cooldownUntil) {
+        clearCooldown(true);
+        return;
+      }
+      send.disabled = true;
+      if (cooldownNoticeFormatter) {
+        showError(cooldownNoticeFormatter(remaining));
+      }
+    }, 1000);
+  };
+
   const resetSession = () => {
     initialized = false;
     sessionId = undefined;
     accessToken = undefined;
   };
 
-  const readRetryAfterSeconds = (response) => {
-    const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '60', 10);
-    return Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 60;
+  const readRetryAfterSeconds = async (response) => {
+    const header = response.headers.get('Retry-After');
+    if (header !== null && header.trim() !== '') {
+      const numeric = Number(header);
+      if (Number.isFinite(numeric) && numeric > 0) return Math.ceil(numeric);
+      const dateMs = Date.parse(header);
+      if (Number.isFinite(dateMs)) {
+        const diff = Math.ceil((dateMs - Date.now()) / 1000);
+        if (diff > 0) return diff;
+      }
+    }
+    try {
+      const payload = await response.clone().json();
+      const bodyRetry = payload?.retryAfterSeconds ?? payload?.error?.retryAfterSeconds;
+      const numericBody = Number(bodyRetry);
+      if (bodyRetry !== null && bodyRetry !== undefined && bodyRetry !== '' && Number.isFinite(numericBody) && numericBody > 0) {
+        return Math.ceil(numericBody);
+      }
+    } catch {}
+    return 15;
   };
 
   const errorWithLanguage = (message, contentLanguage) => {
@@ -1534,7 +1624,8 @@
     );
     const sessionLanguage = response.headers.get('Content-Language');
     if (response.status === 429) {
-      const seconds = readRetryAfterSeconds(response);
+      const seconds = await readRetryAfterSeconds(response);
+      startCooldown(seconds, (remaining) => openSessionRateLimitMessage(sessionLanguage, remaining));
       throw errorWithLanguage(openSessionRateLimitMessage(sessionLanguage, seconds), sessionLanguage);
     }
     if (!response.ok) {
@@ -1569,7 +1660,7 @@
       showError(error instanceof Error ? error.message : t('initFailed'));
     } finally {
       busy = false;
-      send.disabled = false;
+      syncSendDisabled();
     }
   };
 
@@ -1618,6 +1709,8 @@
   });
   newChatBtn.addEventListener('click', async () => {
     if (busy) return;
+    pendingRequestId = null;
+    pendingDraft = null;
     clearPersistedState();
     entries = [];
     messages.replaceChildren();
@@ -1657,9 +1750,9 @@
     event.preventDefault();
     const draft = input.value;
     const message = draft.trim();
-    if (!message || busy) return;
+    if (!message || busy || isCoolingDown()) return;
     if (!initialized) await initialize();
-    if (!initialized || !sessionId || !accessToken) return;
+    if (!initialized || !sessionId || !accessToken || busy || isCoolingDown()) return;
 
     busy = true;
     send.disabled = true;
@@ -1674,7 +1767,11 @@
     const typingRow = showTypingIndicator();
 
     try {
-      const requestId = createRequestId();
+      if (!pendingRequestId || pendingDraft !== message) {
+        pendingRequestId = createRequestId();
+        pendingDraft = message;
+      }
+      const requestId = pendingRequestId;
       let response = await sendRuntimeMessage(requestId, message);
       const thaiInput = /[\u0E01-\u0E5B]/u.test(message);
       const russianInput = /\p{Script=Cyrillic}/u.test(message);
@@ -1705,11 +1802,12 @@
           throw new Error(sessionExpiredMessage(scriptFlags, reconnectLanguage, reconnectError));
         }
         setStatus('replying');
-        response = await sendRuntimeMessage(createRequestId(), message);
+        response = await sendRuntimeMessage(requestId, message);
       }
       if (!response.ok && response.status === 429) {
-        const seconds = readRetryAfterSeconds(response);
+        const seconds = await readRetryAfterSeconds(response);
         const contentLanguage = response.headers.get('Content-Language');
+        startCooldown(seconds, (remaining) => messageRateLimitMessage(contentLanguage, remaining));
         throw new Error(messageRateLimitMessage(contentLanguage, seconds));
       }
       if (response.status === 401 || response.status === 410) {
@@ -1727,6 +1825,8 @@
       }
       const payload = await response.json();
       typingRow.remove();
+      pendingRequestId = null;
+      pendingDraft = null;
       const replyRequestId = payload?.requestId || payload?.result?.requestId || requestId;
       addMessage('assistant', payload.result.message, { requestId: replyRequestId, persist: true });
       setStatus('ready');
@@ -1748,7 +1848,7 @@
     } finally {
       if (typingRow.parentNode) typingRow.remove();
       busy = false;
-      send.disabled = false;
+      syncSendDisabled();
       input.focus();
     }
   });

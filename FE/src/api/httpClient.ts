@@ -9,9 +9,11 @@ type FetchImplementation = typeof fetch;
 interface ApiErrorBody {
   code?: string;
   message?: string;
+  retryAfterSeconds?: number;
   error?: {
     code?: string;
     message?: string;
+    retryAfterSeconds?: number;
   };
 }
 
@@ -62,8 +64,14 @@ async function readApiError(response: Response): Promise<BlueAiApiError> {
   const message = body?.message || body?.error?.message || 'BlueAI API returned an unexpected error.';
   const retryHeader = response.headers.get('Retry-After');
   const numericRetry = retryHeader === null ? NaN : Number(retryHeader);
-  const retryAfter = Number.isFinite(numericRetry) ? numericRetry
+  const headerRetryAfter = Number.isFinite(numericRetry) ? numericRetry
     : retryHeader ? Math.ceil((Date.parse(retryHeader) - Date.now()) / 1000) : NaN;
+  const bodyRetry = body?.retryAfterSeconds ?? body?.error?.retryAfterSeconds;
+  const retryAfter = Number.isFinite(headerRetryAfter)
+    ? headerRetryAfter
+    : typeof bodyRetry === 'number' && Number.isFinite(bodyRetry)
+      ? bodyRetry
+      : NaN;
   return new BlueAiApiError(message, response.status, code,
     Number.isFinite(retryAfter) ? Math.max(1, retryAfter) : undefined,
     response.headers.get('Content-Language') || undefined);
@@ -182,7 +190,14 @@ export class BlueAiHttpClient {
     const chatRequest = init.method === 'POST' && /\/(ask|preview)$/.test(path);
     if (!response.ok) {
       const error = await readApiError(response);
-      if (chatRequest) this.quotaChangedListeners.forEach(listener => listener(error.status === 429 && error.code === 'RAG_RATE_LIMITED' ? error.retryAfterSeconds : undefined));
+      // Avoid re-triggering quota polling when the quota endpoint itself returns 429.
+      const isQuotaPoll = /\/auth\/(quota|ai-quota)(\?|$)/.test(path);
+      if (error.status === 429 && !isQuotaPoll) {
+        const retryAfterSeconds = error.retryAfterSeconds ?? 15;
+        this.quotaChangedListeners.forEach(listener => listener(retryAfterSeconds));
+      } else if (chatRequest) {
+        this.quotaChangedListeners.forEach(listener => listener());
+      }
       throw error;
     }
     if (chatRequest) this.quotaChangedListeners.forEach(listener => listener());

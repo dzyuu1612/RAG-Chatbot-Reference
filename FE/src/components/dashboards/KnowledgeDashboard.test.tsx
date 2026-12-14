@@ -204,4 +204,45 @@ describe('KnowledgeDashboard', () => {
     });
     expect(listSpy).toHaveBeenCalledTimes(3);
   });
+
+  it('prevents concurrent duplicate document uploads with inFlightRef mutex and resets in finally', async () => {
+    let resolveUpload!: (doc: DocumentResponse) => void;
+    const pendingDoc = makeDoc('doc-up', 'policy.pdf', 'PENDING_CHUNKING');
+    const listSpy = vi.spyOn(blueAiApi, 'listDocuments').mockResolvedValue([]);
+    const uploadSpy = vi.spyOn(blueAiApi, 'uploadDocument').mockImplementationOnce(
+      () => new Promise(resolve => { resolveUpload = resolve; }),
+    );
+
+    await act(async () => root.render(<KnowledgeDashboard />));
+    await flush();
+
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const uploadButton = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.includes('Tải tài liệu'))!;
+    const file = new File(['hello'], 'policy.pdf', { type: 'application/pdf' });
+    Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] });
+
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(uploadButton.disabled).toBe(true);
+
+    await act(async () => {
+      resolveUpload(pendingDoc);
+    });
+    await flush();
+    expect(uploadButton.disabled).toBe(false);
+    expect(listSpy).toHaveBeenCalledTimes(2);
+
+    // Unlocks even after upload failure
+    uploadSpy.mockRejectedValueOnce(new Error('Upload error'));
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flush();
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(uploadButton.disabled).toBe(false);
+    expect(showToast).toHaveBeenCalledWith('Upload error', 'warning');
+  });
 });

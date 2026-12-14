@@ -22,8 +22,10 @@ export const KnowledgeDashboard: React.FC = () => {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
   const deletingRequest = useRef(false);
   const retryingRequest = useRef(false);
+  const inFlightRef = useRef(false);
   const listRequest = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -102,7 +104,9 @@ export const KnowledgeDashboard: React.FC = () => {
   };
 
   const upload = async (file?: File) => {
-    if (!file) return;
+    if (!file || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setUploading(true);
     try {
       const uploaded = await blueAiApi.uploadDocument(file);
       if (uploaded.ingestionTriggered === false) {
@@ -114,6 +118,8 @@ export const KnowledgeDashboard: React.FC = () => {
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Tải tài liệu thất bại.', 'warning');
     } finally {
+      inFlightRef.current = false;
+      setUploading(false);
       if (fileInput.current) fileInput.current.value = '';
     }
   };
@@ -131,7 +137,7 @@ export const KnowledgeDashboard: React.FC = () => {
         <div className="flex gap-2">
           <Button variant="outline" size="sm" disabled={deleting} onClick={() => void loadDocuments()}><RefreshCw className="w-4 h-4 mr-1" />Làm mới</Button>
           <input ref={fileInput} type="file" accept=".pdf,.docx,.csv,.txt,.md" className="hidden" onChange={event => void upload(event.target.files?.[0])} />
-          <Button variant="primary" size="sm" disabled={deleting} onClick={() => fileInput.current?.click()}><UploadCloud className="w-4 h-4 mr-1" />Tải tài liệu</Button>
+          <Button variant="primary" size="sm" loading={uploading} disabled={deleting || uploading} onClick={() => fileInput.current?.click()}><UploadCloud className="w-4 h-4 mr-1" />Tải tài liệu</Button>
         </div>
       </div>
 

@@ -10,6 +10,8 @@ import { ConversationContextPanel } from './ConversationContextPanel';
 import { useChatInputComposition } from './useChatInputComposition';
 import { ChatErrorNotice } from './ChatErrorNotice';
 import { GroundedStatusBadge } from './GroundedStatusBadge';
+import { QuotaIndicator } from './QuotaIndicator';
+import { useSharedChatQuota } from './ChatQuotaContext';
 import { renderPlainTextWithLtrIslands } from './bidiText';
 
 interface RagMiniChatProps {
@@ -19,6 +21,7 @@ interface RagMiniChatProps {
 }
 
 export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, conversationTitle }) => {
+  const quota = useSharedChatQuota();
   const composition = useChatInputComposition();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState('');
@@ -27,10 +30,12 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
   const [contextMode, setContextMode] = useState<ConversationContextMode>('CURRENT_CONVERSATION');
   const [isContextOpen, setIsContextOpen] = useState(false);
   const conversationId = useRef<string | undefined>(undefined);
+  const inFlightRef = useRef(false);
 
   const send = async () => {
     const question = text.trim();
-    if (!question || loading) return;
+    if (!question || loading || inFlightRef.current || quota.blocked) return;
+    inFlightRef.current = true;
     const submitted = text;
     setMessages(current => [...current, {
       id: `local-${crypto.randomUUID()}`,
@@ -53,6 +58,7 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
     } catch (error) {
       setMessages(current => [...current, chatErrorToMessage(error)]);
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -94,21 +100,24 @@ export const RagMiniChat: React.FC<RagMiniChatProps> = ({ title, placeholder, co
         ))}
         {loading && <p className="text-xs text-slate-500 animate-pulse">Đang truy xuất kho tri thức và gọi mô hình…</p>}
       </div>
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
-        <input
-          dir="auto"
-          value={text}
-          onChange={event => setText(event.target.value)}
-          onKeyDown={event => { if (composition.shouldSubmitOnEnter(event)) void send(); }}
-          onCompositionStart={composition.onCompositionStart}
-          onCompositionEnd={composition.onCompositionEnd}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          className="bidi-plaintext min-w-0 flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-        />
-        <Button size="sm" variant="primary" onClick={() => void send()} disabled={loading || !text.trim()} aria-label={loading ? 'Đang xử lý câu hỏi' : 'Gửi câu hỏi'}>
-          <Send className="w-4 h-4" />
-        </Button>
+      <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+        <QuotaIndicator seconds={quota.seconds} blocked={quota.blocked} />
+        <div className="flex gap-2">
+          <input
+            dir="auto"
+            value={text}
+            onChange={event => setText(event.target.value)}
+            onKeyDown={event => { if (composition.shouldSubmitOnEnter(event)) void send(); }}
+            onCompositionStart={composition.onCompositionStart}
+            onCompositionEnd={composition.onCompositionEnd}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            className="bidi-plaintext min-w-0 flex-1 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+          />
+          <Button size="sm" variant="primary" onClick={() => void send()} disabled={loading || quota.blocked || !text.trim()} aria-label={loading ? 'Đang xử lý câu hỏi' : 'Gửi câu hỏi'}>
+            <Send className="w-4 h-4" />
+          </Button>
+        </div>
       </div>
       <ConversationContextPanel
         conversationId={persistedConversationId}

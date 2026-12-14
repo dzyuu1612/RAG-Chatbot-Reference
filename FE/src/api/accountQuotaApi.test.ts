@@ -81,4 +81,46 @@ describe('account recovery and quota API', () => {
     await api.deleteManagedUser('user-id');
     expect(fetchImpl).toHaveBeenLastCalledWith('/api/v1/admin/users/user-id', expect.objectContaining({method:'DELETE'}));
   });
+
+  it.each([
+    'RAG_RATE_LIMITED',
+    'AI_TOKEN_QUOTA_EXHAUSTED',
+    'AI_PROJECT_RATE_LIMITED',
+    'AI_PROVIDER_RATE_LIMITED',
+    'RATE_LIMIT_EXCEEDED',
+    'LOGIN_ACCOUNT_LOCKED',
+  ])('propagates Retry-After or defaults to 15s on HTTP 429 (%s)', async (code) => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code, message: 'limited' }), {
+        status: 429,
+        headers: { 'Retry-After': '23' },
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code, message: 'limited', retryAfterSeconds: 9 }), {
+        status: 429,
+      }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code, message: 'limited' }), {
+        status: 429,
+      }));
+    const api = new BlueAiApi({ accessToken: 'qa-access', fetchImpl: fetchImpl as typeof fetch });
+    const listener = vi.fn();
+    api.onQuotaChanged(listener);
+
+    await expect(api.askQuestion('conversation-id', 'QA')).rejects.toMatchObject({ status: 429, code, retryAfterSeconds: 23 });
+    await expect(api.previewStudioBot('bot-id', 'QA')).rejects.toMatchObject({ status: 429, code, retryAfterSeconds: 9 });
+    await expect(api.createConversation('QA')).rejects.toMatchObject({ status: 429, code, retryAfterSeconds: undefined });
+    expect(listener.mock.calls).toEqual([[23], [9], [15]]);
+  });
+
+  it('does not notify quota subscribers when quota polling itself returns 429', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ code: 'RATE_LIMIT_EXCEEDED' }), {
+      status: 429,
+      headers: { 'Retry-After': '10' },
+    }));
+    const api = new BlueAiApi({ accessToken: 'qa-access', fetchImpl: fetchImpl as typeof fetch });
+    const listener = vi.fn();
+    api.onQuotaChanged(listener);
+    await expect(api.getChatQuota()).rejects.toMatchObject({ status: 429 });
+    await expect(api.getAiTokenQuota()).rejects.toMatchObject({ status: 429 });
+    expect(listener).not.toHaveBeenCalled();
+  });
 });
