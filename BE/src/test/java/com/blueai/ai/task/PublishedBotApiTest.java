@@ -43,7 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = BlueAiAuthApplication.class, properties = {
         "app.widget.protection.max-session-creations-per-window=1",
         "app.widget.protection.max-messages-per-window-per-client=1",
-        "app.widget.protection.max-messages-per-window-per-session=1"
+        "app.widget.protection.max-messages-per-window-per-session=1",
+        "app.widget.protection.max-messages-per-session=120"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -114,10 +115,69 @@ class PublishedBotApiTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.messageId").isNotEmpty());
     }
 
-    @Test void publishedRateReplacesWidgetRateAndDuplicateGuardsForMachineCalls() throws Exception {
-        String bot = bot(); saveLimit(bot, 20).andExpect(status().isOk()); publish(bot);
+    @Test void publishedChatEnforcesDuplicateGuardPerUserLimitAndSessionAutoRotation() throws Exception {
+        String bot = bot();
+        saveLimit(bot, 50).andExpect(status().isOk());
+        publish(bot);
         String key = key(bot).path("apiKey").asText();
-        for (int i=0; i<15; i++) chat(key, "same-customer", "Xin chào", "message-"+i).andExpect(status().isOk());
+
+        // 1. Free-text duplicate guard via /api/v1/published/chat: initial + 2 replays OK, 4th identical message -> 429 WIDGET_DUPLICATE_MESSAGE
+        for (int i = 0; i < 3; i++) {
+            ObjectNode dupBody = mapper.createObjectNode()
+                    .put("userId", "dup-customer")
+                    .put("message", "Xin chào")
+                    .put("messageId", "dup-" + i);
+            mvc.perform(post("/api/v1/published/chat").header("Authorization", "Bearer " + key)
+                            .contentType(MediaType.APPLICATION_JSON).content(dupBody.toString()))
+                    .andExpect(status().isOk());
+        }
+        ObjectNode blockedDupBody = mapper.createObjectNode()
+                .put("userId", "dup-customer")
+                .put("message", "Xin chào")
+                .put("messageId", "dup-3");
+        mvc.perform(post("/api/v1/published/chat").header("Authorization", "Bearer " + key)
+                        .contentType(MediaType.APPLICATION_JSON).content(blockedDupBody.toString()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("WIDGET_DUPLICATE_MESSAGE"));
+
+        // 2. Per-(keyId, userId) rate limit (20/min) isolates abusive userId from healthy userIds
+        for (int i = 0; i < 20; i++) {
+            ObjectNode body = mapper.createObjectNode()
+                    .put("userId", "abusive-user")
+                    .put("conversationId", "conv-" + (i % 2))
+                    .put("message", "Câu hỏi số " + i)
+                    .put("messageId", "abuse-" + i);
+            mvc.perform(post("/api/v1/ai/tasks/chat").header("Authorization", "Bearer " + key)
+                            .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                    .andExpect(status().isOk());
+        }
+        ObjectNode overUserLimit = mapper.createObjectNode()
+                .put("userId", "abusive-user")
+                .put("conversationId", "conv-0")
+                .put("message", "Câu hỏi số 20")
+                .put("messageId", "abuse-20");
+        mvc.perform(post("/api/v1/ai/tasks/chat").header("Authorization", "Bearer " + key)
+                        .contentType(MediaType.APPLICATION_JSON).content(overUserLimit.toString()))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("WIDGET_RATE_LIMITED"));
+
+        chat(key, "healthy-user", "Xin chào", "healthy-1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.userId").value("healthy-user"));
+
+        // 3. Auto-rotate studio_bot_api_sessions when turn_count >= 120 instead of failing with SESSION_TURN_LIMIT
+        JsonNode firstTurn = mapper.readTree(chat(key, "rotate-user", "Xin chào", "rot-1")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        String firstSessionId = firstTurn.path("sessionId").asText();
+        jdbc.update("update studio_bot_sessions set turn_count=120 where id=?", firstSessionId);
+
+        JsonNode rotatedTurn = mapper.readTree(chat(key, "rotate-user", "Câu hỏi sau 120 lượt", "rot-2")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        assertThat(rotatedTurn.path("sessionId").asText()).isNotEqualTo(firstSessionId);
     }
 
     @Test void invalidKeysAndKeyScopeCannotReachAdministrativeOrTaskApis() throws Exception {

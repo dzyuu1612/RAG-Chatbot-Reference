@@ -32,6 +32,7 @@ public class WidgetProtectionProperties {
     private Duration requestLockTtl = Duration.ofSeconds(90);
     private Duration requestLockMaxHold = Duration.ofSeconds(180);
     private int maxMessagesPerWindowPerIntegrationUser = 20;
+    private int maxMessagesPerWindowPerIntegrationSession = 15;
     private int maxSessionCreationsPerWindowPerIntegrationUser = 10;
     private int maxFeedbackPerWindowPerClient = 20;
     private int maxFeedbackPerWindowPerSession = 12;
@@ -91,6 +92,9 @@ public class WidgetProtectionProperties {
 
     public int getMaxMessagesPerWindowPerIntegrationUser() { return maxMessagesPerWindowPerIntegrationUser; }
     public void setMaxMessagesPerWindowPerIntegrationUser(int value) { this.maxMessagesPerWindowPerIntegrationUser = value; }
+
+    public int getMaxMessagesPerWindowPerIntegrationSession() { return maxMessagesPerWindowPerIntegrationSession; }
+    public void setMaxMessagesPerWindowPerIntegrationSession(int value) { this.maxMessagesPerWindowPerIntegrationSession = value; }
 
     public int getMaxSessionCreationsPerWindowPerIntegrationUser() { return maxSessionCreationsPerWindowPerIntegrationUser; }
     public void setMaxSessionCreationsPerWindowPerIntegrationUser(int value) { this.maxSessionCreationsPerWindowPerIntegrationUser = value; }
