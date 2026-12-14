@@ -2,7 +2,6 @@ package com.blueai.rag.chat.service;
 
 import com.blueai.auth.exception.ApiException;
 import com.blueai.auth.model.User;
-import com.blueai.auth.model.UserStatus;
 import com.blueai.auth.repository.UserRepository;
 import com.blueai.product.model.ProductConversationState;
 import com.blueai.product.pipeline.tier1.ProductAdvisor;
@@ -17,7 +16,6 @@ import com.blueai.rag.chat.locale.BilingualReplyService;
 import com.blueai.rag.chat.locale.ReplyLanguagePolicy;
 import com.blueai.rag.context.ConversationContextService;
 import com.blueai.rag.context.ResolvedConversationContext;
-import com.blueai.rag.conversation.model.AnswerOrigin;
 import com.blueai.rag.conversation.model.AnswerStatus;
 import com.blueai.rag.conversation.model.Conversation;
 import com.blueai.rag.conversation.model.MessageRole;
@@ -34,6 +32,7 @@ import com.blueai.studio.repository.BotRepository;
 import com.blueai.studio.service.BotSnapshot;
 import com.blueai.studio.service.DialogRuntimeService;
 import com.blueai.studio.service.WidgetRateLimiter;
+import com.blueai.studio.service.WidgetSessionRequestCoordinator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,23 +45,25 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Primary backend service entrypoint for admin chat, draft preview, custom assistant, and widget core turns.
  * Delegates shared routing to {@link RagChatTurnPipeline}, input filtering to {@link ChatInputGuard},
- * and reply assembly/retrieval to {@link RagChatReplyBuilder}.
+ * short DB transactions to {@link RagChatTransactionBoundary}, and reply assembly to {@link RagChatReplyBuilder}.
  */
 @Service
 public class RagChatService {
 
-    private final UserRepository userRepository;
-    private final ConversationRepository conversationRepository;
     private final ConversationContextService conversationContextService;
     private final WidgetRateLimiter rateLimiter;
     private final int requestsPerUserPerMinute;
     private final RagChatDialogCoordinator dialogCoordinator;
     private final RagChatReplyBuilder replyBuilder;
     private final RagChatTurnPipeline turnPipeline;
+    private final RagChatTransactionBoundary transactionBoundary;
+    private final WidgetSessionRequestCoordinator requestCoordinator;
+    private final Map<String, Boolean> fallbackConversationLocks = new ConcurrentHashMap<>();
     private AiTokenQuotaService tokenQuota;
     private ProductAdvisor productAdvisor;
     private ProductCatalogToolAgent productCatalogToolAgent;
@@ -107,11 +108,63 @@ public class RagChatService {
             @Value("${app.rag.requests-per-user-per-minute:30}") int requestsPerUserPerMinute,
             BilingualReplyService bilingualReplies
     ) {
-        this.userRepository = userRepository;
-        this.conversationRepository = conversationRepository;
+        this(
+                userRepository,
+                conversationRepository,
+                messageRepository,
+                documentRepository,
+                properties,
+                restClientFactory,
+                conversationContextService,
+                completionClient,
+                eventPublisher,
+                botRepository,
+                releaseRepository,
+                dialogRuntimeService,
+                objectMapper,
+                workerApiKey,
+                rateLimiter,
+                requestsPerUserPerMinute,
+                bilingualReplies,
+                null,
+                null);
+    }
+
+    @Autowired
+    public RagChatService(
+            UserRepository userRepository,
+            ConversationRepository conversationRepository,
+            ConversationMessageRepository messageRepository,
+            RagDocumentRepository documentRepository,
+            RagChatProperties properties,
+            RagRestClientFactory restClientFactory,
+            ConversationContextService conversationContextService,
+            RagCompletionClient completionClient,
+            ApplicationEventPublisher eventPublisher,
+            BotRepository botRepository,
+            BotReleaseRepository releaseRepository,
+            DialogRuntimeService dialogRuntimeService,
+            ObjectMapper objectMapper,
+            @Value("${app.worker.api-key}") String workerApiKey,
+            WidgetRateLimiter rateLimiter,
+            @Value("${app.rag.requests-per-user-per-minute:30}") int requestsPerUserPerMinute,
+            BilingualReplyService bilingualReplies,
+            @Autowired(required = false) RagChatTransactionBoundary transactionBoundary,
+            @Autowired(required = false) WidgetSessionRequestCoordinator requestCoordinator
+    ) {
         this.conversationContextService = conversationContextService;
         this.rateLimiter = rateLimiter;
         this.requestsPerUserPerMinute = requestsPerUserPerMinute;
+        this.transactionBoundary = transactionBoundary != null
+                ? transactionBoundary
+                : new RagChatTransactionBoundary(
+                        userRepository,
+                        conversationRepository,
+                        messageRepository,
+                        conversationContextService,
+                        eventPublisher,
+                        null);
+        this.requestCoordinator = requestCoordinator;
         this.dialogCoordinator = new RagChatDialogCoordinator(
                 botRepository,
                 releaseRepository,
@@ -138,125 +191,34 @@ public class RagChatService {
                 () -> this.productAdvisor);
     }
 
-    @Transactional
     public RagAnswerResponse ask(String ownerId, String conversationId, AskQuestionRequest request) {
-        String question = request.question().trim();
+        String question = ChatInputGuard.sanitize(request.question());
         BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(question, null, List.of()));
-        requireActiveUser(ownerId);
-        boolean needsLocaleForQuota = ChatInputGuard.needsLocaleBeforeQuota(question);
-        if (!needsLocaleForQuota) {
-            checkUserQuota(ownerId);
-        }
-        Conversation conversation = findOwnedConversation(ownerId, conversationId);
-        RagChatDialogCoordinator.ActiveConfiguration activeConfiguration = dialogCoordinator.loadActiveConfiguration();
-        PreviewContext dialogContext = dialogCoordinator.readDialogContext(
-                conversation.getDialogStateJson(), activeConfiguration);
-        if (needsLocaleForQuota) {
-            BilingualReplyService.bindLanguage(ReplyLanguagePolicy.resolve(
-                    question, dialogContext == null ? null : dialogContext.languageState(), List.of()));
-            checkUserQuota(ownerId);
-        }
-        ResolvedConversationContext context = conversationContextService.resolve(
-                ownerId, conversation, dialogCoordinator.contextLookupQuestion(question, dialogContext));
-        ReplyLanguagePolicy.State language = dialogCoordinator.resolveLanguage(question, dialogContext, context);
-        BilingualReplyService.bindLanguage(language);
-        ProductConversationState originalProductState = dialogContext == null ? null : dialogContext.productState();
-        ProductAdvisor.Grounding deferredTier1Comparison = null;
-        // Verified product advice/clarification precedes broad Dialog purchase intents.
-        // Core-off bots retain their configured operational flow.
-        boolean coreEnabled = activeConfiguration == null
-                || !Boolean.FALSE.equals(activeConfiguration.snapshot().blueAiCoreEnabled());
-        if (coreEnabled) {
-            if (isPureEmojiOrPunctuation(question)) {
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(dialogContext, language).withProductState(originalProductState)));
-                return replyBuilder.saveAnswer(
-                        conversation, question, turnPipeline.localizedRephrase(language), List.of(),
-                        List.of(), AnswerOrigin.CORE, AnswerStatus.NEEDS_DETAILS);
+        try (ConversationLock lock = acquireConversationLock(conversationId)) {
+            if (!lock.acquired()) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "CONVERSATION_REQUEST_IN_PROGRESS",
+                        "Cuộc hội thoại đang xử lý một câu hỏi khác. Vui lòng thử lại sau.");
             }
-            if (isGibberish(question)) {
-                var insufficient = GroundedReplyComposer.insufficient(language);
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(dialogContext, language).withProductState(originalProductState)));
-                return replyBuilder.saveAnswer(
-                        conversation, question, insufficient.text(), List.of(),
-                        List.of(), AnswerOrigin.CORE, AnswerStatus.INSUFFICIENT_EVIDENCE);
-            }
-            ProductAdvisor.Grounding product = replyBuilder.products(question, context, originalProductState);
-            if (product.isOrderSelection()) {
-                return turnPipeline.handleOrderSelectionAsk(
-                        ownerId, conversation, activeConfiguration, dialogContext, question, context, product, language);
-            }
-            if (isEligibleForTier1LlmConsultation(product)) {
-                RagChatReplyBuilder.OrderSelectionResult consultation = replyBuilder.composeTier1CatalogConsultation(
-                        ownerId,
-                        question,
-                        context,
-                        product,
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customization(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().name(),
-                        activeConfiguration == null ? null : activeConfiguration.snapshot().customInstructions(),
-                        language);
-                conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                        activeConfiguration,
-                        dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
-                return replyBuilder.saveAnswer(
-                        conversation,
-                        question,
-                        consultation.reply().text(),
-                        consultation.sources(),
-                        context.sources(),
-                        AnswerOrigin.CORE,
-                        consultation.reply().status());
-            }
-            var verified = replyBuilder.productReply(product, language);
-            if (verified != null) {
-                if (isOpenComparisonEligibleForTier3(product, question, originalProductState)) {
-                    deferredTier1Comparison = product;
-                } else {
-                    conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                            activeConfiguration,
-                            dialogCoordinator.languageContext(null, language).withProductState(product.continuation())));
-                    return replyBuilder.saveAnswer(
-                            conversation, question, verified.text(), product.sources(),
-                            context.sources(), AnswerOrigin.CORE, verified.status());
+            transactionBoundary.requireActiveUser(ownerId);
+            boolean needsLocaleForQuota = ChatInputGuard.needsLocaleBeforeQuota(question);
+            try {
+                checkUserQuota(ownerId);
+            } catch (ApiException rateLimited) {
+                if (needsLocaleForQuota) {
+                    transactionBoundary.bindSavedConversationLocale(ownerId, conversationId, question, dialogCoordinator);
                 }
+                throw rateLimited;
             }
+            RagChatTransactionBoundary.AskContext phase1 = transactionBoundary.loadAskContext(
+                    ownerId, conversationId, question, dialogCoordinator);
+            BilingualReplyService.bindLanguage(phase1.language());
+            RagChatTransactionBoundary.AskOutcome outcome = transactionBoundary.executeAskPhase2(
+                    ownerId, question, phase1, dialogCoordinator, replyBuilder, turnPipeline);
+            return transactionBoundary.saveAskOutcome(
+                    ownerId, conversationId, phase1.activeConfiguration(), outcome, dialogCoordinator);
         }
-        var checkout = activeConfiguration == null ? null : pendingCheckoutProduct(activeConfiguration.snapshot(), dialogContext, false);
-        RagChatDialogCoordinator.DialogEvaluation evaluation = activeConfiguration == null
-                ? null
-                : dialogCoordinator.evaluateOrderSelectionDialog(
-                        ownerId, conversation, activeConfiguration.snapshot(), dialogContext, question, context,
-                        checkout == null ? Map.of() : checkout.selectedProductVariables(language));
-        RuntimeResponse dialogResponse = evaluation == null ? null : evaluation.response();
-
-        // Dialog routing runs before the shared RAG/LLM runtime. A pending slot
-        // or irrelevant response is terminal for this turn.
-        if (activeConfiguration != null
-                && dialogCoordinator.isDialogHandled(dialogResponse, activeConfiguration.snapshot().blueAiCoreEnabled())) {
-            boolean continuesCheckout = checkout != null && dialogCoordinator.isOrderCheckoutHandled(activeConfiguration.snapshot(), dialogResponse);
-            dialogResponse = continuesCheckout
-                    ? checkoutDialogReply(dialogResponse, dialogContext, language, activeConfiguration.snapshot(), checkout)
-                    : dialogCoordinator.localizeDialog(dialogResponse, language, activeConfiguration.snapshot().blueAiCoreEnabled()).withProductState(null);
-            conversation.updateDialogState(dialogCoordinator.writeDialogState(
-                    activeConfiguration, dialogResponse.context()));
-            boolean usedContext = dialogResponse.trace() != null && dialogResponse.trace().contextSource() != null;
-            AnswerOrigin origin = dialogResponse.trace() != null
-                    && "CONTEXT_CONFIRMATION".equals(dialogResponse.trace().route())
-                    ? AnswerOrigin.DIALOG_CONTEXT_CONFIRMATION
-                    : AnswerOrigin.DIALOG;
-            return replyBuilder.saveAnswer(
-                    conversation, question, dialogResponse.message(), List.of(),
-                    usedContext ? evaluation.grounding().sources() : List.of(),
-                    origin, dialogResponse.answerStatus());
-        }
-
-        return turnPipeline.resolveAskTier3AndKb(
-                ownerId, conversation, activeConfiguration, dialogContext, question, context,
-                dialogResponse, language, originalProductState, deferredTier1Comparison, coreEnabled);
     }
 
     /** Read-only draft simulation; never writes to the selected sales conversation. */
@@ -389,18 +351,25 @@ public class RagChatService {
                 Duration.ofMinutes(1));
     }
 
-    @Transactional(readOnly = true)
     public String answerForCustomAssistant(
             String ownerId,
             String assistantName,
             CustomizationInput customization,
             String customInstructions,
             String question) {
+        String sanitized = ChatInputGuard.sanitize(question);
         requireActiveUser(ownerId);
-        ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(question, null, List.of());
+        checkUserQuota(ownerId);
+        ReplyLanguagePolicy.State language = ReplyLanguagePolicy.resolve(sanitized, null, List.of());
         BilingualReplyService.bindLanguage(language);
+        if (isPureEmojiOrPunctuation(sanitized) || (sanitized != null && sanitized.isBlank())) {
+            return turnPipeline.localizedRephrase(language);
+        }
+        if (isGibberish(sanitized)) {
+            return GroundedReplyComposer.insufficient(language).text();
+        }
         return replyBuilder.composeCustomAssistant(
-                ownerId, assistantName, customization, customInstructions, question, language);
+                ownerId, assistantName, customization, customInstructions, sanitized, language);
     }
 
     @Transactional(readOnly = true)
@@ -572,18 +541,32 @@ public class RagChatService {
         return ChatInputGuard.isGibberish(text);
     }
 
-    private User requireActiveUser(String ownerId) {
-        User user = userRepository.findById(ownerId)
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "User no longer exists."));
-        if (user.getStatus() != UserStatus.ACTIVE) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "USER_DISABLED", "User account is disabled.");
+    private ConversationLock acquireConversationLock(String conversationId) {
+        String key = "lock:conversation:" + conversationId;
+        if (requestCoordinator != null) {
+            WidgetSessionRequestCoordinator.LockHandle handle = requestCoordinator.tryAcquireKey(key);
+            return new ConversationLock(handle.acquired(), handle::close);
         }
-        return user;
+        boolean acquired = fallbackConversationLocks.putIfAbsent(key, Boolean.TRUE) == null;
+        return new ConversationLock(acquired, () -> {
+            if (acquired) {
+                fallbackConversationLocks.remove(key);
+            }
+        });
+    }
+
+    private record ConversationLock(boolean acquired, Runnable releaser) implements AutoCloseable {
+        @Override
+        public void close() {
+            releaser.run();
+        }
+    }
+
+    private User requireActiveUser(String ownerId) {
+        return transactionBoundary.requireActiveUser(ownerId);
     }
 
     private Conversation findOwnedConversation(String ownerId, String conversationId) {
-        return conversationRepository.findByIdAndOwner_Id(conversationId, ownerId)
-                .orElseThrow(() -> new ApiException(
-                        HttpStatus.NOT_FOUND, "CONVERSATION_NOT_FOUND", "Conversation was not found."));
+        return transactionBoundary.findOwnedConversation(ownerId, conversationId);
     }
 }

@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.controllers import completion, documents, health, retrieval
+from app.controllers.completion import get_concurrency_semaphore, read_max_concurrent_requests
 from app.core.config import _is_production_env
 from app.repositories.faiss_repository import enforce_single_worker_mode
 from app.services.runtime import runtime
@@ -47,6 +48,8 @@ def create_app() -> FastAPI:
 
     for controller in (health, documents, retrieval, completion):
         application.include_router(controller.router)
+    application.state.max_concurrent_requests = read_max_concurrent_requests()
+    get_concurrency_semaphore()
     return application
 
 

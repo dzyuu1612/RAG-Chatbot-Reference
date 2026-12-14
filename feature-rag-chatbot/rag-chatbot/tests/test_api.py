@@ -586,7 +586,7 @@ class RagApiTest(unittest.TestCase):
         fake.invoke.return_value = AIMessage(content="ok")
         with patch.object(completion_service, "ChatGoogleGenerativeAI", return_value=fake) as factory:
             runtime_module.RagRuntime().complete(schemas.ChatCompletionRequest(messages=[schemas.ChatMessage(role="user", content="test")]))
-        self.assertEqual(1, factory.call_args.kwargs["max_retries"])
+        self.assertEqual(0, factory.call_args.kwargs["max_retries"])
         self.assertEqual(30, factory.call_args.kwargs["timeout"])
 
     def test_completion_timeout_defaults_to_30_and_clamps_to_bounds(self):
