@@ -29,7 +29,13 @@ public class WidgetProtectionProperties {
     private int maxMessagesPerSession = 120;
     private int duplicateReplayLimit = 2;
     private Duration duplicateWindow = Duration.ofMinutes(2);
-    private Duration requestLockTtl = Duration.ofSeconds(60);
+    private Duration requestLockTtl = Duration.ofSeconds(90);
+    private Duration requestLockMaxHold = Duration.ofSeconds(180);
+    private int maxMessagesPerWindowPerIntegrationUser = 20;
+    private int maxSessionCreationsPerWindowPerIntegrationUser = 10;
+    private int maxFeedbackPerWindowPerClient = 20;
+    private int maxFeedbackPerWindowPerSession = 12;
+    private int maxAuthFailuresPerWindowPerClient = 30;
 
     public boolean isRedisEnabled() { return redisEnabled; }
     public void setRedisEnabled(boolean redisEnabled) { this.redisEnabled = redisEnabled; }
@@ -79,4 +85,22 @@ public class WidgetProtectionProperties {
 
     public Duration getRequestLockTtl() { return requestLockTtl; }
     public void setRequestLockTtl(Duration requestLockTtl) { this.requestLockTtl = requestLockTtl; }
+
+    public Duration getRequestLockMaxHold() { return requestLockMaxHold; }
+    public void setRequestLockMaxHold(Duration requestLockMaxHold) { this.requestLockMaxHold = requestLockMaxHold; }
+
+    public int getMaxMessagesPerWindowPerIntegrationUser() { return maxMessagesPerWindowPerIntegrationUser; }
+    public void setMaxMessagesPerWindowPerIntegrationUser(int value) { this.maxMessagesPerWindowPerIntegrationUser = value; }
+
+    public int getMaxSessionCreationsPerWindowPerIntegrationUser() { return maxSessionCreationsPerWindowPerIntegrationUser; }
+    public void setMaxSessionCreationsPerWindowPerIntegrationUser(int value) { this.maxSessionCreationsPerWindowPerIntegrationUser = value; }
+
+    public int getMaxFeedbackPerWindowPerClient() { return maxFeedbackPerWindowPerClient; }
+    public void setMaxFeedbackPerWindowPerClient(int value) { this.maxFeedbackPerWindowPerClient = value; }
+
+    public int getMaxFeedbackPerWindowPerSession() { return maxFeedbackPerWindowPerSession; }
+    public void setMaxFeedbackPerWindowPerSession(int value) { this.maxFeedbackPerWindowPerSession = value; }
+
+    public int getMaxAuthFailuresPerWindowPerClient() { return maxAuthFailuresPerWindowPerClient; }
+    public void setMaxAuthFailuresPerWindowPerClient(int value) { this.maxAuthFailuresPerWindowPerClient = value; }
 }
