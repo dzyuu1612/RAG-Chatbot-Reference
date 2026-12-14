@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isIP } from 'node:net';
+import { createConnection, isIP } from 'node:net';
 
 // Uses the real production proxy config with a disposable, counting backend.
 // No application accounts, real documents or provider keys are needed.
@@ -142,6 +142,40 @@ try {
   assert.equal(otherRoute.status, 413, 'Other API routes must retain the smaller body limit');
   await otherRoute.text();
 
+  // Verify small JSON body caps on auth, widget feedback, and CEP published chat before exhausting quotas.
+  for (const [path, bytes] of [
+    ['/api/v1/auth/login', 65 * 1024],
+    ['/api/v1/runtime/sessions/session-size-check/feedback', 33 * 1024],
+    ['/api/v1/published/chat', 129 * 1024],
+  ]) {
+    const oversizedJson = await request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: Buffer.alloc(bytes, 97),
+    });
+    assert.equal(oversizedJson.status, 413, `${path} must reject ${bytes}-byte payloads`);
+    assertSecurityHeaders(oversizedJson);
+    await oversizedJson.text();
+  }
+
+  // Document upload route must cap bursts above 5 at 429 JSON (@api_rate_limited).
+  let docLimited = 0;
+  for (let i = 0; i < 8; i++) {
+    const multipart = new FormData();
+    multipart.append('file', new Blob(['hello'], { type: 'text/plain' }), 'small.txt');
+    const response = await request('/api/v1/documents', { method: 'POST', body: multipart });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal(response.headers.get('retry-after'), '60');
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      docLimited++;
+    } else {
+      assert.equal(response.status, 200);
+      await response.json();
+    }
+  }
+  assert(docLimited > 0, 'Document upload burst did not trigger edge 429');
+
   for (const path of ['/api/test-headers', '/api/v1/widget/bot-test/sessions',
     '/api/v1/runtime/sessions/session-test/messages']) {
     const baseline = (await (await request(path, { method: 'POST', body: '{}' })).json()).forwardedFor;
@@ -225,6 +259,76 @@ try {
     await browserLimited.text();
   }
 
+  // CEP published chat endpoints have 600r/m (burst=60) headroom and must NOT hit the 30r/m ai/tasks cap.
+  for (const path of ['/api/v1/published/chat', '/api/v1/ai/tasks/chat']) {
+    for (let i = 0; i < 15; i++) {
+      const response = await request(path, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      assert.equal(response.status, 200, `${path} request ${i + 1} should not be throttled by ai_inference_requests`);
+      await response.json();
+    }
+  }
+
+  // Non-chat /api/v1/ai/tasks/* remains capped at 30r/m burst=10.
+  let aiTaskLimited = 0;
+  for (let i = 0; i < 15; i++) {
+    const response = await request('/api/v1/ai/tasks/task-1/run', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      aiTaskLimited++;
+    } else {
+      assert.equal(response.status, 200);
+      await response.json();
+    }
+  }
+  assert(aiTaskLimited > 0, '/api/v1/ai/tasks/* burst did not trigger ai_inference_requests 429');
+
+  // Widget feedback route must enforce 30r/m burst=10 and return @widget_rate_limited CORS JSON 429.
+  let feedbackLimited = 0;
+  for (let i = 0; i < 15; i++) {
+    const response = await request('/api/v1/runtime/sessions/session-feedback/feedback', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal(response.headers.get('access-control-allow-origin'), '*');
+      assert.equal(response.headers.get('retry-after'), '60');
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      feedbackLimited++;
+    } else {
+      assert.equal(response.status, 200);
+      await response.json();
+    }
+  }
+  assert(feedbackLimited > 0, 'Widget feedback burst did not trigger @widget_rate_limited 429');
+
+  // Internal chat (/conversations/*/ask & /studio/bots/*/preview) share 60r/m burst=10.
+  let internalLimited = 0;
+  for (let i = 0; i < 15; i++) {
+    const response = await request('/api/v1/conversations/conv-1/ask', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      internalLimited++;
+    } else {
+      assert.equal(response.status, 200);
+      await response.json();
+    }
+  }
+  assert(internalLimited > 0, 'Internal chat burst did not trigger 429');
+  const previewLimited = await request('/api/v1/studio/bots/bot-1/preview', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+  });
+  assert.equal(previewLimited.status, 429, 'Studio bot preview must share internal_chat_requests quota');
+  assertSecurityHeaders(previewLimited);
+  await previewLimited.text();
+
   const oldIp = JSON.parse(docker('inspect', backend))[0].NetworkSettings.Networks[network].IPAddress;
   docker('rm', '--force', backend);
   // Hold the old IP so Docker cannot accidentally mask stale-DNS bugs by reusing it.
@@ -246,7 +350,61 @@ try {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   assert(recovered, 'Ingress did not recover after backend IP changed without restarting Nginx');
-  console.log('Nginx ingress PASS: private boundaries, uploads, exact spoof protection, session quotas/JSON/preflight and backend DNS replacement.');
+
+  // Run /api/ default quota & OPTIONS preflight flood tests after DNS recovery
+  // so /api/test-count is never throttled during backend replacement polling.
+  let apiDefaultLimited = 0;
+  for (let i = 0; i < 50; i++) {
+    const response = await request('/api/v1/unmatched-default-route', { method: 'GET' });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal(response.headers.get('retry-after'), '60');
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      apiDefaultLimited++;
+    } else {
+      assert.equal(response.status, 200);
+      await response.json();
+    }
+  }
+  assert(apiDefaultLimited > 0, 'General /api/ fallback did not enforce api_default_requests 429');
+
+  let optionsLimited = 0;
+  for (let i = 0; i < 60; i++) {
+    const response = await request('/api/v1/published/chat', { method: 'OPTIONS' });
+    if (response.status === 429) {
+      assertSecurityHeaders(response);
+      assert.equal((await response.json()).code, 'RATE_LIMIT_EXCEEDED');
+      optionsLimited++;
+    } else {
+      assert.equal(response.status, 204);
+    }
+  }
+  assert(optionsLimited > 0, 'OPTIONS preflight flood did not trigger options_preflight_requests 429');
+
+  // Slowloris client_header_timeout (10s) must close stalled incomplete HTTP headers.
+  await new Promise((resolvePromise, rejectPromise) => {
+    const target = containerRunner
+      ? { host: frontend, port: 80 }
+      : { host: '127.0.0.1', port: Number(binding.HostPort) };
+    const socket = createConnection(target, () => {
+      socket.resume();
+      socket.write('GET /index.html HTTP/1.1\r\nHost: localhost\r\n');
+    });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      rejectPromise(new Error('Slowloris incomplete header was not closed within 13s'));
+    }, 13_000);
+    socket.on('close', () => {
+      clearTimeout(timer);
+      resolvePromise();
+    });
+    socket.on('error', () => {
+      clearTimeout(timer);
+      resolvePromise();
+    });
+  });
+
+  console.log('Nginx ingress PASS: private boundaries, uploads, exact spoof protection, CEP/feedback/internal/default/OPTIONS quotas, Slowloris timeout, and backend DNS replacement.');
 } finally {
   ignoreCleanup('rm', '--force', frontend, backend, oldAddressHolder);
   if (containerRunner) ignoreCleanup('network', 'disconnect', network, containerRunner);
