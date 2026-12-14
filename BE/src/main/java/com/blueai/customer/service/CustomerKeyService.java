@@ -8,6 +8,7 @@ import com.blueai.customer.dto.CreateCustomerIngestionKeyResponse;
 import com.blueai.customer.dto.CreateCustomerViewerTokenRequest;
 import com.blueai.customer.dto.CustomerIngestionKeyView;
 import com.blueai.customer.dto.CustomerViewerTokenResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -27,17 +30,29 @@ public class CustomerKeyService {
 
     public static final String API_KEY_PREFIX = "bai_cust_";
     public static final String EMBED_PUBLIC_KEY_PREFIX = "cemb_";
+    private static final Duration LAST_USED_DEBOUNCE = Duration.ofSeconds(60);
 
     private final CustomerIngestionKeyRepository keyRepository;
     private final CustomerEmbedViewerTokenService viewerTokenService;
+    private final Clock clock;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    @Autowired
     public CustomerKeyService(
             CustomerIngestionKeyRepository keyRepository,
             CustomerEmbedViewerTokenService viewerTokenService
     ) {
+        this(keyRepository, viewerTokenService, Clock.systemUTC());
+    }
+
+    CustomerKeyService(
+            CustomerIngestionKeyRepository keyRepository,
+            CustomerEmbedViewerTokenService viewerTokenService,
+            Clock clock
+    ) {
         this.keyRepository = keyRepository;
         this.viewerTokenService = viewerTokenService;
+        this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
     @Transactional(readOnly = true)
@@ -110,7 +125,7 @@ public class CustomerKeyService {
         if (!MessageDigest.isEqual(storedHash, candidateHash) || !key.isActive()) {
             return Optional.empty();
         }
-        key.markUsed(Instant.now());
+        markUsedIfStale(key, clock.instant());
         return Optional.of(key);
     }
 
@@ -161,14 +176,21 @@ public class CustomerKeyService {
                         "Customer ingestion key is invalid or inactive."
                 ));
         CustomerViewerTokenResponse minted = viewerTokenService.mintToken(key, externalId, ttlSeconds);
-        key.markUsed(Instant.now());
+        markUsedIfStale(key, clock.instant());
         return minted;
     }
 
     @Transactional
     public void verifyEmbedViewerToken(CustomerIngestionKey embedKey, String externalId, String rawViewerToken) {
         viewerTokenService.verifyToken(embedKey, externalId, rawViewerToken);
-        embedKey.markUsed(Instant.now());
+        markUsedIfStale(embedKey, clock.instant());
+    }
+
+    private static void markUsedIfStale(CustomerIngestionKey key, Instant now) {
+        Instant lastUsedAt = key.getLastUsedAt();
+        if (lastUsedAt == null || lastUsedAt.isBefore(now.minus(LAST_USED_DEBOUNCE))) {
+            key.markUsed(now);
+        }
     }
 
     public static byte[] sha256Bytes(String value) {

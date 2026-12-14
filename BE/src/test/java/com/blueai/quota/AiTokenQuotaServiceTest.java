@@ -1,9 +1,14 @@
 package com.blueai.quota;
 
 import com.blueai.auth.exception.ApiException;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -15,6 +20,12 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class AiTokenQuotaServiceTest {
     JdbcTemplate jdbc;
@@ -203,5 +214,126 @@ class AiTokenQuotaServiceTest {
             assertThat(((Number) row.get("input_tokens")).longValue()).isZero();
         });
         assertThat(quota.reserve("EMBEDDING", 100, 0)).isNotNull();
+    }
+
+    @Test void publicWidgetAndPublishedBotKeyPlanesIsolateAccountsAndProjectWindows() {
+        properties.setChatRpm(2);
+        properties.setWidgetChatRpm(2);
+        properties.setBotKeyChatRpm(2);
+        properties.setFiveHourTokens(500);
+        properties.setWidgetFiveHourTokens(500);
+        properties.setBotKeyFiveHourTokens(500);
+
+        AiTokenQuotaService.Reservation w1;
+        AiTokenQuotaService.Reservation w2;
+        try (var ignored = AiUsageActor.forPublicWidget("admin-1", "bot-A", "COMPLETION")) {
+            assertThat(AiUsageActor.current()).isEqualTo("admin-1");
+            assertThat(AiUsageActor.isPublicWidget()).isTrue();
+            assertThat(AiUsageActor.isolatedPlaneKey()).isEqualTo("widget:bot-A");
+            w1 = quota.reserve("COMPLETION", 150, 50);
+            w2 = quota.reserve("COMPLETION", 150, 50);
+            assertThatThrownBy(() -> quota.reserve("COMPLETION", 50, 50))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            err -> assertThat(err.getCode()).isEqualTo("AI_PROJECT_RATE_LIMITED"));
+        }
+        quota.confirm(w1, 100, 30, 130);
+        quota.confirm(w2, 120, 40, 160);
+
+        // Published bot key has its own isolated plane & budget
+        AiTokenQuotaService.Reservation k1;
+        try (var ignored = AiUsageActor.forPublishedBotKey("admin-1", "key-1", "COMPLETION")) {
+            assertThat(AiUsageActor.current()).isEqualTo("admin-1");
+            assertThat(AiUsageActor.isPublishedBotKey()).isTrue();
+            assertThat(AiUsageActor.isolatedPlaneKey()).isEqualTo("botkey:key-1");
+            k1 = quota.reserve("COMPLETION", 150, 50);
+        }
+        quota.confirm(k1, 80, 20, 100);
+
+        // Owner internal usage proceeds unaffected
+        try (var ignored = AiUsageActor.forOwner("admin-1", "COMPLETION")) {
+            var internal = quota.reserve("COMPLETION", 100, 50);
+            quota.confirm(internal, 60, 20, 80);
+        }
+
+        assertThat(quota.snapshot("admin-1").fiveHour().used()).isEqualTo(80);
+        assertThat(quota.widgetBotSnapshot("bot-A").fiveHour().used()).isEqualTo(290);
+        assertThat(quota.publishedBotKeySnapshot("key-1").fiveHour().used()).isEqualTo(100);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_project_windows WHERE model=?",
+                Integer.class,
+                AiTokenQuotaService.PUBLIC_WIDGET_MODEL_PREFIX + properties.getChatModel()
+        )).isEqualTo(2);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_project_windows WHERE model=?",
+                Integer.class,
+                AiTokenQuotaService.PUBLISHED_BOT_KEY_MODEL_PREFIX + properties.getChatModel()
+        )).isEqualTo(2);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void usesRedisFastPathForProjectWindowsAndFallsBackToMysqlWhenUnavailable() {
+        var source = source();
+        new ResourceDatabasePopulator(
+                new ClassPathResource("db/migration/V15__ai_token_quota.sql"),
+                new ClassPathResource("db/migration/V21__p0_quota_index_and_hardening.sql")
+        ).execute(source);
+        JdbcTemplate localJdbc = new JdbcTemplate(source);
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ObjectProvider<StringRedisTemplate> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(redis);
+
+        AiTokenQuotaService redisQuota = new AiTokenQuotaService(
+                localJdbc, properties, new DataSourceTransactionManager(source),
+                Clock.fixed(now.get(), ZoneOffset.UTC), provider, true, "blueai:test:");
+
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(1L, 0L));
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(1L);
+
+        AiTokenQuotaService.Reservation res;
+        try (var ignored = AiUsageActor.forOwner("redis-user")) {
+            res = redisQuota.reserve("COMPLETION", 100, 50);
+        }
+        assertThat(localJdbc.queryForObject("SELECT COUNT(*) FROM ai_project_windows", Integer.class))
+                .as("Redis fast-path avoids writing ai_project_windows rows")
+                .isZero();
+        redisQuota.confirm(res, 60, 20, 80);
+        verify(redis, times(2)).execute(any(RedisScript.class), anyList(), any(), any());
+
+        // Redis rejection triggers 429 without touching MySQL ai_project_windows
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(List.of(0L, 2L));
+        try (var ignored = AiUsageActor.forOwner("redis-user")) {
+            assertThatThrownBy(() -> redisQuota.reserve("COMPLETION", 100, 50))
+                    .isInstanceOfSatisfying(ApiException.class,
+                            err -> assertThat(err.getCode()).isEqualTo("AI_PROJECT_RATE_LIMITED"));
+        }
+
+        // Redis outage falls back cleanly to MySQL ai_project_windows
+        when(redis.execute(any(RedisScript.class), anyList(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new DataAccessResourceFailureException("Redis down"));
+        try (var ignored = AiUsageActor.forOwner("redis-user")) {
+            assertThat(redisQuota.reserve("COMPLETION", 100, 50)).isNotNull();
+        }
+        assertThat(localJdbc.queryForObject("SELECT COUNT(*) FROM ai_project_windows", Integer.class)).isEqualTo(2);
+    }
+
+    @Test void usageDataAccessDefaultsPoolSizeTo12() throws Exception {
+        var hikari = new HikariDataSource();
+        hikari.setJdbcUrl("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        hikari.setUsername("sa");
+        hikari.setPassword("");
+        try (hikari) {
+            var access = new AiUsageDataAccess(hikari);
+            try {
+                var field = AiUsageDataAccess.class.getDeclaredField("source");
+                field.setAccessible(true);
+                HikariDataSource usageSource = (HikariDataSource) field.get(access);
+                assertThat(usageSource.getMaximumPoolSize()).isEqualTo(12);
+            } finally {
+                access.destroy();
+            }
+        }
     }
 }
