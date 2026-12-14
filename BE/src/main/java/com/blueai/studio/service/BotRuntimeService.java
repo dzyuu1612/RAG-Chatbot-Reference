@@ -281,15 +281,25 @@ public class BotRuntimeService {
         return commitLockedTurn(sessionId, request.requestId(), sanitizedMessage, requestDigest, duplicateDigest,
                 preLock.turnCount(), true, phase1 -> {
             // Phase 2 (Zero outer DB transaction held): compute Dialog/Tier-1..3/RAG/LLM/Bilingual
-            // reply in memory + outbound HTTP while attributing AI token usage to the bot owner.
+            // reply in memory + outbound HTTP while attributing AI token usage to the isolated plane.
             RuntimeResponse result;
-            try (AiUsageActor.Scope ignored = (phase1.ownerId() == null || phase1.ownerId().isBlank())
-                    ? () -> { }
-                    : AiUsageActor.forOwner(phase1.ownerId())) {
+            try (AiUsageActor.Scope ignored = resolveUsageScope(phase1, widget)) {
                 result = computeRuntimeTurn(phase1.snapshot(), phase1.state(), sanitizedMessage);
             }
             return new ComputedTurn(result.context(), PublicRuntimeOutput.from(result).withRequestId(request.requestId()));
         });
+    }
+
+    private static AiUsageActor.Scope resolveUsageScope(
+            BotRuntimeTransactionBoundary.Phase1Context phase1, boolean widget) {
+        if (phase1.ownerId() == null || phase1.ownerId().isBlank()) {
+            return () -> { };
+        }
+        if (widget) {
+            String botId = phase1.snapshot() == null ? null : phase1.snapshot().botId();
+            return AiUsageActor.forPublicWidget(phase1.ownerId(), botId);
+        }
+        return AiUsageActor.current() != null ? () -> { } : AiUsageActor.forOwner(phase1.ownerId());
     }
 
     private BotRuntimeTransactionBoundary.PreLockCheck loadPreLockWithThrottle(

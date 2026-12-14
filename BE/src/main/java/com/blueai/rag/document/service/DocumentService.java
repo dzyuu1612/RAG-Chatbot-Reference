@@ -13,6 +13,7 @@ import com.blueai.rag.document.dto.WorkerDocumentResponse;
 import com.blueai.rag.document.model.DocumentStatus;
 import com.blueai.rag.document.model.RagDocument;
 import com.blueai.rag.document.repository.RagDocumentRepository;
+import com.blueai.studio.service.WidgetRateLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -60,6 +63,8 @@ public class DocumentService {
     private final Duration retryBaseDelay;
     private final int maxDocumentsPerUser;
     private final long maxStorageBytesPerUser;
+    private final WidgetRateLimiter rateLimiter;
+    private final JdbcTemplate jdbcTemplate;
 
     public DocumentService(
             UserRepository userRepository,
@@ -70,17 +75,24 @@ public class DocumentService {
             int maxProcessingAttempts,
             Duration retryBaseDelay
     ) {
-        this(
-                userRepository,
-                documentRepository,
-                storageDirectory,
-                maxSizeBytes,
-                processingTimeout,
-                maxProcessingAttempts,
-                retryBaseDelay,
-                DEFAULT_MAX_DOCUMENTS_PER_USER,
-                DEFAULT_MAX_STORAGE_BYTES_PER_USER
-        );
+        this(userRepository, documentRepository, storageDirectory, maxSizeBytes, processingTimeout,
+                maxProcessingAttempts, retryBaseDelay, DEFAULT_MAX_DOCUMENTS_PER_USER,
+                DEFAULT_MAX_STORAGE_BYTES_PER_USER, null, null);
+    }
+
+    public DocumentService(
+            UserRepository userRepository,
+            RagDocumentRepository documentRepository,
+            String storageDirectory,
+            long maxSizeBytes,
+            Duration processingTimeout,
+            int maxProcessingAttempts,
+            Duration retryBaseDelay,
+            int maxDocumentsPerUser,
+            long maxStorageBytesPerUser
+    ) {
+        this(userRepository, documentRepository, storageDirectory, maxSizeBytes, processingTimeout,
+                maxProcessingAttempts, retryBaseDelay, maxDocumentsPerUser, maxStorageBytesPerUser, null, null);
     }
 
     @Autowired
@@ -93,7 +105,9 @@ public class DocumentService {
             @Value("${app.documents.processing-max-attempts:3}") int maxProcessingAttempts,
             @Value("${app.documents.processing-retry-base-delay:30s}") Duration retryBaseDelay,
             @Value("${app.documents.max-documents-per-user:100}") int maxDocumentsPerUser,
-            @Value("${app.documents.max-storage-bytes-per-user:209715200}") long maxStorageBytesPerUser
+            @Value("${app.documents.max-storage-bytes-per-user:209715200}") long maxStorageBytesPerUser,
+            @Nullable WidgetRateLimiter rateLimiter,
+            @Nullable JdbcTemplate jdbcTemplate
     ) {
         this.userRepository = userRepository;
         this.documentRepository = documentRepository;
@@ -104,17 +118,19 @@ public class DocumentService {
         this.retryBaseDelay = retryBaseDelay.isNegative() ? Duration.ZERO : retryBaseDelay;
         this.maxDocumentsPerUser = Math.max(1, maxDocumentsPerUser);
         this.maxStorageBytesPerUser = Math.max(1L, maxStorageBytesPerUser);
+        this.rateLimiter = rateLimiter;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     @Transactional
     public DocumentUploadResponse upload(String ownerId, MultipartFile file, Integer chunkSize, Integer chunkOverlap) {
-        User owner = userRepository.findById(ownerId)
-                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "USER_NOT_FOUND", "User no longer exists."));
-        if (owner.getStatus() != UserStatus.ACTIVE) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "USER_DISABLED", "User account is disabled.");
+        if (rateLimiter != null) {
+            rateLimiter.check("doc-upload:" + ownerId, 10, Duration.ofMinutes(1),
+                    "Too many document uploads. Please try again later.", "DOCUMENT_RATE_LIMITED");
         }
-
         UploadDetails details = validateFile(file, chunkSize, chunkOverlap);
+        lockOwnerRow(ownerId);
+        User owner = requireActiveUser(ownerId);
         enforceOwnerQuota(owner.getId(), file.getSize());
         String documentId = UUID.randomUUID().toString();
         String storageKey = owner.getId() + "/" + documentId + details.extension();
@@ -321,6 +337,10 @@ public class DocumentService {
 
     @Transactional
     public DocumentResponse retryFailedDocument(String ownerId, String documentId) {
+        if (rateLimiter != null) {
+            rateLimiter.check("doc-retry:" + ownerId, 5, Duration.ofMinutes(1),
+                    "Too many document retries. Please try again later.", "DOCUMENT_RATE_LIMITED");
+        }
         RagDocument document = requireAccessibleDocument(ownerId, documentId, false);
         if (document.getStatus() != DocumentStatus.FAILED) {
             throw new ApiException(
@@ -448,7 +468,14 @@ public class DocumentService {
         );
     }
 
+    private void lockOwnerRow(String ownerId) {
+        if (jdbcTemplate != null) {
+            jdbcTemplate.queryForList("select id from app_users where id = ? for update", ownerId);
+        }
+    }
+
     private void enforceOwnerQuota(String ownerId, long incomingBytes) {
+        // Caller holds app_users row lock (lockOwnerRow) acquired before consistent reads.
         long currentCount = documentRepository.countUnpurgedByOwnerId(ownerId);
         if (currentCount >= maxDocumentsPerUser) {
             throw new ApiException(
