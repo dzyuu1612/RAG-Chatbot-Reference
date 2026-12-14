@@ -213,28 +213,17 @@ class CompletionUsageTest(unittest.TestCase):
         self.assertEqual(["test-primary", "test-backup"],
                          [call.kwargs["model"] for call in self.factory.call_args_list])
 
-    def test_last_model_retries_explicit_503_overload_with_operation_id_and_zero_sdk_retries(self):
+    def test_last_model_does_not_sleep_or_retry_explicit_503_overload_with_zero_sdk_retries(self):
         primary = Mock()
         primary.invoke.side_effect = RuntimeError("429 RESOURCE_EXHAUSTED")
         backup = Mock()
-        backup.invoke.side_effect = [
-            RuntimeError("503 UNAVAILABLE"),
-            RuntimeError("503 HIGH DEMAND"),
-            SimpleNamespace(
-                content="Recovered answer",
-                usage_metadata={"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
-            ),
-        ]
+        backup.invoke.side_effect = RuntimeError("503 UNAVAILABLE")
         self.factory.side_effect = [primary, backup]
-        with patch.object(completion_service.time, "sleep") as sleep:
-            response = self.ask(operation_id="op-overload")
-        self.assertEqual(200, response.status_code)
-        body = response.json()
-        self.assertEqual("test-backup", body["model"])
-        self.assertEqual("Recovered answer", body["choices"][0]["message"]["content"])
+        response = self.ask(operation_id="op-overload")
+        self.assertEqual(502, response.status_code)
         self.assertEqual([0, 0], [call.kwargs["max_retries"] for call in self.factory.call_args_list])
-        self.assertEqual(3, backup.invoke.call_count)
-        self.assertEqual(2, sleep.call_count)
+        self.assertEqual(1, backup.invoke.call_count)
+        self.assertFalse(hasattr(completion_service, "_OVERLOAD_RETRY_DELAYS_SECONDS"))
 
     def test_last_model_does_not_retry_ambiguous_timeout_or_429_or_401(self):
         cases = [
@@ -252,11 +241,10 @@ class CompletionUsageTest(unittest.TestCase):
                     "GEMINI_CHAT_MODEL": "only-model",
                     "GEMINI_CHAT_FALLBACK_MODELS": "",
                     "JAVA_WORKER_API_KEY": "test-only-private-worker-key",
-                }), patch.object(completion_service.time, "sleep") as sleep:
+                }):
                     response = self.ask(operation_id="op-no-retry")
                 self.assertEqual(expected_status, response.status_code)
                 self.assertEqual(1, single.invoke.call_count)
-                sleep.assert_not_called()
 
 
 if __name__ == "__main__":
