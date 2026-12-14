@@ -174,7 +174,7 @@ public class PublishedBotApiService {
 
         if (cepContext == null) {
             final IntegrationTurnResult turnResult;
-            try (var ignored = AiUsageActor.forOwner(principal.ownerId(), "COMPLETION")) {
+            try (var ignored = AiUsageActor.forPublishedBotKey(principal.ownerId(), principal.keyId(), "COMPLETION")) {
                 turnResult = runtime.integrationTurn(id, token,
                         new RuntimeMessageRequest(turnRequestId, text, sourceUrl, customerContext));
             }
@@ -187,7 +187,7 @@ public class PublishedBotApiService {
 
         final IntegrationTurnResult turnResult;
         final CepRichPayload cepPayload;
-        try (var ignored = AiUsageActor.forOwner(principal.ownerId(), "COMPLETION")) {
+        try (var ignored = AiUsageActor.forPublishedBotKey(principal.ownerId(), principal.keyId(), "COMPLETION")) {
             Optional<HandledPostback> postback = cepPostbackHandler.tryHandle(
                     id, token, turnRequestId, text, cepContext);
             if (postback.isPresent()) {
